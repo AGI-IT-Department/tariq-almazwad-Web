@@ -76,43 +76,104 @@ export const StatusBadge: React.FC<{ status: SubmissionStatus }> = ({ status }) 
 interface DailyVerseBannerProps {
   verseText: string;
   reference: string;
-  encouragement: string;
+  encouragement?: string;
+  fatherQuote?: string;
+  fatherName?: string;
+  chapterLabel?: string;
   onShare: (text: string) => void;
 }
 
 export const DailyVerseBanner: React.FC<DailyVerseBannerProps> = ({
   verseText,
   reference,
-  encouragement,
+  encouragement = '',
+  fatherQuote = '',
+  fatherName = '',
+  chapterLabel = '',
   onShare,
 }) => {
   if (!verseText.trim()) return null;
+
+  const hasPatristic = Boolean(fatherQuote.trim());
+  const shareBody = hasPatristic
+    ? `${verseText}\n(${reference})\n\n«${fatherQuote}»\n— ${fatherName}\n— تحدي طريق المزود • اجتماع أبو سيفين للشباب الخريجين`
+    : `${verseText}\n(${reference})\n${encouragement}\n— تحدي طريق المزود • اجتماع أبو سيفين للشباب الخريجين`;
+
   return (
-    <section className="rounded-[20px] border border-gold-warm/50 bg-white p-4 shadow-sm">
-      <div className="mb-1.5 flex items-center justify-between">
-        <span className="text-sm font-bold text-gold-warm">آية اليوم في طريق المزود</span>
-        <button
-          type="button"
-          onClick={() =>
-            onShare(
-              `${verseText}\n(${reference})\n${encouragement}\n— تحدي طريق المزود • اجتماع أبو سيفين للشباب الخريجين`
-            )
-          }
-          aria-label="مشاركة الآية"
-          className="flex h-9 w-9 items-center justify-center rounded-full text-midnight transition hover:bg-parchment-variant active:scale-95"
-        >
-          <Share2 className="h-4 w-4" />
-        </button>
-      </div>
-      <p className="font-amiri text-center text-xl font-bold leading-relaxed text-ink-deep">
-        {verseText}
-      </p>
-      <p className="mt-1 text-center text-xs font-semibold text-burgundy">— {reference}</p>
-      {encouragement.trim() && (
-        <p className="mt-1.5 text-center text-xs leading-relaxed text-ink-muted">
-          {encouragement}
+    <section className="relative overflow-hidden rounded-[22px] border border-gold-warm/55 bg-gradient-to-b from-white via-[#FFFDF8] to-[#FBF5E8] shadow-sm">
+      {/* Subtle liturgical royal top accent bar */}
+      <div className="h-1 w-full bg-gradient-to-l from-midnight via-gold-warm to-burgundy" />
+
+      <div className="p-3.5 sm:p-4">
+        {/* Header Row */}
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gold-warm/15 text-gold-warm">
+              <Sparkles className="h-3.5 w-3.5" />
+            </span>
+            <div className="min-w-0">
+              <span className="block text-xs font-extrabold text-midnight">
+                آية وقول آبائي لليوم
+              </span>
+              {chapterLabel.trim() && (
+                <span className="block truncate text-[10px] font-semibold text-ink-muted">
+                  من ورد اليوم: {chapterLabel}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onShare(shareBody)}
+            aria-label="مشاركة الآية والقول الآبائي"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-gold-warm/30 bg-white/80 text-midnight transition hover:bg-parchment-variant active:scale-95"
+          >
+            <Share2 className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Prominent Bible Verse */}
+        <p className="font-amiri text-center text-[19px] sm:text-[21px] font-bold leading-[1.75] text-ink-deep px-1">
+          {verseText}
         </p>
-      )}
+
+        {/* Reference Pill */}
+        <div className="mt-2 flex justify-center">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-burgundy/20 bg-burgundy/8 px-3 py-0.5 text-[11px] font-extrabold text-burgundy">
+            <BookOpen className="h-3 w-3" />
+            <span>{reference}</span>
+          </span>
+        </div>
+
+        {/* Distinct Harmonious Coptic Father Quote Box */}
+        {hasPatristic ? (
+          <div className="mt-3 rounded-2xl border border-gold-warm/35 bg-white/85 p-3 shadow-2xs">
+            <div className="flex items-stretch gap-2.5">
+              <div className="w-1 shrink-0 rounded-full bg-gradient-to-b from-gold-warm to-burgundy/70" />
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <p className="text-[10px] font-extrabold text-gold-warm">
+                  من أقوال آباء الكنيسة القبطية الأرثوذكسية
+                </p>
+                <p className="text-[13px] font-medium leading-[1.65] text-ink-deep">
+                  «{fatherQuote}»
+                </p>
+                {fatherName.trim() && (
+                  <p className="text-left text-[11px] font-extrabold text-midnight">
+                    — {fatherName}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : (
+          encouragement.trim() && (
+            <div className="mt-2.5 rounded-xl border border-gold-warm/30 bg-white/80 px-3 py-2 text-center text-xs leading-relaxed text-ink-deep">
+              {encouragement}
+            </div>
+          )
+        )}
+      </div>
     </section>
   );
 };

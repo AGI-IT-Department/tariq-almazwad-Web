@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   BellRing,
   BookMarked,
   BookOpen,
   Calendar,
   CheckCircle2,
+  ChevronDown,
   ClipboardCheck,
   Clock,
   Eye,
@@ -23,7 +25,6 @@ import {
   type TaskFrequency,
   type TaskSubmission,
   type YouthUser,
-  FREQUENCY_LABELS,
 } from '../types';
 import { FastCalendar, formatTimeArabic, todayFastDate } from '../lib/fastCalendar';
 import {
@@ -78,15 +79,6 @@ interface DailyTasksScreenProps {
   onFeedback: (msg: string) => void;
 }
 
-type TaskFilter = 'all' | TaskFrequency;
-
-const FILTERS: Array<{ id: TaskFilter; label: string }> = [
-  { id: 'all', label: 'كل المهام' },
-  { id: 'daily', label: 'يومي' },
-  { id: 'weekly', label: 'أسبوعي' },
-  { id: 'once', label: 'مرة في التحدي' },
-];
-
 const FREQUENCY_SECTIONS: Array<{
   frequency: TaskFrequency;
   titleAr: string;
@@ -120,7 +112,7 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
   const daysToEnd = FastCalendar.daysRemainingToFeast(today);
   const fastProgress = Math.min(Math.max(currentDay / FastCalendar.FAST_DAYS_COUNT, 0), 1);
 
-  const [selectedFilter, setSelectedFilter] = useState<TaskFilter>('all');
+  const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
   const [selectedTaskForSheet, setSelectedTaskForSheet] = useState<ChallengeTask | null>(null);
   const [sheetInitialNote, setSheetInitialNote] = useState('');
   const [activeAutoQuiz, setActiveAutoQuiz] = useState<{
@@ -205,35 +197,24 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
 
   const completionRatio = activeTasks.length === 0 ? 0 : completedNowCount / activeTasks.length;
 
-  // Strictly ordered task sections: Daily -> Weekly -> Once
+  // Strictly ordered task sections: Daily -> Weekly -> Once (no category filters needed)
   const visibleSections = useMemo(() => {
-    const targetSections =
-      selectedFilter === 'all'
-        ? FREQUENCY_SECTIONS
-        : FREQUENCY_SECTIONS.filter((s) => s.frequency === selectedFilter);
-    return targetSections
-      .map((section) => ({
-        ...section,
-        tasks: activeTasks.filter((t) => t.frequency === section.frequency),
-      }))
-      .filter((section) => section.tasks.length > 0);
-  }, [activeTasks, selectedFilter]);
+    return FREQUENCY_SECTIONS.map((section) => ({
+      ...section,
+      tasks: activeTasks.filter((t) => t.frequency === section.frequency),
+    })).filter((section) => section.tasks.length > 0);
+  }, [activeTasks]);
 
-  const visibleTaskCount = useMemo(
-    () => visibleSections.reduce((acc, s) => acc + s.tasks.length, 0),
-    [visibleSections]
-  );
-
-  // SVG Ring geometry
-  const ringRadius = 32;
+  // Compact SVG Ring geometry (56px)
+  const ringRadius = 23;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset = ringCircumference * (1 - completionRatio);
 
   const daySubtitle = isBeforeStart
-    ? `وضع تجريبي 🧪 • التحدي الرسمي يبدأ خلال ${daysToStart} يوم (30/11)`
+    ? `وضع تجريبي 🧪 • التحدي يبدأ خلال ${daysToStart} يوم (30/11)`
     : isAfterEnd
       ? 'انتهى التحدي يوم 5 يناير 2027 🎉'
-      : `اليوم ${currentDay} من ${FastCalendar.FAST_DAYS_COUNT} • باقي ${daysToEnd} يوم على النهاية`;
+      : `اليوم ${currentDay} من ${FastCalendar.FAST_DAYS_COUNT} • متبقي ${daysToEnd} يوم`;
 
   const getDefaultNoteForTask = (task: ChallengeTask): string => {
     if (task.id === 'task_bible_reading') {
@@ -254,7 +235,7 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-[640px] space-y-3.5 px-4 pt-3.5 pb-40">
+    <div className="mx-auto max-w-[640px] space-y-2.5 px-3.5 pt-2.5 pb-36">
       {selectedTaskForSheet && (
         <TaskSubmissionSheet
           task={selectedTaskForSheet}
@@ -342,51 +323,54 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
         />
       )}
 
-      {/* Interactive Nativity Hero Card */}
-      <section className="relative overflow-hidden rounded-[26px] shadow-lg">
+      {/* Compact Nativity Hero Welcome Card */}
+      <section className="relative overflow-hidden rounded-[22px] shadow-md">
         <img
           src={APP_ASSETS.nativityHero}
           alt="نجمة بيت لحم لصوم الميلاد المجيد"
           className="absolute inset-0 h-full w-full object-cover"
         />
-        <div className="absolute inset-0 bg-gradient-to-b from-midnight-dark/60 to-midnight-dark/95" />
+        <div className="absolute inset-0 bg-gradient-to-b from-midnight-dark/65 to-midnight-dark/95" />
 
-        <div className="relative flex min-h-[228px] flex-col justify-between gap-4 p-[18px] text-white">
-          <div className="flex items-center justify-between gap-3">
+        <div className="relative flex flex-col gap-2.5 p-3.5 text-white">
+          <div className="flex items-center justify-between gap-2.5">
             <div className="min-w-0 flex-1 space-y-1">
-              <h2 className="truncate text-xl font-bold text-white">أهلاً يا {user.fullName} ✨</h2>
-              <p className="text-xs font-medium text-gold-bright">{daySubtitle}</p>
-
-              {rankEntry && (
-                <button
-                  type="button"
-                  onClick={onOpenMyRank}
-                  className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-gold-bright/45 bg-burgundy px-3 py-1 text-xs font-bold text-white shadow transition hover:opacity-95 active:scale-95"
-                >
-                  <Trophy className="h-3.5 w-3.5 text-gold-bright" />
-                  <span>مركزك الآن: #{rankEntry.rank}</span>
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h2 className="truncate text-base font-extrabold text-white">
+                  أهلاً يا {user.fullName} ✨
+                </h2>
+                {rankEntry && (
+                  <button
+                    type="button"
+                    onClick={onOpenMyRank}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-gold-bright/50 bg-burgundy px-2.5 py-0.5 text-[11px] font-bold text-white shadow-xs transition hover:opacity-95 active:scale-95"
+                  >
+                    <Trophy className="h-3 w-3 text-gold-bright" />
+                    <span>#{rankEntry.rank}</span>
+                  </button>
+                )}
+              </div>
+              <p className="truncate text-[11px] font-medium text-gold-bright">{daySubtitle}</p>
             </div>
 
-            {/* Animated Circular Progress Gauge */}
-            <div className="relative flex h-[76px] w-[76px] shrink-0 items-center justify-center">
-              <svg className="h-full w-full -rotate-90" viewBox="0 0 76 76">
+            {/* Compact Circular Progress Gauge */}
+            <div className="relative flex h-[54px] w-[54px] shrink-0 items-center justify-center">
+              <svg className="h-full w-full -rotate-90" viewBox="0 0 56 56">
                 <circle
-                  cx="38"
-                  cy="38"
+                  cx="28"
+                  cy="28"
                   r={ringRadius}
                   fill="none"
-                  stroke="rgba(255,255,255,0.18)"
-                  strokeWidth="7"
+                  stroke="rgba(255,255,255,0.2)"
+                  strokeWidth="5.5"
                 />
                 <circle
-                  cx="38"
-                  cy="38"
+                  cx="28"
+                  cy="28"
                   r={ringRadius}
                   fill="none"
                   stroke="#E5BF70"
-                  strokeWidth="7"
+                  strokeWidth="5.5"
                   strokeLinecap="round"
                   strokeDasharray={ringCircumference}
                   strokeDashoffset={ringOffset}
@@ -394,34 +378,34 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                 />
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <span className="text-sm font-bold leading-none text-white">
+                <span className="text-[11px] font-extrabold leading-none text-white">
                   {completedNowCount}/{activeTasks.length}
                 </span>
-                <span className="mt-0.5 text-[10px] font-semibold text-gold-bright">مُنجَز</span>
+                <span className="mt-0.5 text-[9px] font-semibold text-gold-bright">مُنجَز</span>
               </div>
             </div>
           </div>
 
-          {/* Approved vs Pending Score Row */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <div className="rounded-2xl bg-gold-warm px-3 py-2 text-center text-midnight-dark">
-              <p className="text-2xl font-extrabold leading-tight">
+          {/* Slim Horizontal Score Row */}
+          <div className="grid grid-cols-2 gap-2">
+            <div className="flex items-center justify-between rounded-xl bg-gold-warm px-3 py-1.5 text-midnight-dark">
+              <span className="text-[11px] font-bold">
+                {isBeforeStart ? 'نقاط تجريبية 🧪' : 'المعتمدة ✅'}
+              </span>
+              <span className="text-lg font-extrabold leading-none">
                 {rankEntry?.totalApprovedPoints ?? 0}
-              </p>
-              <p className="text-[11px] font-bold">
-                {isBeforeStart ? 'نقاط تجريبية 🧪' : 'نقاطك المعتمدة ✅'}
-              </p>
+              </span>
             </div>
-            <div className="rounded-2xl border border-gold-bright/45 bg-white/15 px-3 py-2 text-center backdrop-blur-sm">
-              <p className="text-2xl font-extrabold leading-tight text-white">
+            <div className="flex items-center justify-between rounded-xl border border-gold-bright/45 bg-white/15 px-3 py-1.5 backdrop-blur-sm">
+              <span className="text-[11px] font-bold text-gold-bright">معلقة ⏳</span>
+              <span className="text-lg font-extrabold leading-none text-white">
                 {rankEntry?.pendingPoints ?? 0}
-              </p>
-              <p className="text-[11px] font-bold text-gold-bright">قيد المراجعة ⏳</p>
+              </span>
             </div>
           </div>
 
-          {/* 37-day fast progress bar */}
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/25">
+          {/* Slim 37-day fast progress bar */}
+          <div className="h-1 w-full overflow-hidden rounded-full bg-white/25">
             <div
               className="h-full rounded-full bg-gold-bright transition-all duration-500"
               style={{ width: `${Math.round(fastProgress * 100)}%` }}
@@ -432,20 +416,17 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
 
       {/* One-tap Points Approval Notification Prompt */}
       {showNotifPrompt && (
-        <section className="flex items-center gap-3 rounded-[20px] border border-gold-warm/45 bg-white p-3.5 shadow-sm">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-status-pendingBg text-gold-warm">
-            <BellRing className="h-5 w-5" />
+        <section className="flex items-center gap-2.5 rounded-[18px] border border-gold-warm/45 bg-white px-3 py-2.5 shadow-xs">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-status-pendingBg text-gold-warm">
+            <BellRing className="h-4 w-4" />
           </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-bold text-ink-deep">فعّل إشعارات اعتماد النقاط</p>
-            <p className="mt-0.5 text-[11px] leading-snug text-ink-muted">
-              يصلك تنبيه فوري بمجرد اعتماد خدام التحدي لمهامك وإضافة نقاطك الجديدة
-            </p>
-          </div>
+          <p className="min-w-0 flex-1 text-[11px] font-bold leading-snug text-ink-deep">
+            فعّل إشعارات اعتماد النقاط ليصلك تنبيه فوري عند الموافقة
+          </p>
           <button
             type="button"
             onClick={handleEnableNotifications}
-            className="shrink-0 rounded-xl bg-midnight px-3 py-2 text-xs font-bold text-white transition hover:bg-midnight-dark active:scale-95"
+            className="shrink-0 rounded-xl bg-midnight px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-midnight-dark active:scale-95"
           >
             تفعيل
           </button>
@@ -456,96 +437,68 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
               localStore.dismissNotifPrompt();
               setNotifPromptDismissed(true);
             }}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink-muted hover:bg-parchment-variant"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink-muted hover:bg-parchment-variant"
           >
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
           </button>
         </section>
       )}
 
-      {/* Trial Mode Banner — automatically hidden starting Nov 30, 2026 */}
+      {/* Compact Trial Mode Banner — disappears automatically on Nov 30, 2026 */}
       {!isWithinWindow && (
         <section
-          className={`rounded-[20px] border p-4 ${
+          className={`rounded-[16px] border px-3 py-2 ${
             isBeforeStart
-              ? 'border-gold-warm bg-status-pendingBg'
+              ? 'border-gold-warm/70 bg-status-pendingBg'
               : 'border-burgundy/45 bg-burgundy/10'
           }`}
         >
-          <h3
-            className={`text-base font-bold ${
+          <p
+            className={`text-xs font-extrabold ${
               isBeforeStart ? 'text-midnight-dark' : 'text-burgundy'
             }`}
           >
             {isBeforeStart
-              ? `الوضع التجريبي مفعل حتى 30 نوفمبر 🧪 (متبقي ${daysToStart} يوم)`
-              : 'انتهت فترة تحدي طريق المزود 🎉'}
-          </h3>
-          <p className="mt-1 text-xs leading-relaxed text-ink-deep">
+              ? `الوضع التجريبي 🧪 (متبقي ${daysToStart} يوم على بداية التحدي الرسمي 30/11)`
+              : 'انتهت فترة تحدي طريق المزود يوم 5 يناير 2027 🎉'}
+          </p>
+          <p className="mt-0.5 text-[11px] leading-snug text-ink-deep/85">
             {isBeforeStart
-              ? 'جرّب تسجيل المهام الآن بحرية لتتعود على التطبيق! هذه النقاط تجريبية فقط، ومن يوم 30 نوفمبر 2026 يختفي هذا التنويه وتبدأ النتائج الرسمية من الصفر حتى 5 يناير 2027.'
-              : 'انتهت فترة تسجيل المهام يوم 5 يناير 2027. يمكنك متابعة مركزك وسجلك بانتظار إعلان الفائزين الـ 10!'}
+              ? 'جرّب المهام بحرية الآن؛ يختفي هذا التنويه تلقائياً يوم 30 نوفمبر وتبدأ النتائج الرسمية من الصفر.'
+              : 'يمكنك متابعة مركزك وسجلك بانتظار إعلان الفائزين الـ 10!'}
           </p>
         </section>
       )}
 
-      {/* Automatic Daily Verse + Coptic Orthodox Fathers Encouragement Banner */}
+      {/* Prominent Daily Verse + Coptic Orthodox Church Father Quote Card */}
       <DailyVerseBanner
         verseText={todayDevotion.verseText}
         reference={todayDevotion.verseRef}
-        encouragement={`«${todayDevotion.fatherQuote}» — ${todayDevotion.fatherName}`}
+        fatherQuote={todayDevotion.fatherQuote}
+        fatherName={todayDevotion.fatherName}
+        chapterLabel={todayDevotion.chapterLabel}
         onShare={async (text) => {
-          const msg = await shareOrCopyText(text, 'آية اليوم في طريق المزود');
+          const msg = await shareOrCopyText(text, 'آية وقول آبائي لليوم');
           onFeedback(msg);
         }}
       />
 
-      {/* Category Filter Chips */}
-      <div className="space-y-2 pt-1">
-        <h3 className="text-lg font-bold text-ink-deep">
-          مهام طريق المزود ({visibleTaskCount})
-        </h3>
-        <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
-          {FILTERS.map((f) => {
-            const active = selectedFilter === f.id;
-            return (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setSelectedFilter(f.id)}
-                className={`shrink-0 rounded-full border px-4 py-1.5 text-xs font-bold transition ${
-                  active
-                    ? 'border-midnight bg-midnight text-white shadow-sm'
-                    : 'border-parchment-outline bg-white text-ink-deep hover:bg-parchment-variant'
-                }`}
-              >
-                {f.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Strictly Ordered Grouped Task Sections: Daily -> Weekly -> Once */}
-      <div className="space-y-5">
+      {/* Strictly Ordered Compact Grouped Task Sections: Daily -> Weekly -> Once */}
+      <div className="space-y-3 pt-0.5">
         {visibleSections.map((section) => (
-          <div key={section.frequency} className="space-y-3">
-            {selectedFilter === 'all' && (
-              <div className="flex items-center justify-between px-1">
-                <div className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-full bg-gold-warm" />
-                  <h4 className="text-sm font-extrabold text-midnight">{section.titleAr}</h4>
-                  <span className="rounded-full bg-midnight/10 px-2 py-0.5 text-[11px] font-bold text-midnight">
-                    {section.tasks.length}
-                  </span>
-                </div>
-                <span className="text-[11px] font-medium text-ink-muted">
-                  {section.subtitleAr}
+          <div key={section.frequency} className="space-y-1.5">
+            <div className="flex items-center justify-between px-1">
+              <div className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-gold-warm" />
+                <h4 className="text-[13px] font-extrabold text-midnight">{section.titleAr}</h4>
+                <span className="rounded-full bg-midnight/10 px-2 py-0.5 text-[10px] font-bold text-midnight">
+                  {section.tasks.length}
                 </span>
               </div>
-            )}
+              <span className="text-[10px] font-medium text-ink-muted">{section.subtitleAr}</span>
+            </div>
 
-            <div className="space-y-3">
+            <div className="space-y-1.5">
               {section.tasks.map((task) => {
                 const periodKey = FastCalendar.periodKeyForTask(task.frequency, today);
                 const existingSub = userSubmissions.find(
@@ -553,304 +506,338 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                 );
                 const status = existingSub?.status ?? null;
                 const isLocked = isAfterEnd || status === 'pending' || status === 'approved';
-
-                const borderClass =
-                  status === 'approved'
-                    ? 'border-status-approved/70'
-                    : status === 'pending'
-                      ? 'border-gold-warm/75'
-                      : status === 'rejected'
-                        ? 'border-burgundy/65'
-                        : 'border-parchment-border';
-
-                const iconCircleClass =
-                  status === 'approved'
-                    ? 'bg-status-approved/15 text-status-approved'
-                    : status === 'pending'
-                      ? 'bg-gold-warm/15 text-gold-warm'
-                      : 'bg-midnight/10 text-midnight';
+                const isExpanded = expandedTaskId === task.id;
 
                 const isBibleTask = task.id === 'task_bible_reading';
                 const isIncarnationTask = task.id === 'task_incarnation_book';
                 const isWeeklyExamTask =
                   task.id === 'task_weekly_exam_incarnation' || task.id === 'task_weekly_quiz';
 
+                const anyAutoQuizSolved =
+                  isWeeklyExamTask &&
+                  enabledQuizWeeks.some((w) =>
+                    Boolean(findUserAutoQuizSubmission(userSubmissions, user.id, w, today))
+                  );
+
+                const effectiveStatus = anyAutoQuizSolved ? 'approved' : status;
+
+                const borderClass = isExpanded
+                  ? 'border-midnight/50 ring-1 ring-midnight/10'
+                  : effectiveStatus === 'approved'
+                    ? 'border-status-approved/55'
+                    : effectiveStatus === 'pending'
+                      ? 'border-gold-warm/65'
+                      : effectiveStatus === 'rejected'
+                        ? 'border-burgundy/60'
+                        : 'border-parchment-border';
+
+                const iconCircleClass =
+                  effectiveStatus === 'approved'
+                    ? 'bg-status-approved/15 text-status-approved'
+                    : effectiveStatus === 'pending'
+                      ? 'bg-gold-warm/18 text-gold-warm'
+                      : effectiveStatus === 'rejected'
+                        ? 'bg-burgundy/15 text-burgundy'
+                        : 'bg-midnight/10 text-midnight';
+
                 return (
                   <div
                     key={task.id}
-                    onClick={() => !isLocked && !isWeeklyExamTask && openTaskSubmission(task)}
-                    className={`rounded-[22px] border bg-white p-4 transition ${borderClass} ${
-                      isLocked || isWeeklyExamTask
-                        ? 'shadow-xs'
-                        : 'cursor-pointer shadow-sm hover:shadow-md active:scale-[0.995]'
+                    className={`overflow-hidden rounded-[16px] border bg-white transition-all ${borderClass} ${
+                      isExpanded ? 'shadow-md' : 'shadow-2xs hover:border-midnight/30'
                     }`}
                   >
-                    <div className="flex items-center gap-3">
+                    {/* Slim Single-Line Collapsed Header Row (Tap to Expand/Collapse) */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedTaskId((prev) => (prev === task.id ? null : task.id))
+                      }
+                      aria-expanded={isExpanded}
+                      className="flex min-h-[52px] w-full items-center gap-2.5 px-3 py-2 text-right transition hover:bg-parchment/35 active:bg-parchment/60"
+                    >
                       <div
-                        className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full ${iconCircleClass}`}
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${iconCircleClass}`}
                       >
-                        {status === 'approved' ? (
-                          <CheckCircle2 className="h-6 w-6" />
-                        ) : status === 'pending' ? (
-                          <Hourglass className="h-6 w-6" />
+                        {effectiveStatus === 'approved' ? (
+                          <CheckCircle2 className="h-[18px] w-[18px]" />
+                        ) : effectiveStatus === 'pending' ? (
+                          <Hourglass className="h-[18px] w-[18px]" />
+                        ) : effectiveStatus === 'rejected' ? (
+                          <AlertCircle className="h-[18px] w-[18px]" />
                         ) : (
-                          <TaskIcon iconKey={task.iconKey} className="h-6 w-6" />
+                          <TaskIcon iconKey={task.iconKey} className="h-[18px] w-[18px]" />
                         )}
                       </div>
 
                       <div className="min-w-0 flex-1">
-                        <h4 className="text-base font-bold text-ink-deep">{task.title}</h4>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          <span className="rounded-full bg-parchment-variant px-2.5 py-0.5 text-[11px] font-semibold text-ink-muted">
-                            {FREQUENCY_LABELS[task.frequency]}
-                          </span>
-                          <span className="rounded-full bg-status-pendingBg px-2.5 py-0.5 text-xs font-bold text-gold-warm">
-                            +{task.points} نقطة
-                          </span>
-                        </div>
+                        <h4 className="truncate text-[13.5px] font-bold text-ink-deep">
+                          {task.title}
+                        </h4>
                       </div>
-                    </div>
 
-                    {task.description.trim() && (
-                      <p className="mt-2.5 text-xs leading-relaxed text-ink-muted">
-                        {task.description}
-                      </p>
-                    )}
-
-                    {/* INLINE: Daily Bible Plan + In-App Chapter Reader */}
-                    {isBibleTask && (
-                      <div
-                        onClick={(e) => e.stopPropagation()}
-                        className="mt-3 space-y-2.5 rounded-2xl border border-midnight/20 bg-parchment/70 p-3"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-1.5">
-                          <span className="text-[11px] font-extrabold text-midnight">
-                            📖 ورد اليوم ({activeWeek.titleAr} • {todayOfficialBible.dateLabelAr})
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {isWeeklyExamTask && enabledQuizWeeks.length > 0 && !anyAutoQuizSolved && (
+                          <span className="rounded-full bg-burgundy px-2 py-0.5 text-[10px] font-bold text-white">
+                            مفتوحة
                           </span>
-                          <span className="rounded-full bg-midnight/10 px-2 py-0.5 text-[10px] font-bold text-midnight">
-                            {todayOfficialBible.shortLabelAr}
-                          </span>
-                        </div>
-                        <p className="text-xs font-bold text-ink-deep">
-                          {todayOfficialBible.fullLabelAr}
-                        </p>
-                        <p className="text-[11px] leading-relaxed text-ink-muted">
-                          منهج الأسبوع: {activeWeek.bibleRangeAr}
-                        </p>
-                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                          <button
-                            type="button"
-                            onClick={() => setShowBibleReader(true)}
-                            className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-midnight px-3 text-xs font-bold text-white shadow-xs transition hover:bg-midnight-dark active:scale-[0.98]"
-                          >
-                            <BookOpen className="h-4 w-4 text-gold-bright" />
-                            <span>اقرأ إصحاح اليوم داخل التطبيق</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={onOpenReminders}
-                            className="inline-flex h-10 items-center gap-1 rounded-xl border border-midnight/25 bg-white px-3 text-[11px] font-bold text-midnight transition hover:bg-parchment-variant"
-                          >
-                            <Clock className="h-3.5 w-3.5" />
-                            <span>
-                              {formatTimeArabic(
-                                reminderSettings.bibleReadingHour,
-                                reminderSettings.bibleReadingMinute
-                              )}
-                            </span>
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* INLINE: Weekly "On the Incarnation" Reading + In-App PDF Reader */}
-                    {isIncarnationTask && (
-                      <div
-                        onClick={(e) => e.stopPropagation()}
-                        className="mt-3 space-y-2 rounded-2xl border border-burgundy/25 bg-status-pendingBg/50 p-3"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-1.5">
-                          <span className="text-[11px] font-extrabold text-burgundy">
-                            📚 ورد {activeWeek.titleAr} ({activeWeek.dateRangeAr})
-                          </span>
-                          <span className="rounded-full bg-burgundy/12 px-2 py-0.5 text-[10px] font-bold text-burgundy">
-                            ص {activeWeek.pdfStartPage} – {activeWeek.pdfEndPage} بالملف
-                          </span>
-                        </div>
-                        <p className="text-xs font-semibold leading-relaxed text-ink-deep">
-                          {activeWeek.incarnationBookAr}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => setShowBookReader(true)}
-                          className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-burgundy px-3 text-xs font-bold text-white shadow-xs transition hover:opacity-95 active:scale-[0.98]"
-                        >
-                          <BookMarked className="h-4 w-4 text-gold-bright" />
-                          <span>اقرأ ورد هذا الأسبوع من الكتاب داخل التطبيق</span>
-                        </button>
-                      </div>
-                    )}
-
-                    {/* INLINE: Automatic 100-Question Weekly Quizzes (Direct Auto-Grading & Credit) */}
-                    {isWeeklyExamTask && (
-                      <div
-                        onClick={(e) => e.stopPropagation()}
-                        className="mt-3 space-y-2.5 rounded-2xl border border-burgundy/25 bg-burgundy/5 p-3 text-xs"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-1.5">
-                          <span className="font-extrabold text-midnight">
-                            {activeWeek.titleAr} ({activeWeek.dateRangeAr})
-                          </span>
-                          <span className="inline-flex items-center gap-1 rounded-full bg-burgundy/12 px-2 py-0.5 text-[10px] font-bold text-burgundy">
-                            <Calendar className="h-3 w-3" />
-                            {activeWeek.examLabelAr}: {activeWeek.examDateAr}
-                          </span>
-                        </div>
-                        <p className="text-[11px] leading-relaxed text-ink-deep">
-                          <span className="font-bold text-midnight">الإنجيل: </span>
-                          {activeWeek.bibleRangeAr}
-                        </p>
-                        <p className="text-[11px] leading-relaxed text-ink-deep">
-                          <span className="font-bold text-burgundy">كتاب تجسد الكلمة: </span>
-                          {activeWeek.incarnationBookAr}
-                        </p>
-
-                        {enabledQuizWeeks.length === 0 ? (
-                          <div className="flex items-center gap-2 rounded-xl border border-parchment-outline bg-white/90 px-3 py-2.5 text-[11px] font-semibold text-ink-muted">
-                            <Lock className="h-4 w-4 shrink-0 text-gold-warm" />
-                            <span>
-                              لا توجد مسابقة مفعّلة حالياً — ستظهر هنا تلقائياً فور تفعيلها من خدام التحدي
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="space-y-2 pt-1">
-                            {enabledQuizWeeks.map((weekNum) => {
-                              const quiz = getAutoWeeklyQuiz(weekNum);
-                              const solvedSub = findUserAutoQuizSubmission(
-                                userSubmissions,
-                                user.id,
-                                weekNum,
-                                today
-                              );
-                              return (
-                                <div
-                                  key={weekNum}
-                                  className="space-y-2 rounded-xl border border-burgundy/20 bg-white p-2.5 shadow-2xs"
-                                >
-                                  <div className="flex flex-wrap items-center justify-between gap-1.5">
-                                    <span className="text-xs font-extrabold text-midnight">
-                                      {quiz.titleAr}
-                                    </span>
-                                    <span className="rounded-full bg-gold-warm/20 px-2 py-0.5 text-[10px] font-bold text-midnight">
-                                      {quiz.totalItems} سؤال • {quiz.maxPoints} نقطة
-                                    </span>
-                                  </div>
-                                  <p className="text-[11px] text-ink-muted">{quiz.subtitleAr}</p>
-
-                                  {solvedSub ? (
-                                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                                      <span className="inline-flex items-center gap-1 rounded-full bg-status-approvedBg px-2.5 py-1 text-[11px] font-extrabold text-status-approved">
-                                        <CheckCircle2 className="h-3.5 w-3.5" />
-                                        <span>
-                                          تم الحل والاعتماد: {solvedSub.points} / {quiz.maxPoints} نقطة
-                                        </span>
-                                      </span>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setActiveAutoQuiz({
-                                            weekNumber: weekNum,
-                                            completedPoints: solvedSub.points,
-                                            taskId: task.id,
-                                          })
-                                        }
-                                        className="inline-flex h-9 items-center gap-1 rounded-xl border border-midnight/25 bg-parchment/50 px-3 text-[11px] font-bold text-midnight transition hover:bg-midnight hover:text-white"
-                                      >
-                                        <Eye className="h-3.5 w-3.5" />
-                                        <span>مراجعة الإجابات</span>
-                                      </button>
-                                    </div>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      disabled={isAfterEnd}
-                                      onClick={() =>
-                                        setActiveAutoQuiz({
-                                          weekNumber: weekNum,
-                                          completedPoints: null,
-                                          taskId: task.id,
-                                        })
-                                      }
-                                      className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-burgundy px-3 text-xs font-bold text-white shadow-xs transition hover:opacity-95 active:scale-[0.98] disabled:opacity-50"
-                                    >
-                                      <ClipboardCheck className="h-4 w-4 text-gold-bright" />
-                                      <span>
-                                        {isAfterEnd
-                                          ? 'انتهت فترة التحدي'
-                                          : `ابدأ ${quiz.titleAr} الآن (${quiz.totalItems} سؤال • تصحيح فوري)`}
-                                      </span>
-                                    </button>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
                         )}
-                      </div>
-                    )}
-
-                    {status === 'rejected' && existingSub?.adminNote?.trim() && (
-                      <p className="mt-2 rounded-xl bg-status-rejectedBg px-3 py-1.5 text-xs font-medium text-burgundy">
-                        ملاحظة الخادم: {existingSub.adminNote}
-                      </p>
-                    )}
-
-                    {isWeeklyExamTask ? (
-                      <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-parchment/60 px-3 py-2">
-                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-midnight">
-                          <Sparkles className="h-3.5 w-3.5 text-gold-warm" />
-                          <span>تصحيح وإضافة النقاط تلقائياً لرصيدك فور إنهاء المسابقة</span>
+                        <span className="rounded-full bg-status-pendingBg px-2 py-0.5 text-[11px] font-extrabold text-gold-warm">
+                          +{task.points}
                         </span>
+                        <ChevronDown
+                          className={`h-4 w-4 text-ink-muted transition-transform duration-200 ${
+                            isExpanded ? 'rotate-180 text-midnight' : ''
+                          }`}
+                        />
                       </div>
-                    ) : (
-                      <div className="mt-3 flex items-center justify-between gap-2">
-                        {status ? (
-                          <StatusBadge status={status} />
-                        ) : (
-                          <span className="text-[11px] text-ink-muted">
-                            {isAfterEnd
-                              ? 'انتهت فترة التحدي (5/1/2027)'
-                              : isBeforeStart
-                                ? 'اضغط للتجربة في الوضع التجريبي 🧪'
-                                : 'اضغط لتسجيل إنجازك الآن'}
-                          </span>
+                    </button>
+
+                    {/* Expandable Details & Actions Drawer */}
+                    {isExpanded && (
+                      <div className="space-y-2.5 border-t border-parchment-outline/70 bg-parchment/20 px-3 pt-2.5 pb-3">
+                        {task.description.trim() && (
+                          <p className="text-xs leading-relaxed text-ink-muted">
+                            {task.description}
+                          </p>
                         )}
 
-                        <button
-                          type="button"
-                          disabled={isLocked}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (!isLocked) openTaskSubmission(task);
-                          }}
-                          className={`h-11 shrink-0 rounded-2xl px-4 text-xs font-bold transition ${
-                            isLocked
-                              ? 'bg-parchment-variant text-ink-muted'
-                              : 'bg-midnight text-white shadow-sm hover:bg-midnight-dark active:scale-95'
-                          }`}
-                        >
-                          {status === 'approved'
-                            ? 'تم الاعتماد'
-                            : status === 'pending'
-                              ? 'تم الإرسال'
-                              : isAfterEnd
-                                ? 'انتهى التحدي'
-                                : status === 'rejected'
-                                  ? 'إعادة التسجيل'
+                        {/* INLINE: Daily Bible Plan + In-App Chapter Reader */}
+                        {isBibleTask && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="space-y-2 rounded-2xl border border-midnight/20 bg-white p-3"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <span className="text-[11px] font-extrabold text-midnight">
+                                📖 ورد اليوم ({activeWeek.titleAr} • {todayOfficialBible.dateLabelAr})
+                              </span>
+                              <span className="rounded-full bg-midnight/10 px-2 py-0.5 text-[10px] font-bold text-midnight">
+                                {todayOfficialBible.shortLabelAr}
+                              </span>
+                            </div>
+                            <p className="text-xs font-bold text-ink-deep">
+                              {todayOfficialBible.fullLabelAr}
+                            </p>
+                            <p className="text-[11px] leading-relaxed text-ink-muted">
+                              منهج الأسبوع: {activeWeek.bibleRangeAr}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => setShowBibleReader(true)}
+                                className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-midnight px-3 text-xs font-bold text-white shadow-xs transition hover:bg-midnight-dark active:scale-[0.98]"
+                              >
+                                <BookOpen className="h-4 w-4 text-gold-bright" />
+                                <span>اقرأ إصحاح اليوم داخل التطبيق</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={onOpenReminders}
+                                className="inline-flex h-10 items-center gap-1 rounded-xl border border-midnight/25 bg-white px-3 text-[11px] font-bold text-midnight transition hover:bg-parchment-variant"
+                              >
+                                <Clock className="h-3.5 w-3.5" />
+                                <span>
+                                  {formatTimeArabic(
+                                    reminderSettings.bibleReadingHour,
+                                    reminderSettings.bibleReadingMinute
+                                  )}
+                                </span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* INLINE: Weekly "On the Incarnation" Reading + In-App PDF Reader */}
+                        {isIncarnationTask && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="space-y-2 rounded-2xl border border-burgundy/25 bg-status-pendingBg/50 p-3"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <span className="text-[11px] font-extrabold text-burgundy">
+                                📚 ورد {activeWeek.titleAr} ({activeWeek.dateRangeAr})
+                              </span>
+                              <span className="rounded-full bg-burgundy/12 px-2 py-0.5 text-[10px] font-bold text-burgundy">
+                                ص {activeWeek.pdfStartPage} – {activeWeek.pdfEndPage} بالملف
+                              </span>
+                            </div>
+                            <p className="text-xs font-semibold leading-relaxed text-ink-deep">
+                              {activeWeek.incarnationBookAr}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => setShowBookReader(true)}
+                              className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-burgundy px-3 text-xs font-bold text-white shadow-xs transition hover:opacity-95 active:scale-[0.98]"
+                            >
+                              <BookMarked className="h-4 w-4 text-gold-bright" />
+                              <span>اقرأ ورد هذا الأسبوع من الكتاب داخل التطبيق</span>
+                            </button>
+                          </div>
+                        )}
+
+                        {/* INLINE: Automatic 100-Question Weekly Quizzes */}
+                        {isWeeklyExamTask && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="space-y-2.5 rounded-2xl border border-burgundy/25 bg-burgundy/5 p-3 text-xs"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <span className="font-extrabold text-midnight">
+                                {activeWeek.titleAr} ({activeWeek.dateRangeAr})
+                              </span>
+                              <span className="inline-flex items-center gap-1 rounded-full bg-burgundy/12 px-2 py-0.5 text-[10px] font-bold text-burgundy">
+                                <Calendar className="h-3 w-3" />
+                                {activeWeek.examLabelAr}: {activeWeek.examDateAr}
+                              </span>
+                            </div>
+                            <p className="text-[11px] leading-relaxed text-ink-deep">
+                              <span className="font-bold text-midnight">الإنجيل: </span>
+                              {activeWeek.bibleRangeAr}
+                            </p>
+                            <p className="text-[11px] leading-relaxed text-ink-deep">
+                              <span className="font-bold text-burgundy">كتاب تجسد الكلمة: </span>
+                              {activeWeek.incarnationBookAr}
+                            </p>
+
+                            {enabledQuizWeeks.length === 0 ? (
+                              <div className="flex items-center gap-2 rounded-xl border border-parchment-outline bg-white/90 px-3 py-2.5 text-[11px] font-semibold text-ink-muted">
+                                <Lock className="h-4 w-4 shrink-0 text-gold-warm" />
+                                <span>
+                                  لا توجد مسابقة مفعّلة حالياً — ستظهر هنا تلقائياً فور تفعيلها من خدام التحدي
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="space-y-2 pt-1">
+                                {enabledQuizWeeks.map((weekNum) => {
+                                  const quiz = getAutoWeeklyQuiz(weekNum);
+                                  const solvedSub = findUserAutoQuizSubmission(
+                                    userSubmissions,
+                                    user.id,
+                                    weekNum,
+                                    today
+                                  );
+                                  return (
+                                    <div
+                                      key={weekNum}
+                                      className="space-y-2 rounded-xl border border-burgundy/20 bg-white p-2.5 shadow-2xs"
+                                    >
+                                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                        <span className="text-xs font-extrabold text-midnight">
+                                          {quiz.titleAr}
+                                        </span>
+                                        <span className="rounded-full bg-gold-warm/20 px-2 py-0.5 text-[10px] font-bold text-midnight">
+                                          {quiz.totalItems} سؤال • {quiz.maxPoints} نقطة
+                                        </span>
+                                      </div>
+                                      <p className="text-[11px] text-ink-muted">{quiz.subtitleAr}</p>
+
+                                      {solvedSub ? (
+                                        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                                          <span className="inline-flex items-center gap-1 rounded-full bg-status-approvedBg px-2.5 py-1 text-[11px] font-extrabold text-status-approved">
+                                            <CheckCircle2 className="h-3.5 w-3.5" />
+                                            <span>
+                                              تم الحل والاعتماد: {solvedSub.points} / {quiz.maxPoints} نقطة
+                                            </span>
+                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setActiveAutoQuiz({
+                                                weekNumber: weekNum,
+                                                completedPoints: solvedSub.points,
+                                                taskId: task.id,
+                                              })
+                                            }
+                                            className="inline-flex h-9 items-center gap-1 rounded-xl border border-midnight/25 bg-parchment/50 px-3 text-[11px] font-bold text-midnight transition hover:bg-midnight hover:text-white"
+                                          >
+                                            <Eye className="h-3.5 w-3.5" />
+                                            <span>مراجعة الإجابات</span>
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          disabled={isAfterEnd}
+                                          onClick={() =>
+                                            setActiveAutoQuiz({
+                                              weekNumber: weekNum,
+                                              completedPoints: null,
+                                              taskId: task.id,
+                                            })
+                                          }
+                                          className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-burgundy px-3 text-xs font-bold text-white shadow-xs transition hover:opacity-95 active:scale-[0.98] disabled:opacity-50"
+                                        >
+                                          <ClipboardCheck className="h-4 w-4 text-gold-bright" />
+                                          <span>
+                                            {isAfterEnd
+                                              ? 'انتهت فترة التحدي'
+                                              : `ابدأ ${quiz.titleAr} الآن (${quiz.totalItems} سؤال • تصحيح فوري)`}
+                                          </span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {status === 'rejected' && existingSub?.adminNote?.trim() && (
+                          <p className="rounded-xl bg-status-rejectedBg px-3 py-1.5 text-xs font-medium text-burgundy">
+                            ملاحظة الخادم: {existingSub.adminNote}
+                          </p>
+                        )}
+
+                        {isWeeklyExamTask ? (
+                          <div className="flex items-center gap-1.5 rounded-xl bg-white px-3 py-2 border border-parchment-outline/70">
+                            <Sparkles className="h-3.5 w-3.5 shrink-0 text-gold-warm" />
+                            <span className="text-[11px] font-bold text-midnight">
+                              تصحيح وإضافة النقاط تلقائياً لرصيدك فور إنهاء المسابقة
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-2 pt-0.5">
+                            {status ? (
+                              <StatusBadge status={status} />
+                            ) : (
+                              <span className="text-[11px] text-ink-muted">
+                                {isAfterEnd
+                                  ? 'انتهت فترة التحدي (5/1/2027)'
                                   : isBeforeStart
-                                    ? 'تجربة التسجيل 🧪'
-                                    : 'تسجيل الإنجاز'}
-                        </button>
+                                    ? 'اضغط للتجربة في الوضع التجريبي 🧪'
+                                    : 'اضغط لتسجيل إنجازك الآن'}
+                              </span>
+                            )}
+
+                            <button
+                              type="button"
+                              disabled={isLocked}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (!isLocked) openTaskSubmission(task);
+                              }}
+                              className={`h-11 shrink-0 rounded-2xl px-4 text-xs font-bold transition ${
+                                isLocked
+                                  ? 'bg-parchment-variant text-ink-muted'
+                                  : 'bg-midnight text-white shadow-sm hover:bg-midnight-dark active:scale-95'
+                              }`}
+                            >
+                              {status === 'approved'
+                                ? 'تم الاعتماد'
+                                : status === 'pending'
+                                  ? 'تم الإرسال'
+                                  : isAfterEnd
+                                    ? 'انتهى التحدي'
+                                    : status === 'rejected'
+                                      ? 'إعادة التسجيل'
+                                      : isBeforeStart
+                                        ? 'تجربة التسجيل 🧪'
+                                        : 'تسجيل الإنجاز'}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -862,7 +849,7 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
       </div>
 
       {/* Logout Footer */}
-      <div className="flex justify-center pt-2">
+      <div className="flex justify-center pt-1">
         <button
           type="button"
           onClick={onLogout}

@@ -1,10 +1,15 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -13,18 +18,19 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +42,8 @@ import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MenuBook
@@ -45,8 +53,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -56,13 +63,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -75,7 +82,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.AutoContentBank
 import com.example.data.ChallengeTask
@@ -106,13 +115,6 @@ import com.example.ui.theme.MidnightTealDark
 import com.example.ui.theme.NativityBurgundy
 import com.example.ui.theme.PendingAmberBg
 import com.example.ui.theme.WarmGold
-
-private enum class TaskFilter(val labelAr: String) {
-    ALL("كل المهام"),
-    DAILY("يومي"),
-    WEEKLY("أسبوعي"),
-    ONCE("مرة في التحدي")
-}
 
 private data class TaskGroupSection(
     val frequency: TaskFrequency,
@@ -157,7 +159,7 @@ fun DailyTasksScreen(
     val daysToEnd = remember(today) { FastCalendar.daysRemainingToFeast(today) }
     val fastProgress = (currentDay.toFloat() / FastCalendar.FAST_DAYS_COUNT.toFloat()).coerceIn(0f, 1f)
 
-    var selectedFilterIdx by remember { mutableIntStateOf(0) }
+    var expandedTaskId by remember { mutableStateOf<String?>(null) }
     var selectedTaskForSheet by remember { mutableStateOf<ChallengeTask?>(null) }
     var sheetInitialNote by remember { mutableStateOf("") }
     var activeAutoQuiz by remember { mutableStateOf<ActiveAutoQuizDialogState?>(null) }
@@ -309,9 +311,9 @@ fun DailyTasksScreen(
         label = "pending_pts"
     )
 
-    // Strictly ordered sections: Daily -> Weekly -> Once
-    val visibleSections = remember(activeTasks, selectedFilterIdx) {
-        val allGroups = listOf(
+    // Strictly ordered sections: Daily -> Weekly -> Once (no category filter chips)
+    val visibleSections = remember(activeTasks) {
+        listOf(
             TaskGroupSection(
                 frequency = TaskFrequency.DAILY,
                 titleAr = "المهام اليومية",
@@ -330,16 +332,10 @@ fun DailyTasksScreen(
                 subtitleAr = "مرة واحدة خلال الصوم",
                 tasks = activeTasks.filter { TaskFrequency.fromKey(it.frequency) == TaskFrequency.ONCE }
             )
-        )
-        val filtered = when (TaskFilter.entries[selectedFilterIdx]) {
-            TaskFilter.ALL -> allGroups
-            TaskFilter.DAILY -> allGroups.filter { it.frequency == TaskFrequency.DAILY }
-            TaskFilter.WEEKLY -> allGroups.filter { it.frequency == TaskFrequency.WEEKLY }
-            TaskFilter.ONCE -> allGroups.filter { it.frequency == TaskFrequency.ONCE }
-        }
-        filtered.filter { it.tasks.isNotEmpty() }
+        ).filter { it.tasks.isNotEmpty() }
     }
-    val visibleTaskCount = visibleSections.sumOf { it.tasks.size }
+
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -349,44 +345,44 @@ fun DailyTasksScreen(
             modifier = Modifier
                 .widthIn(max = 640.dp)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Interactive Nativity Hero Card
+            // Compact Nativity Hero Welcome Card
             item {
                 Card(
-                    shape = RoundedCornerShape(26.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(228.dp)
+                            .height(IntrinsicSize.Min)
                     ) {
                         Image(
                             painter = painterResource(id = R.drawable.img_nativity_hero),
                             contentDescription = "نجمة بيت لحم لصوم الميلاد المجيد",
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.matchParentSize()
                         )
                         Box(
                             modifier = Modifier
-                                .fillMaxSize()
+                                .matchParentSize()
                                 .background(
                                     Brush.verticalGradient(
                                         colors = listOf(
-                                            MidnightTealDark.copy(alpha = 0.58f),
-                                            MidnightTealDark.copy(alpha = 0.94f)
+                                            MidnightTealDark.copy(alpha = 0.64f),
+                                            MidnightTealDark.copy(alpha = 0.95f)
                                         )
                                     )
                                 )
                         )
                         Column(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(18.dp),
-                            verticalArrangement = Arrangement.SpaceBetween
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -395,66 +391,79 @@ fun DailyTasksScreen(
                             ) {
                                 Column(
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    Text(
-                                        text = "أهلاً يا ${user.fullName} ✨",
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    val daySubtitle = when {
-                                        isBeforeStart -> "وضع تجريبي 🧪 • التحدي الرسمي يبدأ خلال $daysToStart يوم (30/11)"
-                                        isAfterEnd -> "انتهى التحدي يوم 5 يناير 2027 🎉"
-                                        else -> "اليوم $currentDay من ${FastCalendar.FAST_DAYS_COUNT} • باقي $daysToEnd يوم على النهاية"
-                                    }
-                                    Text(
-                                        text = daySubtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = BrightGold
-                                    )
-                                    if (rankEntry != null) {
-                                        Surface(
-                                            color = NativityBurgundy,
-                                            shape = RoundedCornerShape(50),
-                                            border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.45f)),
-                                            modifier = Modifier
-                                                .padding(top = 4.dp)
-                                                .clip(RoundedCornerShape(50))
-                                                .clickable { onOpenMyRank() }
-                                                .testTag("hero_my_rank_pill")
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "أهلاً يا ${user.fullName} ✨",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (rankEntry != null) {
+                                            Surface(
+                                                color = NativityBurgundy,
+                                                shape = RoundedCornerShape(50),
+                                                border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.5f)),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(50))
+                                                    .clickable { onOpenMyRank() }
+                                                    .testTag("hero_my_rank_pill")
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.EmojiEvents,
-                                                    contentDescription = "مركزك الحالي",
-                                                    tint = BrightGold,
-                                                    modifier = Modifier.size(15.dp)
-                                                )
-                                                Text(
-                                                    text = "مركزك الآن: #${rankEntry.rank}",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = Color.White
-                                                )
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.EmojiEvents,
+                                                        contentDescription = "مركزك الحالي",
+                                                        tint = BrightGold,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                    Text(
+                                                        text = "#${rankEntry.rank}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color.White
+                                                    )
+                                                }
                                             }
                                         }
                                     }
+
+                                    val daySubtitle = when {
+                                        isBeforeStart -> "وضع تجريبي 🧪 • التحدي يبدأ خلال $daysToStart يوم (30/11)"
+                                        isAfterEnd -> "انتهى التحدي يوم 5 يناير 2027 🎉"
+                                        else -> "اليوم $currentDay من ${FastCalendar.FAST_DAYS_COUNT} • متبقي $daysToEnd يوم"
+                                    }
+                                    Text(
+                                        text = daySubtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = BrightGold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
+
+                                Spacer(modifier = Modifier.width(8.dp))
 
                                 Box(
                                     contentAlignment = Alignment.Center,
-                                    modifier = Modifier.size(76.dp)
+                                    modifier = Modifier.size(54.dp)
                                 ) {
                                     Canvas(modifier = Modifier.fillMaxSize()) {
-                                        val stroke = 7.dp.toPx()
+                                        val stroke = 5.5.dp.toPx()
                                         val inset = stroke / 2f
                                         val arcSize = Size(size.width - stroke, size.height - stroke)
                                         drawArc(
-                                            color = Color.White.copy(alpha = 0.18f),
+                                            color = Color.White.copy(alpha = 0.2f),
                                             startAngle = -90f,
                                             sweepAngle = 360f,
                                             useCenter = false,
@@ -475,42 +484,48 @@ fun DailyTasksScreen(
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Text(
                                             text = "$completedNowCount/${activeTasks.size}",
-                                            style = MaterialTheme.typography.titleSmall,
+                                            fontSize = 11.sp,
+                                            lineHeight = 12.sp,
                                             color = Color.White,
-                                            fontWeight = FontWeight.Bold
+                                            fontWeight = FontWeight.ExtraBold
                                         )
                                         Text(
                                             text = "مُنجَز",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = BrightGold
+                                            fontSize = 9.sp,
+                                            lineHeight = 10.sp,
+                                            color = BrightGold,
+                                            fontWeight = FontWeight.SemiBold
                                         )
                                     }
                                 }
                             }
 
+                            // Slim Horizontal Score Row
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Surface(
                                     color = WarmGold,
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "$animatedApproved",
-                                            style = MaterialTheme.typography.headlineSmall,
-                                            color = MidnightTealDark,
-                                            fontWeight = FontWeight.Bold
+                                            text = if (isBeforeStart) "تجريبية 🧪" else "المعتمدة ✅",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MidnightTealDark
                                         )
                                         Text(
-                                            text = if (isBeforeStart) "نقاط تجريبية 🧪" else "نقاطك المعتمدة ✅",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MidnightTealDark
+                                            text = "$animatedApproved",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MidnightTealDark,
+                                            fontWeight = FontWeight.ExtraBold
                                         )
                                     }
                                 }
@@ -518,23 +533,25 @@ fun DailyTasksScreen(
                                 Surface(
                                     color = Color.White.copy(alpha = 0.14f),
                                     border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.45f)),
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "$animatedPending",
-                                            style = MaterialTheme.typography.headlineSmall,
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold
+                                            text = "معلقة ⏳",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = BrightGold
                                         )
                                         Text(
-                                            text = "قيد المراجعة ⏳",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = BrightGold
+                                            text = "$animatedPending",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.ExtraBold
                                         )
                                     }
                                 }
@@ -544,7 +561,7 @@ fun DailyTasksScreen(
                                 progress = { fastProgress },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(6.dp)
+                                    .height(4.dp)
                                     .clip(RoundedCornerShape(50)),
                                 color = BrightGold,
                                 trackColor = Color.White.copy(alpha = 0.24f),
@@ -555,132 +572,114 @@ fun DailyTasksScreen(
                 }
             }
 
-            // Trial Mode Banner — automatically hidden starting Nov 30, 2026
+            // Compact Trial Mode Banner — automatically hidden starting Nov 30, 2026
             if (!isWithinWindow) {
                 item {
                     Card(
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = if (isBeforeStart) PendingAmberBg else NativityBurgundy.copy(alpha = 0.1f)
+                            containerColor = when {
+                                isBeforeStart && isDark -> WarmGold.copy(alpha = 0.16f)
+                                isBeforeStart -> PendingAmberBg
+                                else -> NativityBurgundy.copy(alpha = 0.14f)
+                            }
                         ),
                         border = BorderStroke(
-                            1.2.dp,
-                            if (isBeforeStart) WarmGold else NativityBurgundy.copy(alpha = 0.45f)
+                            1.dp,
+                            if (isBeforeStart) WarmGold.copy(alpha = 0.7f) else NativityBurgundy.copy(alpha = 0.45f)
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("challenge_window_banner")
                     ) {
                         Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
                                 text = if (isBeforeStart) {
-                                    "الوضع التجريبي مفعل حتى 30 نوفمبر 🧪 (متبقي $daysToStart يوم)"
+                                    "الوضع التجريبي 🧪 (متبقي $daysToStart يوم على بداية التحدي 30/11)"
                                 } else {
-                                    "انتهت فترة تحدي طريق المزود 🎉"
+                                    "انتهت فترة تحدي طريق المزود يوم 5 يناير 2027 🎉"
                                 },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = if (isBeforeStart) MidnightTealDark else NativityBurgundy,
-                                fontWeight = FontWeight.Bold
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isBeforeStart) {
+                                    if (isDark) BrightGold else MidnightTealDark
+                                } else {
+                                    if (isDark) Color(0xFFF3A7B4) else NativityBurgundy
+                                },
+                                fontWeight = FontWeight.ExtraBold
                             )
                             Text(
                                 text = if (isBeforeStart) {
-                                    "جرّب تسجيل المهام الآن بحرية لتتعود على التطبيق! هذه النقاط تجريبية فقط، ومن يوم 30 نوفمبر 2026 يختفي هذا التنويه وتبدأ النتائج الرسمية من الصفر حتى 5 يناير 2027."
+                                    "جرّب المهام بحرية الآن؛ يختفي هذا التنويه تلقائياً يوم 30 نوفمبر وتبدأ النتائج الرسمية من الصفر."
                                 } else {
-                                    "انتهت فترة تسجيل المهام يوم 5 يناير 2027. يمكنك متابعة مركزك وسجلك بانتظار إعلان الفائزين الـ 10!"
+                                    "يمكنك متابعة مركزك وسجلك بانتظار إعلان الفائزين الـ 10!"
                                 },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
                             )
                         }
                     }
                 }
             }
 
-            // Automatic Daily Verse + Coptic Orthodox Church Fathers Quote Banner
+            // Prominent Automatic Daily Verse + Coptic Orthodox Church Fathers Quote Banner
             item {
                 DailyVerseBanner(
                     verseText = todayDevotion.verseText,
                     reference = todayDevotion.verseRef,
-                    encouragement = "«${todayDevotion.fatherQuote}» — ${todayDevotion.fatherName}",
-                    onShare = { text -> sharePlainText(context, text, "مشاركة آية اليوم") }
+                    fatherQuote = todayDevotion.fatherQuote,
+                    fatherName = todayDevotion.fatherName,
+                    chapterLabel = todayDevotion.chapterLabel,
+                    onShare = { text -> sharePlainText(context, text, "مشاركة آية وقول آبائي لليوم") }
                 )
             }
 
-            // Interactive Category Filter Chips
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "مهام طريق المزود ($visibleTaskCount)",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(TaskFilter.entries.indices.toList()) { idx ->
-                            val filter = TaskFilter.entries[idx]
-                            FilterChip(
-                                selected = selectedFilterIdx == idx,
-                                onClick = { selectedFilterIdx = idx },
-                                label = { Text(filter.labelAr) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MidnightTeal,
-                                    selectedLabelColor = Color.White
-                                ),
-                                modifier = Modifier.testTag("task_filter_${filter.name.lowercase()}")
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Strictly Ordered Sections: Daily -> Weekly -> Once
+            // Strictly Ordered Sections: Daily -> Weekly -> Once (Compact Slim Accordion Cards)
             visibleSections.forEach { section ->
-                if (TaskFilter.entries[selectedFilterIdx] == TaskFilter.ALL) {
-                    item(key = "header_${section.frequency.key}") {
+                item(key = "header_${section.frequency.key}") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp, start = 4.dp, end = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp, start = 4.dp, end = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(WarmGold)
-                                )
-                                Text(
-                                    text = section.titleAr,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                    shape = RoundedCornerShape(50)
-                                ) {
-                                    Text(
-                                        text = "${section.tasks.size}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                            Text(
-                                text = section.subtitleAr,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(WarmGold)
                             )
+                            Text(
+                                text = section.titleAr,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isDark) BrightGold else MidnightTeal
+                            )
+                            Surface(
+                                color = (if (isDark) BrightGold else MidnightTeal).copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = "${section.tasks.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isDark) BrightGold else MidnightTeal,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                )
+                            }
                         }
+                        Text(
+                            text = section.subtitleAr,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
 
@@ -693,8 +692,11 @@ fun DailyTasksScreen(
 
                     InteractiveTaskCard(
                         task = task,
-                        frequency = freq,
                         existingSubmission = existingSub,
+                        isExpanded = expandedTaskId == task.id,
+                        onToggleExpand = {
+                            expandedTaskId = if (expandedTaskId == task.id) null else task.id
+                        },
                         isBeforeStart = isBeforeStart,
                         isAfterEnd = isAfterEnd,
                         activeWeek = activeWeek,
@@ -727,7 +729,7 @@ fun DailyTasksScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 8.dp),
+                        .padding(vertical = 6.dp),
                     horizontalArrangement = Arrangement.Center
                 ) {
                     TextButton(
@@ -738,11 +740,12 @@ fun DailyTasksScreen(
                             imageVector = Icons.AutoMirrored.Filled.Logout,
                             contentDescription = "تسجيل الخروج",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "تسجيل الخروج / التبديل لحساب آخر",
+                            style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -755,8 +758,9 @@ fun DailyTasksScreen(
 @Composable
 private fun InteractiveTaskCard(
     task: ChallengeTask,
-    frequency: TaskFrequency,
     existingSubmission: TaskSubmission?,
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit,
     isBeforeStart: Boolean,
     isAfterEnd: Boolean,
     activeWeek: WeeklySyllabusItem,
@@ -776,359 +780,582 @@ private fun InteractiveTaskCard(
     val status = existingSubmission?.let { SubmissionStatus.fromKey(it.status) }
     val isLocked = isAfterEnd || status == SubmissionStatus.PENDING || status == SubmissionStatus.APPROVED
 
-    val borderColor by animateColorAsState(
-        targetValue = when (status) {
-            SubmissionStatus.APPROVED -> ApprovedEmerald.copy(alpha = 0.7f)
-            SubmissionStatus.PENDING -> WarmGold.copy(alpha = 0.75f)
-            SubmissionStatus.REJECTED -> NativityBurgundy.copy(alpha = 0.65f)
-            null -> MaterialTheme.colorScheme.outlineVariant
-        },
-        label = "task_card_border"
-    )
-
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val accentTeal = if (isDark) BrightGold else MidnightTeal
-    val accentBurgundy = if (isDark) Color(0xFFF3A7B4) else NativityBurgundy
-
-    val iconBg by animateColorAsState(
-        targetValue = when (status) {
-            SubmissionStatus.APPROVED -> ApprovedEmerald.copy(alpha = 0.14f)
-            SubmissionStatus.PENDING -> WarmGold.copy(alpha = 0.16f)
-            else -> accentTeal.copy(alpha = 0.14f)
-        },
-        label = "task_icon_bg"
-    )
-
-    val iconTint by animateColorAsState(
-        targetValue = when (status) {
-            SubmissionStatus.APPROVED -> ApprovedEmerald
-            SubmissionStatus.PENDING -> WarmGold
-            else -> accentTeal
-        },
-        label = "task_icon_tint"
-    )
-
     val isBibleTask = task.id == "task_bible_reading"
     val isIncarnationTask = task.id == "task_incarnation_book"
     val isWeeklyExamTask =
         task.id == "task_weekly_exam_incarnation" || task.id == "task_weekly_quiz"
 
+    val anyAutoQuizSolved = remember(isWeeklyExamTask, enabledQuizWeeks, userSubmissions, userId, today) {
+        isWeeklyExamTask && enabledQuizWeeks.any { w ->
+            AutoContentBank.findUserAutoQuizSubmission(userSubmissions, userId, w, today) != null
+        }
+    }
+    val effectiveStatus = if (anyAutoQuizSolved) SubmissionStatus.APPROVED else status
+
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val accentTeal = if (isDark) BrightGold else MidnightTeal
+    val accentBurgundy = if (isDark) Color(0xFFF3A7B4) else NativityBurgundy
+    val pointsBg = if (isDark) WarmGold.copy(alpha = 0.22f) else PendingAmberBg
+    val pointsFg = if (isDark) BrightGold else WarmGold
+
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isExpanded -> accentTeal.copy(alpha = 0.65f)
+            effectiveStatus == SubmissionStatus.APPROVED -> ApprovedEmerald.copy(alpha = 0.6f)
+            effectiveStatus == SubmissionStatus.PENDING -> WarmGold.copy(alpha = 0.7f)
+            effectiveStatus == SubmissionStatus.REJECTED -> NativityBurgundy.copy(alpha = 0.65f)
+            else -> MaterialTheme.colorScheme.outlineVariant
+        },
+        label = "task_card_border"
+    )
+
+    val iconBg by animateColorAsState(
+        targetValue = when (effectiveStatus) {
+            SubmissionStatus.APPROVED -> ApprovedEmerald.copy(alpha = 0.16f)
+            SubmissionStatus.PENDING -> WarmGold.copy(alpha = 0.18f)
+            SubmissionStatus.REJECTED -> NativityBurgundy.copy(alpha = 0.18f)
+            null -> accentTeal.copy(alpha = 0.14f)
+        },
+        label = "task_icon_bg"
+    )
+
+    val iconTint by animateColorAsState(
+        targetValue = when (effectiveStatus) {
+            SubmissionStatus.APPROVED -> ApprovedEmerald
+            SubmissionStatus.PENDING -> if (isDark) BrightGold else WarmGold
+            SubmissionStatus.REJECTED -> accentBurgundy
+            null -> accentTeal
+        },
+        label = "task_icon_tint"
+    )
+
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (isExpanded) 180f else 0f,
+        animationSpec = tween(220),
+        label = "task_chevron_rotation"
+    )
+
     Card(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(width = if (status != null) 1.4.dp else 1.dp, color = borderColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isLocked) 1.dp else 3.dp),
+        border = BorderStroke(
+            width = if (isExpanded || effectiveStatus != null) 1.2.dp else 1.dp,
+            color = borderColor
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isExpanded) 4.dp else 1.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .clickable(enabled = !isLocked && !isWeeklyExamTask) { onSubmitClick() }
+            .testTag("task_card_${task.id}")
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Slim Single-Line Collapsed Header Row (Min 52dp touch target)
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .clickable { onToggleExpand() }
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .testTag("task_header_${task.id}"),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .background(iconBg),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = when (status) {
+                        imageVector = when (effectiveStatus) {
                             SubmissionStatus.APPROVED -> Icons.Filled.CheckCircle
                             SubmissionStatus.PENDING -> Icons.Filled.HourglassTop
-                            else -> taskIconForKey(task.iconKey)
+                            SubmissionStatus.REJECTED -> Icons.Filled.ErrorOutline
+                            null -> taskIconForKey(task.iconKey)
                         },
                         contentDescription = task.title,
                         tint = iconTint,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
 
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = task.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                Text(
+                    text = task.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                if (isWeeklyExamTask && enabledQuizWeeks.isNotEmpty() && !anyAutoQuizSolved) {
+                    Surface(
+                        color = NativityBurgundy,
+                        shape = RoundedCornerShape(50)
                     ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(50)
-                        ) {
-                            Text(
-                                text = frequency.labelAr,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
-                        Surface(
-                            color = PendingAmberBg,
-                            shape = RoundedCornerShape(50)
-                        ) {
-                            Text(
-                                text = "+${task.points} نقطة",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = WarmGold,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
+                        Text(
+                            text = "مفتوحة",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
                     }
                 }
-            }
 
-            if (task.description.isNotBlank()) {
-                Text(
-                    text = task.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                Surface(
+                    color = pointsBg,
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text(
+                        text = "+${task.points}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = pointsFg,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+
+                Icon(
+                    imageVector = Icons.Filled.ExpandMore,
+                    contentDescription = if (isExpanded) "إغلاق التفاصيل" else "فتح التفاصيل",
+                    tint = if (isExpanded) accentTeal else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .rotate(chevronRotation)
                 )
             }
 
-            // INLINE: Daily Bible Plan + In-App Chapter Reader
-            if (isBibleTask) {
-                Surface(
-                    color = MaterialTheme.colorScheme.background,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, accentTeal.copy(alpha = 0.28f)),
-                    modifier = Modifier.fillMaxWidth()
+            // Smooth Expandable Details & Action Controls
+            AnimatedVisibility(
+                visible = isExpanded,
+                enter = expandVertically(animationSpec = tween(220)) + fadeIn(animationSpec = tween(180)),
+                exit = shrinkVertically(animationSpec = tween(200)) + fadeOut(animationSpec = tween(140))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.2f else 0.28f))
                 ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "📖 ورد اليوم (${activeWeek.titleAr} • ${todayOfficialBible.dateLabelAr})",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = accentTeal
-                            )
-                            Surface(
-                                color = accentTeal.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(50)
-                            ) {
-                                Text(
-                                    text = todayOfficialBible.shortLabelAr,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = accentTeal,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            text = todayOfficialBible.fullLabelAr,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "منهج الأسبوع: ${activeWeek.bibleRangeAr}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = onOpenBibleReader,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = MidnightTeal),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("open_inapp_bible_reader_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.MenuBook,
-                                    contentDescription = null,
-                                    tint = BrightGold,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "اقرأ إصحاح اليوم",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = onOpenReminders,
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, accentTeal.copy(alpha = 0.4f)),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                modifier = Modifier.testTag("inline_bible_reminder_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.AccessTime,
-                                    contentDescription = "وقت التذكير",
-                                    tint = accentTeal,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = bibleReminderTimeLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = accentTeal
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                    )
 
-            // INLINE: Weekly "On the Incarnation" Reading + In-App PDF Reader
-            if (isIncarnationTask) {
-                Surface(
-                    color = if (isDark) NativityBurgundy.copy(alpha = 0.22f) else PendingAmberBg.copy(alpha = 0.65f),
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, accentBurgundy.copy(alpha = 0.32f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        if (task.description.isNotBlank()) {
                             Text(
-                                text = "📚 ورد ${activeWeek.titleAr} (${activeWeek.dateRangeAr})",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = accentBurgundy
-                            )
-                            Surface(
-                                color = accentBurgundy.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(50)
-                            ) {
-                                Text(
-                                    text = "ص ${activeWeek.pdfStartPage} – ${activeWeek.pdfEndPage}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = accentBurgundy,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            text = activeWeek.incarnationBookAr,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Button(
-                            onClick = onOpenBookReader,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = NativityBurgundy),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("open_inapp_book_reader_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Book,
-                                contentDescription = null,
-                                tint = BrightGold,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "اقرأ ورد هذا الأسبوع من الكتاب داخل التطبيق",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White
+                                text = task.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                    }
-                }
-            }
 
-            // INLINE: Automatic 100-Question Weekly Quizzes (Direct Auto-Grading & Credit)
-            if (isWeeklyExamTask) {
-                Surface(
-                    color = if (isDark) NativityBurgundy.copy(alpha = 0.2f) else NativityBurgundy.copy(alpha = 0.06f),
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, accentBurgundy.copy(alpha = 0.32f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "${activeWeek.titleAr} (${activeWeek.dateRangeAr})",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = accentTeal
-                            )
+                        // INLINE: Daily Bible Plan + In-App Chapter Reader
+                        if (isBibleTask) {
                             Surface(
-                                color = accentBurgundy.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(50)
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, accentTeal.copy(alpha = 0.3f)),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                Column(
+                                    modifier = Modifier.padding(11.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.CalendarToday,
-                                        contentDescription = null,
-                                        tint = accentBurgundy,
-                                        modifier = Modifier.size(11.dp)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "📖 ورد اليوم (${activeWeek.titleAr} • ${todayOfficialBible.dateLabelAr})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = accentTeal
+                                        )
+                                        Surface(
+                                            color = accentTeal.copy(alpha = 0.14f),
+                                            shape = RoundedCornerShape(50)
+                                        ) {
+                                            Text(
+                                                text = todayOfficialBible.shortLabelAr,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = accentTeal,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = todayOfficialBible.fullLabelAr,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "${activeWeek.examLabelAr}: ${activeWeek.examDateAr}",
+                                        text = "منهج الأسبوع: ${activeWeek.bibleRangeAr}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = accentBurgundy
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 2.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = onOpenBibleReader,
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = MidnightTeal),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("open_inapp_bible_reader_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.MenuBook,
+                                                contentDescription = null,
+                                                tint = BrightGold,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "اقرأ إصحاح اليوم",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = Color.White
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = onOpenReminders,
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, accentTeal.copy(alpha = 0.4f)),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                            modifier = Modifier.testTag("inline_bible_reminder_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.AccessTime,
+                                                contentDescription = "وقت التذكير",
+                                                tint = accentTeal,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = bibleReminderTimeLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = accentTeal
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
-                        Text(
-                            text = "الإنجيل: ${activeWeek.bibleRangeAr}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "كتاب تجسد الكلمة: ${activeWeek.incarnationBookAr}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
 
-                        if (enabledQuizWeeks.isEmpty()) {
+                        // INLINE: Weekly "On the Incarnation" Reading + In-App PDF Reader
+                        if (isIncarnationTask) {
+                            Surface(
+                                color = if (isDark) NativityBurgundy.copy(alpha = 0.22f) else PendingAmberBg.copy(alpha = 0.65f),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, accentBurgundy.copy(alpha = 0.34f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(11.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "📚 ورد ${activeWeek.titleAr} (${activeWeek.dateRangeAr})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = accentBurgundy
+                                        )
+                                        Surface(
+                                            color = accentBurgundy.copy(alpha = 0.16f),
+                                            shape = RoundedCornerShape(50)
+                                        ) {
+                                            Text(
+                                                text = "ص ${activeWeek.pdfStartPage} – ${activeWeek.pdfEndPage}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = accentBurgundy,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = activeWeek.incarnationBookAr,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Button(
+                                        onClick = onOpenBookReader,
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = NativityBurgundy),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("open_inapp_book_reader_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Book,
+                                            contentDescription = null,
+                                            tint = BrightGold,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "اقرأ ورد هذا الأسبوع من الكتاب داخل التطبيق",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // INLINE: Automatic 100-Question Weekly Quizzes
+                        if (isWeeklyExamTask) {
+                            Surface(
+                                color = if (isDark) NativityBurgundy.copy(alpha = 0.2f) else NativityBurgundy.copy(alpha = 0.06f),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, accentBurgundy.copy(alpha = 0.34f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(11.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "${activeWeek.titleAr} (${activeWeek.dateRangeAr})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = accentTeal
+                                        )
+                                        Surface(
+                                            color = accentBurgundy.copy(alpha = 0.16f),
+                                            shape = RoundedCornerShape(50)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.CalendarToday,
+                                                    contentDescription = null,
+                                                    tint = accentBurgundy,
+                                                    modifier = Modifier.size(11.dp)
+                                                )
+                                                Text(
+                                                    text = "${activeWeek.examLabelAr}: ${activeWeek.examDateAr}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = accentBurgundy
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = "الإنجيل: ${activeWeek.bibleRangeAr}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "كتاب تجسد الكلمة: ${activeWeek.incarnationBookAr}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+
+                                    if (enabledQuizWeeks.isEmpty()) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surface,
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Lock,
+                                                    contentDescription = null,
+                                                    tint = WarmGold,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = "لا توجد مسابقة مفعّلة حالياً — ستظهر هنا تلقائياً فور تفعيلها من خدام التحدي",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        enabledQuizWeeks.forEach { weekNum ->
+                                            val quiz = remember(weekNum) {
+                                                AutoContentBank.getAutoWeeklyQuiz(context, weekNum)
+                                            }
+                                            val solvedSub = AutoContentBank.findUserAutoQuizSubmission(
+                                                submissions = userSubmissions,
+                                                userId = userId,
+                                                weekNumber = weekNum,
+                                                today = today
+                                            )
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.surface,
+                                                shape = RoundedCornerShape(14.dp),
+                                                border = BorderStroke(1.dp, accentBurgundy.copy(alpha = 0.25f)),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(10.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = quiz.titleAr,
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            color = accentTeal,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        Surface(
+                                                            color = WarmGold.copy(alpha = 0.2f),
+                                                            shape = RoundedCornerShape(50)
+                                                        ) {
+                                                            Text(
+                                                                text = "${quiz.totalItems} سؤال • ${quiz.maxPoints} نقطة",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = accentTeal,
+                                                                fontWeight = FontWeight.Bold,
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = quiz.subtitleAr,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    if (solvedSub != null) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Surface(
+                                                                color = if (isDark) ApprovedEmerald.copy(alpha = 0.2f) else ApprovedEmeraldBg,
+                                                                shape = RoundedCornerShape(50)
+                                                            ) {
+                                                                Row(
+                                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Filled.CheckCircle,
+                                                                        contentDescription = null,
+                                                                        tint = ApprovedEmerald,
+                                                                        modifier = Modifier.size(14.dp)
+                                                                    )
+                                                                    Text(
+                                                                        text = "تم الحل: ${solvedSub.points} / ${quiz.maxPoints} نقطة",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = ApprovedEmerald,
+                                                                        fontWeight = FontWeight.ExtraBold
+                                                                    )
+                                                                }
+                                                            }
+                                                            OutlinedButton(
+                                                                onClick = { onOpenAutoQuiz(weekNum, solvedSub.points) },
+                                                                shape = RoundedCornerShape(10.dp),
+                                                                border = BorderStroke(1.dp, accentTeal.copy(alpha = 0.45f)),
+                                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                                modifier = Modifier.testTag("review_auto_quiz_w$weekNum")
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Filled.Visibility,
+                                                                    contentDescription = null,
+                                                                    tint = accentTeal,
+                                                                    modifier = Modifier.size(14.dp)
+                                                                )
+                                                                Spacer(modifier = Modifier.width(4.dp))
+                                                                Text(
+                                                                    text = "مراجعة الإجابات",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = accentTeal,
+                                                                    fontWeight = FontWeight.Bold
+                                                                )
+                                                            }
+                                                        }
+                                                    } else {
+                                                        Button(
+                                                            onClick = { onOpenAutoQuiz(weekNum, null) },
+                                                            enabled = !isAfterEnd,
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            colors = ButtonDefaults.buttonColors(containerColor = NativityBurgundy),
+                                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .testTag("start_auto_quiz_w$weekNum")
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Filled.Quiz,
+                                                                contentDescription = null,
+                                                                tint = BrightGold,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                            Spacer(modifier = Modifier.width(6.dp))
+                                                            Text(
+                                                                text = if (isAfterEnd) {
+                                                                    "انتهت فترة التحدي"
+                                                                } else {
+                                                                    "ابدأ ${quiz.titleAr} (${quiz.totalItems} سؤال • تصحيح فوري)"
+                                                                },
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                color = Color.White
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (status == SubmissionStatus.REJECTED && !existingSubmission?.adminNote.isNullOrBlank()) {
+                            Text(
+                                text = "ملاحظة الخادم: ${existingSubmission?.adminNote}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = accentBurgundy
+                            )
+                        }
+
+                        if (isWeeklyExamTask) {
                             Surface(
                                 color = MaterialTheme.colorScheme.surface,
                                 shape = RoundedCornerShape(12.dp),
@@ -1136,239 +1363,71 @@ private fun InteractiveTaskCard(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(10.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Filled.Lock,
+                                        imageVector = Icons.Filled.AutoAwesome,
                                         contentDescription = null,
                                         tint = WarmGold,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(15.dp)
                                     )
                                     Text(
-                                        text = "لا توجد مسابقة مفعّلة حالياً — ستظهر هنا تلقائياً فور تفعيلها من خدام التحدي",
+                                        text = "تصحيح وإضافة النقاط تلقائياً لرصيدك فور إنهاء المسابقة",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = accentTeal,
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
                         } else {
-                            enabledQuizWeeks.forEach { weekNum ->
-                                val quiz = remember(weekNum) {
-                                    AutoContentBank.getAutoWeeklyQuiz(context, weekNum)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (status != null) {
+                                    StatusBadge(status = status)
+                                } else {
+                                    Text(
+                                        text = when {
+                                            isAfterEnd -> "انتهت فترة التحدي (5/1/2027)"
+                                            isBeforeStart -> "اضغط للتجربة في الوضع التجريبي 🧪"
+                                            else -> "اضغط لتسجيل إنجازك الآن"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
-                                val solvedSub = AutoContentBank.findUserAutoQuizSubmission(
-                                    submissions = userSubmissions,
-                                    userId = userId,
-                                    weekNumber = weekNum,
-                                    today = today
-                                )
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surface,
+
+                                Button(
+                                    onClick = onSubmitClick,
+                                    enabled = !isLocked,
                                     shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.dp, accentBurgundy.copy(alpha = 0.25f)),
-                                    modifier = Modifier.fillMaxWidth()
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MidnightTeal,
+                                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant
+                                    ),
+                                    modifier = Modifier
+                                        .height(44.dp)
+                                        .testTag("submit_task_${task.id}")
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = quiz.titleAr,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = accentTeal,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Surface(
-                                                color = WarmGold.copy(alpha = 0.2f),
-                                                shape = RoundedCornerShape(50)
-                                            ) {
-                                                Text(
-                                                    text = "${quiz.totalItems} سؤال • ${quiz.maxPoints} نقطة",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = accentTeal,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        }
-                                        Text(
-                                            text = quiz.subtitleAr,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        if (solvedSub != null) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Surface(
-                                                    color = if (isDark) ApprovedEmerald.copy(alpha = 0.2f) else ApprovedEmeraldBg,
-                                                    shape = RoundedCornerShape(50)
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Filled.CheckCircle,
-                                                            contentDescription = null,
-                                                            tint = ApprovedEmerald,
-                                                            modifier = Modifier.size(14.dp)
-                                                        )
-                                                        Text(
-                                                            text = "تم الحل: ${solvedSub.points} / ${quiz.maxPoints} نقطة",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = ApprovedEmerald,
-                                                            fontWeight = FontWeight.ExtraBold
-                                                        )
-                                                    }
-                                                }
-                                                OutlinedButton(
-                                                    onClick = { onOpenAutoQuiz(weekNum, solvedSub.points) },
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    border = BorderStroke(1.dp, accentTeal.copy(alpha = 0.45f)),
-                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                                    modifier = Modifier.testTag("review_auto_quiz_w$weekNum")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.Visibility,
-                                                        contentDescription = null,
-                                                        tint = accentTeal,
-                                                        modifier = Modifier.size(14.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(4.dp))
-                                                    Text(
-                                                        text = "مراجعة الإجابات",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = accentTeal,
-                                                        fontWeight = FontWeight.Bold
-                                                    )
-                                                }
-                                            }
-                                        } else {
-                                            Button(
-                                                onClick = { onOpenAutoQuiz(weekNum, null) },
-                                                enabled = !isAfterEnd,
-                                                shape = RoundedCornerShape(12.dp),
-                                                colors = ButtonDefaults.buttonColors(containerColor = NativityBurgundy),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .testTag("start_auto_quiz_w$weekNum")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Quiz,
-                                                    contentDescription = null,
-                                                    tint = BrightGold,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text(
-                                                    text = if (isAfterEnd) {
-                                                        "انتهت فترة التحدي"
-                                                    } else {
-                                                        "ابدأ ${quiz.titleAr} (${quiz.totalItems} سؤال • تصحيح فوري)"
-                                                    },
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = Color.White
-                                                )
-                                            }
-                                        }
-                                    }
+                                    Text(
+                                        text = when {
+                                            status == SubmissionStatus.APPROVED -> "تم الاعتماد"
+                                            status == SubmissionStatus.PENDING -> "تم الإرسال"
+                                            isAfterEnd -> "انتهى التحدي"
+                                            status == SubmissionStatus.REJECTED -> "إعادة التسجيل"
+                                            isBeforeStart -> "تجربة التسجيل 🧪"
+                                            else -> "تسجيل الإنجاز"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (isLocked) MaterialTheme.colorScheme.onSurfaceVariant else Color.White
+                                    )
                                 }
                             }
                         }
-                    }
-                }
-            }
-
-            if (status == SubmissionStatus.REJECTED && !existingSubmission?.adminNote.isNullOrBlank()) {
-                Text(
-                    text = "ملاحظة الخادم: ${existingSubmission?.adminNote}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = accentBurgundy
-                )
-            }
-
-            if (isWeeklyExamTask) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = null,
-                            tint = WarmGold,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = "تصحيح وإضافة النقاط تلقائياً لرصيدك فور إنهاء المسابقة",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = accentTeal,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (status != null) {
-                        StatusBadge(status = status)
-                    } else {
-                        Text(
-                            text = when {
-                                isAfterEnd -> "انتهت فترة التحدي (5/1/2027)"
-                                isBeforeStart -> "اضغط للتجربة في الوضع التجريبي 🧪"
-                                else -> "اضغط لتسجيل إنجازك الآن"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Button(
-                        onClick = onSubmitClick,
-                        enabled = !isLocked,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MidnightTeal,
-                            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant
-                        ),
-                        modifier = Modifier
-                            .height(44.dp)
-                            .testTag("submit_task_${task.id}")
-                    ) {
-                        Text(
-                            text = when {
-                                status == SubmissionStatus.APPROVED -> "تم الاعتماد"
-                                status == SubmissionStatus.PENDING -> "تم الإرسال"
-                                isAfterEnd -> "انتهى التحدي"
-                                status == SubmissionStatus.REJECTED -> "إعادة التسجيل"
-                                isBeforeStart -> "تجربة التسجيل 🧪"
-                                else -> "تسجيل الإنجاز"
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (isLocked) MaterialTheme.colorScheme.onSurfaceVariant else Color.White
-                        )
                     }
                 }
             }
