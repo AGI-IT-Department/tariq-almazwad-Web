@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Download
@@ -50,6 +52,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,7 +66,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +82,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -90,6 +97,7 @@ import com.example.data.LeaderboardEntry
 import com.example.data.OfficialReadingPlan
 import com.example.data.TaskFrequency
 import com.example.data.TaskSubmission
+import com.example.data.YouthUser
 import com.example.ui.components.AutoWeeklyQuizDialog
 import com.example.ui.components.formatTimestampArabic
 import com.example.ui.components.openWhatsAppChat
@@ -115,6 +123,7 @@ fun AdminDashboardScreen(
     onLock: () -> Unit,
     onReviewSubmission: (String, Boolean, String) -> Unit,
     onApproveAllPending: () -> Unit,
+    onApproveSelectedPending: (List<String>) -> Unit,
     onAdjustBonus: (String, Int, String) -> Unit,
     onAdminAddUser: (fullName: String, phone: String, pin: String, initialBonus: Int) -> Unit,
     onAdminUpdateUser: (userId: String, fullName: String, phone: String, newPinOptional: String) -> Unit,
@@ -142,6 +151,7 @@ fun AdminDashboardScreen(
     val tabs = listOf(
         "طلبات الاعتماد (${uiState.pendingSubmissions.size})",
         "لوحة الأبطال والشباب (${uiState.allUsers.size})",
+        "إحصائيات الالتزام",
         "المهام والمسابقة",
         "التصدير والإعدادات"
     )
@@ -505,9 +515,11 @@ fun AdminDashboardScreen(
             when (selectedTab) {
                 0 -> AdminPendingQueueTab(
                     pending = uiState.pendingSubmissions,
+                    allUsers = uiState.allUsers,
                     onApprove = { sub -> onReviewSubmission(sub.id, true, "") },
                     onReject = { sub -> rejectingSubmission = sub },
-                    onApproveAll = onApproveAllPending
+                    onApproveAll = onApproveAllPending,
+                    onApproveSelected = onApproveSelectedPending
                 )
                 1 -> AdminLeaderboardAndUsersTab(
                     entries = uiState.leaderboard,
@@ -519,14 +531,19 @@ fun AdminDashboardScreen(
                         onFeedback("لا يوجد رقم واتساب مسجل لهذا المشارك — اضغط «تعديل» لإضافته")
                     }
                 )
-                2 -> AdminTasksAndQuizTab(
+                2 -> AdminSpiritualAnalyticsTab(
+                    allSubmissions = uiState.allSubmissions,
+                    allTasks = uiState.allTasks,
+                    allUsers = uiState.allUsers
+                )
+                3 -> AdminTasksAndQuizTab(
                     tasks = uiState.allTasks,
                     config = uiState.appConfig,
                     onToggleTask = { task, active -> onUpdateTask(task.copy(isActive = active)) },
                     onEditTask = { editingTask = it },
                     onToggleQuizWeek = onToggleQuizWeek
                 )
-                3 -> AdminExportAndSetupTab(
+                4 -> AdminExportAndSetupTab(
                     usersCount = uiState.allUsers.size,
                     approvedCount = uiState.allSubmissions.count { it.status == "approved" },
                     onExportCsv = onExportCsv,
@@ -620,44 +637,299 @@ private fun AdminPinGate(
     }
 }
 
+private data class PendingUserGroup(
+    val userId: String,
+    val userName: String,
+    val phone: String,
+    val items: List<TaskSubmission>,
+    val totalPoints: Int,
+    val latestSubmittedAt: Long
+)
+
+private fun normalizeSearchDigits(raw: String): String {
+    val sb = StringBuilder(raw.length)
+    raw.forEach { ch ->
+        when (ch) {
+            in '٠'..'٩' -> sb.append(('0'.code + (ch.code - '٠'.code)).toChar())
+            in '۰'..'۹' -> sb.append(('0'.code + (ch.code - '۰'.code)).toChar())
+            ' ', '-', '(', ')' -> Unit
+            else -> sb.append(ch)
+        }
+    }
+    return sb.toString().trim()
+}
+
 @Composable
 private fun AdminPendingQueueTab(
     pending: List<TaskSubmission>,
+    allUsers: List<YouthUser>,
     onApprove: (TaskSubmission) -> Unit,
     onReject: (TaskSubmission) -> Unit,
-    onApproveAll: () -> Unit
+    onApproveAll: () -> Unit,
+    onApproveSelected: (List<String>) -> Unit
 ) {
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val accentPointsColor = if (isDark) BrightGold else MidnightTeal
+    val accentCheckColor = if (isDark) WarmGold else MidnightTeal
+    val accentCheckmarkColor = if (isDark) MidnightTealDark else Color.White
+    val rejectAccentColor = if (isDark) Color(0xFFFF8A96) else RejectedRed
+
+    var query by remember { mutableStateOf("") }
+    var expandedUserId by remember { mutableStateOf<String?>(null) }
+    var selectedIds by remember { mutableStateOf(setOf<String>()) }
+
+    // Prune selected IDs that are no longer pending
+    LaunchedEffect(pending) {
+        val validIds = pending.mapTo(HashSet()) { it.id }
+        val pruned = selectedIds.filterTo(HashSet()) { it in validIds }
+        if (pruned.size != selectedIds.size) {
+            selectedIds = pruned
+        }
+    }
+
+    val userPhoneById = remember(allUsers) {
+        allUsers.associate { it.id to it.phone.trim() }
+    }
+
+    val groups = remember(pending, userPhoneById) {
+        pending
+            .groupBy { it.userId }
+            .map { (userId, subs) ->
+                val sortedSubs = subs.sortedByDescending { it.submittedAt }
+                PendingUserGroup(
+                    userId = userId,
+                    userName = sortedSubs.first().userName,
+                    phone = userPhoneById[userId].orEmpty(),
+                    items = sortedSubs,
+                    totalPoints = sortedSubs.sumOf { it.points },
+                    latestSubmittedAt = sortedSubs.maxOf { it.submittedAt }
+                )
+            }
+            .sortedByDescending { it.latestSubmittedAt }
+    }
+
+    val trimmedQuery = query.trim()
+    val normalizedQueryDigits = remember(trimmedQuery) { normalizeSearchDigits(trimmedQuery) }
+    val queryHasDigits = remember(normalizedQueryDigits) { normalizedQueryDigits.any { it.isDigit() } }
+
+    val filteredGroups = remember(groups, trimmedQuery, normalizedQueryDigits) {
+        if (trimmedQuery.isEmpty()) {
+            groups
+        } else {
+            groups.filter { g ->
+                val nameMatch = g.userName.contains(trimmedQuery, ignoreCase = true)
+                val normalizedPhone = normalizeSearchDigits(g.phone)
+                val phoneMatch = g.phone.contains(trimmedQuery) ||
+                    (normalizedQueryDigits.isNotEmpty() && normalizedPhone.contains(normalizedQueryDigits))
+                nameMatch || phoneMatch
+            }
+        }
+    }
+
+    val filteredSubIds = remember(filteredGroups) {
+        filteredGroups.flatMap { g -> g.items.map { it.id } }
+    }
+
+    val selectedCount = selectedIds.size
+    val selectedPoints = remember(pending, selectedIds) {
+        pending.sumOf { if (it.id in selectedIds) it.points else 0 }
+    }
+
+    val allFilteredSelected = filteredSubIds.isNotEmpty() && filteredSubIds.all { it in selectedIds }
+
     LazyColumn(
         modifier = Modifier
             .widthIn(max = 640.dp)
             .fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (pending.isNotEmpty()) {
-            item {
-                Button(
-                    onClick = onApproveAll,
-                    colors = ButtonDefaults.buttonColors(containerColor = ApprovedEmerald),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("admin_approve_all_button")
-                ) {
-                    Icon(Icons.Filled.DoneAll, contentDescription = null, tint = Color.White)
-                    Spacer(modifier = Modifier.width(8.dp))
+        // 1) Slim Search Bar by Name or Phone
+        item(key = "pending_search_bar") {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = {
                     Text(
-                        text = "موافقة على الكل (${pending.size} طلب)",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = Color.White
+                        text = "بحث بالاسم أو رقم التليفون...",
+                        style = MaterialTheme.typography.bodySmall
                     )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = "بحث",
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                trailingIcon = if (query.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "مسح البحث",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                textStyle = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_pending_search_input")
+            )
+        }
+
+        // 2) Bulk Actions Card (Approve Selected / Approve All + Select All Toggle)
+        if (pending.isNotEmpty()) {
+            item(key = "pending_bulk_actions") {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (selectedCount > 0) {
+                                Button(
+                                    onClick = {
+                                        val ids = selectedIds.toList()
+                                        selectedIds = emptySet()
+                                        onApproveSelected(ids)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = MidnightTeal),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("admin_approve_selected_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = null,
+                                        tint = BrightGold,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "اعتماد المحدد ($selectedCount)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = {
+                                    selectedIds = emptySet()
+                                    onApproveAll()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = ApprovedEmerald),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("admin_approve_all_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DoneAll,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "اعتماد الكل (${pending.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(enabled = filteredSubIds.isNotEmpty()) {
+                                        selectedIds = if (allFilteredSelected) {
+                                            selectedIds - filteredSubIds.toSet()
+                                        } else {
+                                            selectedIds + filteredSubIds
+                                        }
+                                    }
+                                    .padding(end = 8.dp)
+                                    .testTag("admin_pending_select_all_toggle")
+                            ) {
+                                TriStateCheckbox(
+                                    state = when {
+                                        allFilteredSelected -> ToggleableState.On
+                                        selectedCount > 0 -> ToggleableState.Indeterminate
+                                        else -> ToggleableState.Off
+                                    },
+                                    onClick = if (filteredSubIds.isNotEmpty()) {
+                                        {
+                                            selectedIds = if (allFilteredSelected) {
+                                                selectedIds - filteredSubIds.toSet()
+                                            } else {
+                                                selectedIds + filteredSubIds
+                                            }
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    colors = CheckboxDefaults.colors(
+                                        checkedColor = accentCheckColor,
+                                        checkmarkColor = accentCheckmarkColor
+                                    )
+                                )
+                                Text(
+                                    text = if (allFilteredSelected) "إلغاء تحديد الكل" else "تحديد كل المهام",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accentPointsColor
+                                )
+                            }
+
+                            Text(
+                                text = if (selectedCount > 0) {
+                                    "محدد $selectedCount (+$selectedPoints)"
+                                } else {
+                                    "${filteredGroups.size} مشترك • ${filteredSubIds.size} مهمة"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
         }
 
+        // 3) Empty States or Grouped Slim Participant Cards
         if (pending.isEmpty()) {
-            item {
+            item(key = "pending_empty") {
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -685,90 +957,305 @@ private fun AdminPendingQueueTab(
                     }
                 }
             }
-        } else {
-            items(pending, key = { it.id }) { sub ->
+        } else if (filteredGroups.isEmpty()) {
+            item(key = "pending_search_empty") {
                 Card(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, WarmGold.copy(alpha = 0.5f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    Text(
+                        text = "لا توجد طلبات معلقة مطابقة للبحث «$trimmedQuery».",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(20.dp)
+                    )
+                }
+            }
+        } else {
+            items(filteredGroups, key = { it.userId }) { group ->
+                val isExpanded = expandedUserId == group.userId
+                val groupIds = group.items.map { it.id }
+                val selectedInGroup = groupIds.count { it in selectedIds }
+                val groupToggleState = when {
+                    selectedInGroup == groupIds.size -> ToggleableState.On
+                    selectedInGroup > 0 -> ToggleableState.Indeterminate
+                    else -> ToggleableState.Off
+                }
+
+                Card(
+                    shape = RoundedCornerShape(15.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(
+                        width = if (isExpanded) 1.4.dp else if (selectedInGroup > 0) 1.2.dp else 0.8.dp,
+                        color = when {
+                            isExpanded -> WarmGold
+                            selectedInGroup > 0 -> accentCheckColor.copy(alpha = 0.7f)
+                            else -> MaterialTheme.colorScheme.outlineVariant
+                        }
+                    ),
+                    elevation = CardDefaults.cardElevation(defaultElevation = if (isExpanded) 3.dp else 1.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pending_user_group_${group.userId}")
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Slim Single-Line Participant Header
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 50.dp)
+                                .clickable {
+                                    expandedUserId = if (isExpanded) null else group.userId
+                                }
+                                .padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = sub.userName,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MidnightTeal
+                            TriStateCheckbox(
+                                state = groupToggleState,
+                                onClick = {
+                                    selectedIds = if (groupToggleState == ToggleableState.On) {
+                                        selectedIds - groupIds.toSet()
+                                    } else {
+                                        selectedIds + groupIds
+                                    }
+                                },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = accentCheckColor,
+                                    checkmarkColor = accentCheckmarkColor
+                                ),
+                                modifier = Modifier.testTag("pending_group_checkbox_${group.userId}")
                             )
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = group.userName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (queryHasDigits && group.phone.isNotBlank()) {
+                                    Text(
+                                        text = "📱 ${group.phone}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
                             Surface(
-                                color = WarmGold.copy(alpha = 0.18f),
+                                color = accentPointsColor.copy(alpha = if (isDark) 0.16f else 0.10f),
                                 shape = RoundedCornerShape(50)
                             ) {
                                 Text(
-                                    text = "+${sub.points} نقطة",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = WarmGold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    text = if (group.items.size == 1) "مهمة واحدة" else "${group.items.size} مهام",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accentPointsColor,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
-                        }
-                        Text(text = sub.taskTitle, style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            text = "التاريخ: ${formatTimestampArabic(sub.submittedAt)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (sub.note.isNotBlank()) {
+
                             Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                color = WarmGold.copy(alpha = 0.20f),
+                                shape = RoundedCornerShape(50)
                             ) {
                                 Text(
-                                    text = "ملاحظة الشاب: ${sub.note}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.padding(10.dp)
+                                    text = "+${group.totalPoints}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accentPointsColor,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
+
+                            Icon(
+                                imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = if (isExpanded) "إخفاء المهام" else "عرض المهام",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Button(
-                                onClick = { onApprove(sub) },
-                                colors = ButtonDefaults.buttonColors(containerColor = ApprovedEmerald),
-                                shape = RoundedCornerShape(12.dp),
+                        // Expandable List of Pending Tasks for This Participant
+                        AnimatedVisibility(visible = isExpanded) {
+                            Column(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("approve_sub_${sub.id}")
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f))
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("موافقة ✅", color = Color.White)
-                            }
-                            OutlinedButton(
-                                onClick = { onReject(sub) },
-                                border = BorderStroke(1.2.dp, RejectedRed),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("reject_sub_${sub.id}")
-                            ) {
-                                Icon(Icons.Filled.Cancel, contentDescription = null, tint = RejectedRed, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("رفض ❌", color = RejectedRed)
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (group.phone.isNotBlank()) "📱 ${group.phone}" else "بدون رقم مسجل",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Button(
+                                        onClick = {
+                                            selectedIds = selectedIds - groupIds.toSet()
+                                            onApproveSelected(groupIds)
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = ApprovedEmerald),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .height(36.dp)
+                                            .testTag("approve_user_all_${group.userId}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DoneAll,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "اعتماد مهام الشخص (${group.items.size})",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+
+                                group.items.forEach { sub ->
+                                    val isChecked = sub.id in selectedIds
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(
+                                            width = if (isChecked) 1.2.dp else 0.7.dp,
+                                            color = if (isChecked) accentCheckColor else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Checkbox(
+                                                    checked = isChecked,
+                                                    onCheckedChange = { checked ->
+                                                        selectedIds = if (checked) {
+                                                            selectedIds + sub.id
+                                                        } else {
+                                                            selectedIds - sub.id
+                                                        }
+                                                    },
+                                                    colors = CheckboxDefaults.colors(
+                                                        checkedColor = accentCheckColor,
+                                                        checkmarkColor = accentCheckmarkColor
+                                                    ),
+                                                    modifier = Modifier.testTag("pending_task_checkbox_${sub.id}")
+                                                )
+
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = sub.taskTitle,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = formatTimestampArabic(sub.submittedAt),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+
+                                                Surface(
+                                                    color = WarmGold.copy(alpha = 0.20f),
+                                                    shape = RoundedCornerShape(50)
+                                                ) {
+                                                    Text(
+                                                        text = "+${sub.points}",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = accentPointsColor,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                            }
+
+                                            if (sub.note.isNotBlank()) {
+                                                Surface(
+                                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Text(
+                                                        text = "ملاحظة: ${sub.note}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        modifier = Modifier.padding(8.dp)
+                                                    )
+                                                }
+                                            }
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Button(
+                                                    onClick = { onApprove(sub) },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = ApprovedEmerald),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(40.dp)
+                                                        .testTag("approve_sub_${sub.id}")
+                                                ) {
+                                                    Icon(
+                                                        Icons.Filled.CheckCircle,
+                                                        contentDescription = null,
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text("اعتماد", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { onReject(sub) },
+                                                    border = BorderStroke(1.dp, rejectAccentColor),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(40.dp)
+                                                        .testTag("reject_sub_${sub.id}")
+                                                ) {
+                                                    Icon(
+                                                        Icons.Filled.Cancel,
+                                                        contentDescription = null,
+                                                        tint = rejectAccentColor,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text("رفض", color = rejectAccentColor, style = MaterialTheme.typography.labelMedium)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

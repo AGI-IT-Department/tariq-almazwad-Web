@@ -307,6 +307,32 @@ class SupabaseRestClient {
     );
   }
 
+  async approveSelectedPendingRemote(ids: string[], reviewedAt: number): Promise<void> {
+    const cleanIds = Array.from(new Set(ids.map((id) => id.trim()).filter(Boolean)));
+    if (cleanIds.length === 0) return;
+    const chunkSize = 50;
+    for (let i = 0; i < cleanIds.length; i += chunkSize) {
+      const chunk = cleanIds.slice(i, i + chunkSize);
+      const inList = chunk.map((id) => `"${id.replace(/"/g, '')}"`).join(',');
+      await this.request(
+        'approve selected pending',
+        this.buildUrl('submissions', {
+          status: 'eq.pending',
+          id: `in.(${inList})`,
+        }),
+        {
+          method: 'PATCH',
+          headers: this.buildHeaders('return=minimal'),
+          body: JSON.stringify({
+            status: 'approved',
+            admin_note: 'تمت الموافقة من الخادم',
+            reviewed_at: reviewedAt,
+          }),
+        }
+      );
+    }
+  }
+
   async fetchAppConfig(): Promise<AppConfig | null> {
     const resp = await this.request(
       'app_config',

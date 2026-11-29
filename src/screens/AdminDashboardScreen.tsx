@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
+  Check,
   CheckCheck,
   CheckCircle2,
   ChevronDown,
@@ -12,6 +13,7 @@ import {
   Gift,
   Lock,
   MessageCircle,
+  Minus,
   PlusCircle,
   Search,
   ShieldCheck,
@@ -37,10 +39,12 @@ import {
   getTodayAutoDevotion,
 } from '../lib/autoContent';
 import { AutoWeeklyQuizModal } from '../components/AutoWeeklyQuizModal';
+import { AdminAnalyticsTab } from '../components/AdminAnalyticsTab';
 
 interface AdminDashboardScreenProps {
   isUnlocked: boolean;
   pendingSubmissions: TaskSubmission[];
+  allSubmissions: TaskSubmission[];
   leaderboard: LeaderboardEntry[];
   allUsersCount: number;
   approvedSubmissionsCount: number;
@@ -51,6 +55,7 @@ interface AdminDashboardScreenProps {
   onLock: () => void;
   onReviewSubmission: (id: string, approve: boolean, note?: string) => void;
   onApproveAllPending: () => void;
+  onApproveSelectedPending: (ids: string[]) => void;
   onAdjustBonus: (userId: string, delta: number, reason: string) => void;
   onAdminAddUser: (fullName: string, phone: string, pin: string, initialBonus: number) => void;
   onAdminUpdateUser: (userId: string, fullName: string, phone: string, newPinOptional: string) => void;
@@ -66,6 +71,7 @@ interface AdminDashboardScreenProps {
 export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   isUnlocked,
   pendingSubmissions,
+  allSubmissions,
   leaderboard,
   allUsersCount,
   approvedSubmissionsCount,
@@ -76,6 +82,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   onLock,
   onReviewSubmission,
   onApproveAllPending,
+  onApproveSelectedPending,
   onAdjustBonus,
   onAdminAddUser,
   onAdminUpdateUser,
@@ -103,6 +110,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   const tabs = [
     `طلبات الاعتماد (${pendingSubmissions.length})`,
     `لوحة الأبطال والشباب (${allUsersCount})`,
+    'إحصائيات الالتزام',
     'المهام والمسابقة',
     'التصدير والإعدادات',
   ];
@@ -167,9 +175,11 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
         {selectedTab === 0 && (
           <PendingQueueTab
             pending={pendingSubmissions}
+            leaderboard={leaderboard}
             onApprove={(sub) => onReviewSubmission(sub.id, true, '')}
             onReject={(sub) => setRejectingSub(sub)}
             onApproveAll={onApproveAllPending}
+            onApproveSelected={onApproveSelectedPending}
           />
         )}
         {selectedTab === 1 && (
@@ -185,6 +195,13 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           />
         )}
         {selectedTab === 2 && (
+          <AdminAnalyticsTab
+            allSubmissions={allSubmissions}
+            allTasks={allTasks}
+            allUsersCount={allUsersCount}
+          />
+        )}
+        {selectedTab === 3 && (
           <TasksAndQuizTab
             tasks={allTasks}
             config={appConfig}
@@ -193,7 +210,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             onToggleQuizWeek={onToggleQuizWeek}
           />
         )}
-        {selectedTab === 3 && (
+        {selectedTab === 4 && (
           <ExportAndSetupTab
             usersCount={allUsersCount}
             approvedCount={approvedSubmissionsCount}
@@ -353,74 +370,447 @@ const AdminPinGate: React.FC<{
   );
 };
 
-/* ---------------- Tab 0: Pending Approvals ---------------- */
+/* ---------------- Tab 0: Pending Approvals (Grouped by Participant) ---------------- */
+const normalizeDigits = (value: string): string =>
+  value
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+    .replace(/[\s\-()]+/g, '')
+    .trim();
+
+interface PendingUserGroup {
+  userId: string;
+  userName: string;
+  phone: string;
+  items: TaskSubmission[];
+  totalPoints: number;
+  latestSubmittedAt: number;
+}
+
 const PendingQueueTab: React.FC<{
   pending: TaskSubmission[];
+  leaderboard: LeaderboardEntry[];
   onApprove: (sub: TaskSubmission) => void;
   onReject: (sub: TaskSubmission) => void;
   onApproveAll: () => void;
-}> = ({ pending, onApprove, onReject, onApproveAll }) => (
-  <div className="space-y-3">
-    {pending.length > 0 && (
-      <button
-        type="button"
-        onClick={onApproveAll}
-        className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-status-approved text-sm font-bold text-white shadow transition hover:opacity-95 active:scale-[0.99]"
-      >
-        <CheckCheck className="h-5 w-5" />
-        <span>موافقة على الكل ({pending.length} طلب)</span>
-      </button>
-    )}
+  onApproveSelected: (ids: string[]) => void;
+}> = ({ pending, leaderboard, onApprove, onReject, onApproveAll, onApproveSelected }) => {
+  const [query, setQuery] = useState('');
+  const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
 
-    {pending.length === 0 ? (
-      <div className="flex flex-col items-center rounded-[20px] border border-parchment-border bg-white px-6 py-10 text-center">
-        <CheckCircle2 className="h-11 w-11 text-status-approved" />
-        <h3 className="mt-2 text-base font-bold text-ink-deep">لا توجد طلبات معلقة حالياً</h3>
-        <p className="mt-1 text-xs text-ink-muted">كل مشاركات الشباب تمت مراجعتها بنجاح!</p>
+  // Prune selected IDs that are no longer pending
+  useEffect(() => {
+    const validIds = new Set(pending.map((s) => s.id));
+    setSelectedIds((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      prev.forEach((id) => {
+        if (validIds.has(id)) next.add(id);
+        else changed = true;
+      });
+      return changed ? next : prev;
+    });
+  }, [pending]);
+
+  const userPhoneById = useMemo(() => {
+    const map = new Map<string, string>();
+    leaderboard.forEach((entry) => {
+      if (entry.user.phone.trim()) {
+        map.set(entry.user.id, entry.user.phone.trim());
+      }
+    });
+    return map;
+  }, [leaderboard]);
+
+  const groups = useMemo<PendingUserGroup[]>(() => {
+    const map = new Map<string, PendingUserGroup>();
+    pending.forEach((sub) => {
+      const existing = map.get(sub.userId);
+      if (existing) {
+        existing.items.push(sub);
+        existing.totalPoints += sub.points;
+        if (sub.submittedAt > existing.latestSubmittedAt) {
+          existing.latestSubmittedAt = sub.submittedAt;
+        }
+      } else {
+        map.set(sub.userId, {
+          userId: sub.userId,
+          userName: sub.userName,
+          phone: userPhoneById.get(sub.userId) ?? '',
+          items: [sub],
+          totalPoints: sub.points,
+          latestSubmittedAt: sub.submittedAt,
+        });
+      }
+    });
+    return Array.from(map.values())
+      .map((g) => ({
+        ...g,
+        items: [...g.items].sort((a, b) => b.submittedAt - a.submittedAt),
+      }))
+      .sort((a, b) => b.latestSubmittedAt - a.latestSubmittedAt);
+  }, [pending, userPhoneById]);
+
+  const trimmedQuery = query.trim();
+  const normalizedQueryDigits = useMemo(() => normalizeDigits(trimmedQuery), [trimmedQuery]);
+  const queryHasDigits = /\d/.test(normalizedQueryDigits);
+
+  const filteredGroups = useMemo(() => {
+    if (!trimmedQuery) return groups;
+    const qLower = trimmedQuery.toLowerCase();
+    return groups.filter((g) => {
+      const nameMatch = g.userName.toLowerCase().includes(qLower);
+      const phoneNormalized = normalizeDigits(g.phone);
+      const phoneMatch =
+        g.phone.includes(trimmedQuery) ||
+        (normalizedQueryDigits.length > 0 && phoneNormalized.includes(normalizedQueryDigits));
+      return nameMatch || phoneMatch;
+    });
+  }, [groups, trimmedQuery, normalizedQueryDigits]);
+
+  const filteredSubmissionIds = useMemo(
+    () => filteredGroups.flatMap((g) => g.items.map((i) => i.id)),
+    [filteredGroups]
+  );
+
+  const selectedCount = selectedIds.size;
+  const selectedPoints = useMemo(
+    () => pending.reduce((sum, s) => (selectedIds.has(s.id) ? sum + s.points : sum), 0),
+    [pending, selectedIds]
+  );
+
+  const allFilteredSelected =
+    filteredSubmissionIds.length > 0 &&
+    filteredSubmissionIds.every((id) => selectedIds.has(id));
+
+  const toggleSingle = (subId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(subId)) next.delete(subId);
+      else next.add(subId);
+      return next;
+    });
+  };
+
+  const toggleGroup = (group: PendingUserGroup) => {
+    const groupIds = group.items.map((i) => i.id);
+    const allChecked = groupIds.every((id) => selectedIds.has(id));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allChecked) {
+        groupIds.forEach((id) => next.delete(id));
+      } else {
+        groupIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectAllFiltered = () => {
+    if (allFilteredSelected) {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        filteredSubmissionIds.forEach((id) => next.delete(id));
+        return next;
+      });
+    } else {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        filteredSubmissionIds.forEach((id) => next.add(id));
+        return next;
+      });
+    }
+  };
+
+  const handleApproveSelected = () => {
+    if (selectedIds.size === 0) return;
+    const ids = Array.from(selectedIds);
+    setSelectedIds(new Set());
+    onApproveSelected(ids);
+  };
+
+  const handleApproveGroup = (group: PendingUserGroup) => {
+    const ids = group.items.map((i) => i.id);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      ids.forEach((id) => next.delete(id));
+      return next;
+    });
+    onApproveSelected(ids);
+  };
+
+  return (
+    <div className="space-y-2.5">
+      {/* Slim Top Search Bar (Name or Phone) */}
+      <div className="relative">
+        <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+        <input
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="بحث بالاسم أو رقم التليفون..."
+          className="h-10 w-full rounded-xl border border-parchment-outline bg-white pr-9 pl-9 text-xs font-medium text-ink-deep outline-none transition focus:border-midnight"
+        />
+        {query && (
+          <button
+            type="button"
+            onClick={() => setQuery('')}
+            aria-label="مسح البحث"
+            className="absolute left-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-ink-muted hover:bg-parchment-variant hover:text-midnight"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
-    ) : (
-      pending.map((sub) => (
-        <div
-          key={sub.id}
-          className="space-y-2.5 rounded-[20px] border border-gold-warm/50 bg-white p-4 shadow-xs"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <h4 className="text-base font-bold text-midnight">{sub.userName}</h4>
-            <span className="rounded-full bg-gold-warm/20 px-3 py-1 text-xs font-bold text-gold-warm">
-              +{sub.points} نقطة
+
+      {/* Bulk Approval Controls */}
+      {pending.length > 0 && (
+        <div className="space-y-2 rounded-2xl border border-parchment-border bg-white p-2.5 shadow-2xs">
+          <div className={`grid gap-2 ${selectedCount > 0 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            {selectedCount > 0 && (
+              <button
+                type="button"
+                onClick={handleApproveSelected}
+                className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-midnight px-3 text-xs font-bold text-white shadow-xs transition hover:bg-midnight-dark active:scale-[0.99]"
+              >
+                <CheckCircle2 className="h-4 w-4 text-gold-bright shrink-0" />
+                <span className="truncate">
+                  اعتماد المحدد ({selectedCount}) • +{selectedPoints}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedIds(new Set());
+                onApproveAll();
+              }}
+              className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-status-approved px-3 text-xs font-bold text-white shadow-xs transition hover:opacity-95 active:scale-[0.99]"
+            >
+              <CheckCheck className="h-4 w-4 shrink-0" />
+              <span className="truncate">اعتماد كل المعلق ({pending.length})</span>
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 px-1 pt-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={toggleSelectAllFiltered}
+              disabled={filteredSubmissionIds.length === 0}
+              className="inline-flex items-center gap-1.5 font-bold text-midnight hover:underline disabled:opacity-40"
+            >
+              <span
+                className={`flex h-4 w-4 items-center justify-center rounded border transition ${
+                  allFilteredSelected
+                    ? 'border-midnight bg-midnight text-white'
+                    : selectedCount > 0
+                      ? 'border-midnight bg-midnight/15 text-midnight'
+                      : 'border-parchment-outline bg-white'
+                }`}
+              >
+                {allFilteredSelected ? (
+                  <Check className="h-3 w-3 stroke-[3]" />
+                ) : selectedCount > 0 ? (
+                  <Minus className="h-3 w-3 stroke-[3]" />
+                ) : null}
+              </span>
+              <span>{allFilteredSelected ? 'إلغاء تحديد الكل' : 'تحديد كل المهام'}</span>
+            </button>
+            <span className="text-ink-muted">
+              {selectedCount > 0
+                ? `محدد ${selectedCount} من ${pending.length}`
+                : `${filteredGroups.length} مشترك • ${filteredSubmissionIds.length} مهمة`}
             </span>
           </div>
-          <p className="text-sm font-semibold text-ink-deep">{sub.taskTitle}</p>
-          <p className="text-xs text-ink-muted">التاريخ: {formatTimestampArabic(sub.submittedAt)}</p>
-          {sub.note.trim() && (
-            <div className="rounded-xl bg-parchment-variant/65 px-3 py-2 text-xs text-ink-deep">
-              ملاحظة الشاب: {sub.note}
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-2.5 pt-1">
-            <button
-              type="button"
-              onClick={() => onApprove(sub)}
-              className="flex h-12 items-center justify-center gap-1.5 rounded-xl bg-status-approved text-sm font-bold text-white transition hover:opacity-95 active:scale-95"
-            >
-              <CheckCircle2 className="h-4 w-4" />
-              <span>موافقة ✅</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onReject(sub)}
-              className="flex h-12 items-center justify-center gap-1.5 rounded-xl border border-status-rejected text-sm font-bold text-status-rejected transition hover:bg-status-rejectedBg active:scale-95"
-            >
-              <XCircle className="h-4 w-4" />
-              <span>رفض ❌</span>
-            </button>
-          </div>
         </div>
-      ))
-    )}
-  </div>
-);
+      )}
+
+      {/* Pending Participant Groups */}
+      {pending.length === 0 ? (
+        <div className="flex flex-col items-center rounded-[20px] border border-parchment-border bg-white px-6 py-10 text-center">
+          <CheckCircle2 className="h-11 w-11 text-status-approved" />
+          <h3 className="mt-2 text-base font-bold text-ink-deep">لا توجد طلبات معلقة حالياً</h3>
+          <p className="mt-1 text-xs text-ink-muted">كل مشاركات الشباب تمت مراجعتها بنجاح!</p>
+        </div>
+      ) : filteredGroups.length === 0 ? (
+        <div className="rounded-2xl border border-parchment-border bg-white p-6 text-center text-xs font-medium text-ink-muted">
+          لا توجد طلبات معلقة مطابقة للبحث «{trimmedQuery}».
+        </div>
+      ) : (
+        <div className="space-y-1.5">
+          {filteredGroups.map((group) => {
+            const isExpanded = expandedUserId === group.userId;
+            const selectedInGroup = group.items.filter((i) => selectedIds.has(i.id)).length;
+            const allInGroupSelected = selectedInGroup === group.items.length;
+            const someInGroupSelected = selectedInGroup > 0 && !allInGroupSelected;
+
+            return (
+              <div
+                key={group.userId}
+                className={`overflow-hidden rounded-[15px] border bg-white transition ${
+                  isExpanded
+                    ? 'border-gold-warm shadow-sm'
+                    : allInGroupSelected || someInGroupSelected
+                      ? 'border-midnight/50 bg-midnight/[0.02]'
+                      : 'border-parchment-border'
+                }`}
+              >
+                {/* Slim Single-Line Participant Header */}
+                <div className="flex min-h-[48px] items-center gap-1.5 pr-1.5 pl-2.5">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleGroup(group);
+                    }}
+                    aria-label={`تحديد كل مهام ${group.userName}`}
+                    className="flex h-11 w-10 shrink-0 items-center justify-center rounded-xl transition hover:bg-parchment/70"
+                  >
+                    <span
+                      className={`flex h-5 w-5 items-center justify-center rounded-md border-2 transition ${
+                        allInGroupSelected
+                          ? 'border-midnight bg-midnight text-white'
+                          : someInGroupSelected
+                            ? 'border-midnight bg-midnight/15 text-midnight'
+                            : 'border-parchment-outline bg-white'
+                      }`}
+                    >
+                      {allInGroupSelected ? (
+                        <Check className="h-3.5 w-3.5 stroke-[3]" />
+                      ) : someInGroupSelected ? (
+                        <Minus className="h-3.5 w-3.5 stroke-[3]" />
+                      ) : null}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setExpandedUserId(isExpanded ? null : group.userId)}
+                    className="flex min-h-[48px] min-w-0 flex-1 items-center gap-2 py-2 text-right"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold text-ink-deep">{group.userName}</p>
+                      {queryHasDigits && group.phone && (
+                        <p className="truncate text-[10px] text-ink-muted">📱 {group.phone}</p>
+                      )}
+                    </div>
+
+                    <span className="shrink-0 rounded-full bg-midnight/10 px-2 py-0.5 text-[11px] font-bold text-midnight">
+                      {group.items.length === 1 ? 'مهمة واحدة' : `${group.items.length} مهام`}
+                    </span>
+
+                    <span className="shrink-0 rounded-full bg-gold-warm/20 px-2 py-0.5 text-[11px] font-bold text-midnight">
+                      +{group.totalPoints}
+                    </span>
+
+                    {isExpanded ? (
+                      <ChevronUp className="h-4 w-4 shrink-0 text-ink-muted" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4 shrink-0 text-ink-muted" />
+                    )}
+                  </button>
+                </div>
+
+                {/* Expanded Pending Tasks for This Participant */}
+                {isExpanded && (
+                  <div className="space-y-2 border-t border-parchment-border bg-parchment/35 px-2.5 pt-2.5 pb-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                      <span className="text-[11px] font-medium text-ink-muted">
+                        {group.phone ? `📱 ${group.phone}` : 'بدون رقم مسجل'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleApproveGroup(group)}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-status-approved px-2.5 text-[11px] font-bold text-white transition hover:opacity-95 active:scale-95"
+                      >
+                        <CheckCheck className="h-3.5 w-3.5" />
+                        <span>اعتماد كل مهام الشخص ({group.items.length})</span>
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {group.items.map((sub) => {
+                        const isChecked = selectedIds.has(sub.id);
+                        return (
+                          <div
+                            key={sub.id}
+                            className={`rounded-xl border bg-white p-2.5 transition ${
+                              isChecked
+                                ? 'border-midnight/60 ring-1 ring-midnight/15'
+                                : 'border-parchment-border'
+                            }`}
+                          >
+                            <div className="flex items-start gap-2">
+                              <button
+                                type="button"
+                                onClick={() => toggleSingle(sub.id)}
+                                aria-label={`تحديد مهمة ${sub.taskTitle}`}
+                                className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg hover:bg-parchment/70"
+                              >
+                                <span
+                                  className={`flex h-5 w-5 items-center justify-center rounded-md border-2 transition ${
+                                    isChecked
+                                      ? 'border-midnight bg-midnight text-white'
+                                      : 'border-parchment-outline bg-white'
+                                  }`}
+                                >
+                                  {isChecked && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+                                </span>
+                              </button>
+
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-start justify-between gap-2">
+                                  <p className="text-xs font-bold leading-snug text-ink-deep">
+                                    {sub.taskTitle}
+                                  </p>
+                                  <span className="shrink-0 rounded-full bg-gold-warm/20 px-2 py-0.5 text-[11px] font-bold text-midnight">
+                                    +{sub.points}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-ink-muted">
+                                  {formatTimestampArabic(sub.submittedAt)}
+                                </p>
+                                {sub.note.trim() && (
+                                  <div className="rounded-lg bg-parchment-variant/65 px-2.5 py-1.5 text-[11px] text-ink-deep">
+                                    ملاحظة: {sub.note}
+                                  </div>
+                                )}
+
+                                <div className="grid grid-cols-2 gap-2 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => onApprove(sub)}
+                                    className="flex h-9 items-center justify-center gap-1 rounded-lg bg-status-approved text-xs font-bold text-white transition hover:opacity-95 active:scale-95"
+                                  >
+                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                    <span>اعتماد</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onReject(sub)}
+                                    className="flex h-9 items-center justify-center gap-1 rounded-lg border border-status-rejected text-xs font-bold text-status-rejected transition hover:bg-status-rejectedBg active:scale-95"
+                                  >
+                                    <XCircle className="h-3.5 w-3.5" />
+                                    <span>رفض</span>
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
 
 /* ---------------- Tab 1: Leaderboard & Youth Management ---------------- */
 const LeaderboardUsersTab: React.FC<{

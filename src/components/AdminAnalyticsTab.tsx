@@ -1,0 +1,961 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
+  Activity,
+  Award,
+  BarChart3,
+  CalendarDays,
+  CheckCircle2,
+  Flame,
+  TrendingUp,
+  Users,
+} from 'lucide-react';
+import {
+  type ChallengeTask,
+  type FastDate,
+  type TaskFrequency,
+  type TaskSubmission,
+  FREQUENCY_LABELS,
+} from '../types';
+import {
+  FastCalendar,
+  toIsoString,
+  toShortArabicLabel,
+  todayFastDate,
+} from '../lib/fastCalendar';
+
+interface AdminAnalyticsTabProps {
+  allSubmissions: TaskSubmission[];
+  allTasks: ChallengeTask[];
+  allUsersCount: number;
+}
+
+type InclusionMode = 'all_valid' | 'approved_only';
+type TaskFreqFilter = 'all' | TaskFrequency;
+
+const COLORS = {
+  midnight: '#0E3B43',
+  midnightLight: '#1B5E6A',
+  gold: '#C9933B',
+  goldSoft: '#E6B85C',
+  burgundy: '#7A1F2E',
+  emerald: '#1E7A4D',
+  slateMuted: '#64748B',
+  gridStroke: '#E7DFCF',
+};
+
+function addDaysToFastDate(base: FastDate, deltaDays: number): FastDate {
+  const dt = new Date(Date.UTC(base.year, base.month - 1, base.day + deltaDays, 12, 0, 0));
+  return {
+    year: dt.getUTCFullYear(),
+    month: dt.getUTCMonth() + 1,
+    day: dt.getUTCDate(),
+  };
+}
+
+function parseIsoDate(iso: string): FastDate | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((iso || '').trim());
+  if (!m) return null;
+  return {
+    year: Number(m[1]),
+    month: Number(m[2]),
+    day: Number(m[3]),
+  };
+}
+
+function extractSubmissionIsoDate(sub: TaskSubmission): string {
+  const raw = (sub.submissionDate || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const dt = new Date(sub.submittedAt);
+  return toIsoString({
+    year: dt.getFullYear(),
+    month: dt.getMonth() + 1,
+    day: dt.getDate(),
+  });
+}
+
+function shortenTaskTitle(title: string): string {
+  if (title.includes('قراءة الإنجيل')) return 'الإنجيل اليومي';
+  if (title.includes('الأجبية')) return 'صلاة الأجبية';
+  if (title.includes('صلاة يسوع')) return 'صلاة يسوع';
+  if (title.includes('الصوم الانقطاعي')) return 'الصوم والميطانيات';
+  if (title.includes('القداس')) return 'القداس والتناول';
+  if (title.includes('كيهك')) return 'تسبحة كيهك';
+  if (title.includes('الاجتماع')) return 'الاجتماع/التلمذة';
+  if (title.includes('تجسد الكلمة') && title.includes('قراءة')) return 'كتاب تجسد الكلمة';
+  if (title.includes('المسابقة')) return 'المسابقة الأسبوعية';
+  if (title.includes('الاعتراف')) return 'سر الاعتراف';
+  return title.length > 18 ? `${title.slice(0, 17)}…` : title;
+}
+
+function inferFrequency(sub: TaskSubmission, taskById: Map<string, ChallengeTask>): TaskFrequency {
+  const task = taskById.get(sub.taskId);
+  if (task) return task.frequency;
+  const pk = (sub.periodKey || '').toUpperCase();
+  if (pk.startsWith('WEEK_') || pk.startsWith('TRIAL_WEEK')) return 'weekly';
+  if (pk === 'FAST_2026' || pk.startsWith('TRIAL_ONCE')) return 'once';
+  return 'daily';
+}
+
+export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
+  allSubmissions,
+  allTasks,
+  allUsersCount,
+}) => {
+  const [inclusionMode, setInclusionMode] = useState<InclusionMode>('all_valid');
+  const [taskFreqFilter, setTaskFreqFilter] = useState<TaskFreqFilter>('all');
+
+  const today = useMemo(() => todayFastDate(), []);
+  const todayIso = useMemo(() => toIsoString(today), [today]);
+  const currentWeek = useMemo(() => FastCalendar.weekIndexForDate(today), [today]);
+  const isTrialNow = useMemo(() => FastCalendar.isTrialMode(today), [today]);
+
+  const activeTasks = useMemo(
+    () => allTasks.filter((t) => t.isActive).sort((a, b) => a.sortOrder - b.sortOrder),
+    [allTasks]
+  );
+
+  const taskById = useMemo(() => {
+    const map = new Map<string, ChallengeTask>();
+    allTasks.forEach((t) => map.set(t.id, t));
+    return map;
+  }, [allTasks]);
+
+  const dailyTasks = useMemo(
+    () => activeTasks.filter((t) => t.frequency === 'daily'),
+    [activeTasks]
+  );
+  const weeklyTasks = useMemo(
+    () => activeTasks.filter((t) => t.frequency === 'weekly'),
+    [activeTasks]
+  );
+
+  // Valid non-bonus submissions according to selected inclusion mode
+  const validSubmissions = useMemo(() => {
+    return allSubmissions.filter((s) => {
+      if ((s.periodKey || '').startsWith('BONUS_')) return false;
+      if (s.status === 'rejected') return false;
+      if (inclusionMode === 'approved_only') return s.status === 'approved';
+      return s.status === 'approved' || s.status === 'pending';
+    });
+  }, [allSubmissions, inclusionMode]);
+
+  const safeUsersCount = Math.max(allUsersCount, 1);
+  const safeDailyCount = Math.max(dailyTasks.length, 1);
+  const safeWeeklyCount = Math.max(weeklyTasks.length, 1);
+
+  // 1) Daily Trend (Last 7 days ending today)
+  const dailyTrendData = useMemo(() => {
+    const days: FastDate[] = [];
+    for (let offset = -6; offset <= 0; offset += 1) {
+      days.push(addDaysToFastDate(today, offset));
+    }
+
+    return days.map((d) => {
+      const iso = toIsoString(d);
+      const uniquePairs = new Set<string>();
+      const activeUsers = new Set<string>();
+
+      validSubmissions.forEach((s) => {
+        if (inferFrequency(s, taskById) !== 'daily') return;
+        const sIso = extractSubmissionIsoDate(s);
+        if (sIso === iso || s.periodKey === iso || s.periodKey === `TRIAL_${iso}`) {
+          uniquePairs.add(`${s.userId}::${s.taskId}`);
+          activeUsers.add(s.userId);
+        }
+      });
+
+      const pct = Math.min(
+        100,
+        Math.round((uniquePairs.size / (safeUsersCount * safeDailyCount)) * 100)
+      );
+      const userParticipationPct = Math.min(
+        100,
+        Math.round((activeUsers.size / safeUsersCount) * 100)
+      );
+
+      return {
+        iso,
+        label: toShortArabicLabel(d),
+        commitmentPct: pct,
+        userParticipationPct,
+        completedTasks: uniquePairs.size,
+        activeYouth: activeUsers.size,
+      };
+    });
+  }, [today, validSubmissions, taskById, safeUsersCount, safeDailyCount]);
+
+  // 2) Weekly Progression across Weeks 1..5 (+ Trial if trial submissions exist)
+  const weeklyProgressionData = useMemo(() => {
+    const rows: Array<{
+      key: string;
+      label: string;
+      weeklyPct: number;
+      dailyAvgPct: number;
+      weeklyCompleted: number;
+      activeYouth: number;
+    }> = [];
+
+    // Check if there are trial submissions
+    const trialWeeklyPairs = new Set<string>();
+    const trialDailyPairs = new Set<string>();
+    const trialDays = new Set<string>();
+    const trialUsers = new Set<string>();
+
+    validSubmissions.forEach((s) => {
+      if (!FastCalendar.isTrialSubmission(s)) return;
+      const freq = inferFrequency(s, taskById);
+      trialUsers.add(s.userId);
+      if (freq === 'weekly') {
+        trialWeeklyPairs.add(`${s.userId}::${s.taskId}`);
+      } else if (freq === 'daily') {
+        const iso = extractSubmissionIsoDate(s);
+        trialDays.add(iso);
+        trialDailyPairs.add(`${iso}::${s.userId}::${s.taskId}`);
+      }
+    });
+
+    if (isTrialNow || trialUsers.size > 0) {
+      const daysDenominator = Math.max(trialDays.size, 1);
+      rows.push({
+        key: 'TRIAL',
+        label: 'تجريبي',
+        weeklyPct: Math.min(
+          100,
+          Math.round((trialWeeklyPairs.size / (safeUsersCount * safeWeeklyCount)) * 100)
+        ),
+        dailyAvgPct: Math.min(
+          100,
+          Math.round(
+            (trialDailyPairs.size / (safeUsersCount * safeDailyCount * daysDenominator)) * 100
+          )
+        ),
+        weeklyCompleted: trialWeeklyPairs.size,
+        activeYouth: trialUsers.size,
+      });
+    }
+
+    for (let w = 1; w <= FastCalendar.TOTAL_WEEKS; w += 1) {
+      const weekKey = `WEEK_${w}`;
+      const weeklyPairs = new Set<string>();
+      const dailyPairs = new Set<string>();
+      const activeDaysInWeek = new Set<string>();
+      const weekUsers = new Set<string>();
+
+      validSubmissions.forEach((s) => {
+        if (FastCalendar.isTrialSubmission(s)) return;
+        const freq = inferFrequency(s, taskById);
+        if (freq === 'weekly') {
+          const matchesWeek =
+            s.periodKey === weekKey ||
+            (() => {
+              const parsed = parseIsoDate(extractSubmissionIsoDate(s));
+              return parsed ? FastCalendar.weekIndexForDate(parsed) === w : false;
+            })();
+          if (matchesWeek) {
+            weeklyPairs.add(`${s.userId}::${s.taskId}`);
+            weekUsers.add(s.userId);
+          }
+        } else if (freq === 'daily') {
+          const iso = extractSubmissionIsoDate(s);
+          const parsed = parseIsoDate(iso);
+          if (parsed && FastCalendar.weekIndexForDate(parsed) === w) {
+            activeDaysInWeek.add(iso);
+            dailyPairs.add(`${iso}::${s.userId}::${s.taskId}`);
+            weekUsers.add(s.userId);
+          }
+        }
+      });
+
+      const daysInWeek = w === 5 ? 9 : 7;
+      const elapsedDays =
+        !isTrialNow && w === currentWeek
+          ? Math.max(
+              1,
+              Math.min(daysInWeek, ((FastCalendar.currentFastDayIndex(today) - 1) % 7) + 1)
+            )
+          : Math.max(activeDaysInWeek.size, 1);
+
+      rows.push({
+        key: weekKey,
+        label: `أسبوع ${w}`,
+        weeklyPct: Math.min(
+          100,
+          Math.round((weeklyPairs.size / (safeUsersCount * safeWeeklyCount)) * 100)
+        ),
+        dailyAvgPct: Math.min(
+          100,
+          Math.round(
+            (dailyPairs.size / (safeUsersCount * safeDailyCount * elapsedDays)) * 100
+          )
+        ),
+        weeklyCompleted: weeklyPairs.size,
+        activeYouth: weekUsers.size,
+      });
+    }
+
+    return rows;
+  }, [
+    validSubmissions,
+    taskById,
+    isTrialNow,
+    currentWeek,
+    today,
+    safeUsersCount,
+    safeWeeklyCount,
+    safeDailyCount,
+  ]);
+
+  // 3) Per-Task Spiritual Commitment % (Current active period per task frequency)
+  const perTaskData = useMemo(() => {
+    const currentWeeklyKey = FastCalendar.periodKeyForTask('weekly', today);
+    const currentDailyKey = FastCalendar.periodKeyForTask('daily', today);
+    const currentOnceKey = FastCalendar.periodKeyForTask('once', today);
+
+    return activeTasks.map((task) => {
+      const committedUsers = new Set<string>();
+      let totalAllTimeCount = 0;
+
+      validSubmissions.forEach((s) => {
+        if (s.taskId !== task.id) return;
+        totalAllTimeCount += 1;
+        const sIso = extractSubmissionIsoDate(s);
+        if (task.frequency === 'daily') {
+          if (s.periodKey === currentDailyKey || sIso === todayIso) {
+            committedUsers.add(s.userId);
+          }
+        } else if (task.frequency === 'weekly') {
+          if (s.periodKey === currentWeeklyKey) {
+            committedUsers.add(s.userId);
+          }
+        } else if (s.periodKey === currentOnceKey || s.periodKey === 'FAST_2026' || s.periodKey === 'TRIAL_ONCE') {
+          committedUsers.add(s.userId);
+        }
+      });
+
+      const pct = Math.min(100, Math.round((committedUsers.size / safeUsersCount) * 100));
+      return {
+        id: task.id,
+        fullTitle: task.title,
+        shortTitle: shortenTaskTitle(task.title),
+        frequency: task.frequency,
+        pct,
+        committedCount: committedUsers.size,
+        totalAllTimeCount,
+      };
+    });
+  }, [activeTasks, validSubmissions, today, todayIso, safeUsersCount]);
+
+  const filteredPerTaskData = useMemo(() => {
+    if (taskFreqFilter === 'all') return perTaskData;
+    return perTaskData.filter((d) => d.frequency === taskFreqFilter);
+  }, [perTaskData, taskFreqFilter]);
+
+  // 4) Frequency Distribution Donut Chart
+  const frequencyDistribution = useMemo(() => {
+    let daily = 0;
+    let weekly = 0;
+    let once = 0;
+    validSubmissions.forEach((s) => {
+      const freq = inferFrequency(s, taskById);
+      if (freq === 'daily') daily += 1;
+      else if (freq === 'weekly') weekly += 1;
+      else once += 1;
+    });
+    const total = daily + weekly + once;
+    return {
+      total,
+      items: [
+        {
+          name: FREQUENCY_LABELS.daily,
+          key: 'daily',
+          value: daily,
+          pct: total > 0 ? Math.round((daily / total) * 100) : 0,
+          color: COLORS.midnight,
+        },
+        {
+          name: FREQUENCY_LABELS.weekly,
+          key: 'weekly',
+          value: weekly,
+          pct: total > 0 ? Math.round((weekly / total) * 100) : 0,
+          color: COLORS.gold,
+        },
+        {
+          name: FREQUENCY_LABELS.once,
+          key: 'once',
+          value: once,
+          pct: total > 0 ? Math.round((once / total) * 100) : 0,
+          color: COLORS.burgundy,
+        },
+      ],
+    };
+  }, [validSubmissions, taskById]);
+
+  // KPI Metrics
+  const kpis = useMemo(() => {
+    const todayEntry = dailyTrendData[dailyTrendData.length - 1];
+    const todayDailyPct = todayEntry?.commitmentPct ?? 0;
+
+    const currentWeekRow = isTrialNow
+      ? weeklyProgressionData.find((w) => w.key === 'TRIAL')
+      : weeklyProgressionData.find((w) => w.key === `WEEK_${currentWeek}`);
+    const currentWeeklyPct = currentWeekRow?.weeklyPct ?? 0;
+
+    const distinctActiveYouth = new Set(validSubmissions.map((s) => s.userId)).size;
+    const activeYouthPct = Math.min(
+      100,
+      Math.round((distinctActiveYouth / safeUsersCount) * 100)
+    );
+
+    const approvedTotal = allSubmissions.filter(
+      (s) => s.status === 'approved' && !(s.periodKey || '').startsWith('BONUS_')
+    ).length;
+    const pendingTotal = allSubmissions.filter(
+      (s) => s.status === 'pending' && !(s.periodKey || '').startsWith('BONUS_')
+    ).length;
+
+    return {
+      todayDailyPct,
+      todayActiveYouth: todayEntry?.activeYouth ?? 0,
+      currentWeeklyPct,
+      distinctActiveYouth,
+      activeYouthPct,
+      approvedTotal,
+      pendingTotal,
+    };
+  }, [
+    dailyTrendData,
+    weeklyProgressionData,
+    isTrialNow,
+    currentWeek,
+    validSubmissions,
+    safeUsersCount,
+    allSubmissions,
+  ]);
+
+  const topHabit = useMemo(() => {
+    if (perTaskData.length === 0) return null;
+    return [...perTaskData].sort((a, b) => b.pct - a.pct || b.totalAllTimeCount - a.totalAllTimeCount)[0];
+  }, [perTaskData]);
+
+  return (
+    <div className="space-y-3.5" data-testid="admin_analytics_tab">
+      {/* Header Banner + Inclusion Filter */}
+      <div className="rounded-[20px] bg-midnight p-4 text-white shadow-sm">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <BarChart3 className="h-5 w-5 text-gold-bright" />
+              <h2 className="text-base font-bold text-gold-bright">
+                متابعة التطور الروحي للشباب
+              </h2>
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-white/85">
+              {isTrialNow
+                ? 'إحصائيات حية للوضع التجريبي • تتحدث تلقائياً مع كل مشاركة واعتماد'
+                : `الأسبوع ${currentWeek} من صوم الميلاد • نسب الالتزام اليومي والأسبوعي (${allUsersCount} شاب)`}
+            </p>
+          </div>
+          <span className="shrink-0 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-bold text-gold-bright">
+            {toShortArabicLabel(today)}
+          </span>
+        </div>
+
+        {/* Filter Toggle: Approved+Pending vs Approved Only */}
+        <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-xl bg-white/10 p-1">
+          <button
+            type="button"
+            onClick={() => setInclusionMode('all_valid')}
+            className={`h-9 rounded-lg text-xs font-bold transition ${
+              inclusionMode === 'all_valid'
+                ? 'bg-gold-warm text-midnight-dark shadow-xs'
+                : 'text-white/85 hover:bg-white/10'
+            }`}
+          >
+            المعتمد + قيد المراجعة ({kpis.approvedTotal + kpis.pendingTotal})
+          </button>
+          <button
+            type="button"
+            onClick={() => setInclusionMode('approved_only')}
+            className={`h-9 rounded-lg text-xs font-bold transition ${
+              inclusionMode === 'approved_only'
+                ? 'bg-gold-warm text-midnight-dark shadow-xs'
+                : 'text-white/85 hover:bg-white/10'
+            }`}
+          >
+            المعتمد فقط ({kpis.approvedTotal})
+          </button>
+        </div>
+      </div>
+
+      {/* 4 Compact KPI Cards */}
+      <div className="grid grid-cols-2 gap-2.5">
+        <div className="rounded-2xl border border-parchment-border bg-white p-3.5 shadow-2xs">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-ink-muted">الالتزام اليومي (اليوم)</span>
+            <Flame className="h-4 w-4 text-gold-warm" />
+          </div>
+          <p className="mt-1.5 text-2xl font-extrabold text-midnight">{kpis.todayDailyPct}%</p>
+          <p className="mt-0.5 text-[11px] text-ink-muted">
+            {kpis.todayActiveYouth} من {allUsersCount} شاب اليوم
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-parchment-border bg-white p-3.5 shadow-2xs">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-ink-muted">
+              {isTrialNow ? 'الالتزام الأسبوعي (تجريبي)' : `الالتزام الأسبوعي (أ${currentWeek})`}
+            </span>
+            <CalendarDays className="h-4 w-4 text-burgundy" />
+          </div>
+          <p className="mt-1.5 text-2xl font-extrabold text-burgundy">{kpis.currentWeeklyPct}%</p>
+          <p className="mt-0.5 text-[11px] text-ink-muted">
+            من {weeklyTasks.length} مهام أسبوعية
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-parchment-border bg-white p-3.5 shadow-2xs">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-ink-muted">الشباب المتفاعلون</span>
+            <Users className="h-4 w-4 text-status-approved" />
+          </div>
+          <p className="mt-1.5 text-2xl font-extrabold text-status-approved">
+            {kpis.activeYouthPct}%
+          </p>
+          <p className="mt-0.5 text-[11px] text-ink-muted">
+            {kpis.distinctActiveYouth} من {allUsersCount} مشترك
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-parchment-border bg-white p-3.5 shadow-2xs">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-ink-muted">إجمالي المشاركات</span>
+            <CheckCircle2 className="h-4 w-4 text-midnight" />
+          </div>
+          <p className="mt-1.5 text-2xl font-extrabold text-ink-deep">
+            {validSubmissions.length}
+          </p>
+          <p className="mt-0.5 text-[11px] text-ink-muted">
+            {kpis.approvedTotal} معتمد • {kpis.pendingTotal} معلق
+          </p>
+        </div>
+      </div>
+
+      {/* Chart 1: Daily Spiritual Commitment Trend (Last 7 Days - Recharts AreaChart) */}
+      <section className="rounded-[20px] border border-parchment-border bg-white p-4 shadow-2xs">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-1.5 text-sm font-bold text-midnight">
+              <TrendingUp className="h-4 w-4 text-gold-warm" />
+              <span>تطور الالتزام اليومي (آخر 7 أيام)</span>
+            </h3>
+            <p className="mt-0.5 text-[11px] text-ink-muted">
+              نسبة إنجاز المهام اليومية الأربعة مقارنة بعدد الشباب المسجلين
+            </p>
+          </div>
+          <span className="rounded-full bg-midnight/10 px-2.5 py-1 text-[11px] font-bold text-midnight">
+            يومي %
+          </span>
+        </div>
+
+        <div dir="ltr" className="h-[220px] w-full">
+          <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+            <AreaChart data={dailyTrendData} margin={{ top: 10, right: 12, left: -18, bottom: 0 }}>
+              <defs>
+                <linearGradient id="dailyCommitmentGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor={COLORS.midnight} stopOpacity={0.35} />
+                  <stop offset="95%" stopColor={COLORS.midnight} stopOpacity={0.03} />
+                </linearGradient>
+                <linearGradient id="youthParticipationGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor={COLORS.gold} stopOpacity={0.3} />
+                  <stop offset="95%" stopColor={COLORS.gold} stopOpacity={0.02} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke={COLORS.gridStroke} vertical={false} />
+              <XAxis
+                dataKey="label"
+                tick={{ fontSize: 11, fill: COLORS.slateMuted }}
+                axisLine={{ stroke: COLORS.gridStroke }}
+                tickLine={false}
+              />
+              <YAxis
+                domain={[0, 100]}
+                tickFormatter={(v: number) => `${v}%`}
+                tick={{ fontSize: 10, fill: COLORS.slateMuted }}
+                axisLine={false}
+                tickLine={false}
+              />
+              <Tooltip
+                content={(props: {
+                  active?: boolean;
+                  payload?: ReadonlyArray<{ payload?: (typeof dailyTrendData)[number] }>;
+                  label?: string | number;
+                }) => {
+                  const { active, payload, label } = props;
+                  if (!active || !payload?.length || !payload[0]?.payload) return null;
+                  const row = payload[0].payload;
+                  return (
+                    <div
+                      dir="rtl"
+                      className="rounded-xl border border-gold-warm/60 bg-white px-3 py-2 text-right shadow-md"
+                    >
+                      <p className="text-xs font-bold text-midnight">{label}</p>
+                      <p className="mt-1 text-[11px] font-semibold text-midnight">
+                        التزام المهام اليومية: {row.commitmentPct}% ({row.completedTasks} مهمة)
+                      </p>
+                      <p className="text-[11px] font-semibold text-gold-warm">
+                        مشاركة الشباب: {row.userParticipationPct}% ({row.activeYouth} شاب)
+                      </p>
+                    </div>
+                  );
+                }}
+              />
+              <Area
+                type="monotone"
+                dataKey="commitmentPct"
+                name="التزام المهام"
+                stroke={COLORS.midnight}
+                strokeWidth={2.5}
+                fill="url(#dailyCommitmentGrad)"
+                activeDot={{ r: 5, fill: COLORS.midnight }}
+              />
+              <Area
+                type="monotone"
+                dataKey="userParticipationPct"
+                name="مشاركة الشباب"
+                stroke={COLORS.gold}
+                strokeWidth={2}
+                strokeDasharray="4 3"
+                fill="url(#youthParticipationGrad)"
+                activeDot={{ r: 4, fill: COLORS.gold }}
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
+
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-4 text-[11px] font-semibold text-ink-muted">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-midnight" />
+            <span>نسبة إنجاز المهام اليومية</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-gold-warm" />
+            <span>نسبة الشباب المتفاعلين يومياً</span>
+          </span>
+        </div>
+      </section>
+
+      {/* Chart 2: Weekly vs Daily Progression Across Fast Weeks (Recharts BarChart) */}
+      <section className="rounded-[20px] border border-parchment-border bg-white p-4 shadow-2xs">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-1.5 text-sm font-bold text-midnight">
+              <Activity className="h-4 w-4 text-burgundy" />
+              <span>مقارنة الالتزام عبر أسابيع الصوم</span>
+            </h3>
+            <p className="mt-0.5 text-[11px] text-ink-muted">
+              متوسط الالتزام اليومي مقابل إتمام المهام الأسبوعية لكل أسبوع
+            </p>
+          </div>
+          <span className="rounded-full bg-gold-warm/20 px-2.5 py-1 text-[11px] font-bold text-midnight">
+            5 أسابيع
+          </span>
+        </div>
+
+        <div dir="ltr" className="h-[230px] w-full">
+          <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+            <BarChart
+              data={weeklyProgressionData}
+              margin={{ top: 10, right: 8, left: -18, bottom: 0 }}
+              barGap={4}
+            >
+              <CartesianGrid strokeDasharray="3 3" stroke={COLORS.gridStroke} vertical={false} />
+              <XAxis
+                dataKey="label"
+                tick={{ fontSize: 11, fill: COLORS.slateMuted }}
+                axisLine={{ stroke: COLORS.gridStroke }}
+                tickLine={false}
+              />
+              <YAxis
+                domain={[0, 100]}
+                tickFormatter={(v: number) => `${v}%`}
+                tick={{ fontSize: 10, fill: COLORS.slateMuted }}
+                axisLine={false}
+                tickLine={false}
+              />
+              <Tooltip
+                content={(props: {
+                  active?: boolean;
+                  payload?: ReadonlyArray<{ payload?: (typeof weeklyProgressionData)[number] }>;
+                  label?: string | number;
+                }) => {
+                  const { active, payload, label } = props;
+                  if (!active || !payload?.length || !payload[0]?.payload) return null;
+                  const row = payload[0].payload;
+                  return (
+                    <div
+                      dir="rtl"
+                      className="rounded-xl border border-gold-warm/60 bg-white px-3 py-2 text-right shadow-md"
+                    >
+                      <p className="text-xs font-bold text-midnight">{label}</p>
+                      <p className="mt-1 text-[11px] font-semibold text-midnight">
+                        المهام الأسبوعية: {row.weeklyPct}% ({row.weeklyCompleted} مهمة)
+                      </p>
+                      <p className="text-[11px] font-semibold text-gold-warm">
+                        متوسط الالتزام اليومي: {row.dailyAvgPct}%
+                      </p>
+                      <p className="text-[10px] text-ink-muted">
+                        عدد الشباب المتفاعلين: {row.activeYouth} شاب
+                      </p>
+                    </div>
+                  );
+                }}
+              />
+              <Bar
+                dataKey="weeklyPct"
+                name="المهام الأسبوعية"
+                fill={COLORS.midnight}
+                radius={[6, 6, 0, 0]}
+                maxBarSize={22}
+              />
+              <Bar
+                dataKey="dailyAvgPct"
+                name="متوسط اليومي"
+                fill={COLORS.gold}
+                radius={[6, 6, 0, 0]}
+                maxBarSize={22}
+              />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-4 text-[11px] font-semibold text-ink-muted">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-sm bg-midnight" />
+            <span>نسبة المهام الأسبوعية</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-sm bg-gold-warm" />
+            <span>متوسط الالتزام اليومي</span>
+          </span>
+        </div>
+      </section>
+
+      {/* Chart 3: Per-Task Spiritual Adherence (Horizontal Recharts BarChart) */}
+      <section className="rounded-[20px] border border-parchment-border bg-white p-4 shadow-2xs">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-1.5 text-sm font-bold text-midnight">
+              <Award className="h-4 w-4 text-status-approved" />
+              <span>نسبة الالتزام بكل مهمة روحية</span>
+            </h3>
+            <p className="mt-0.5 text-[11px] text-ink-muted">
+              الفترة الحالية (اليوم لليومي • الأسبوع الحالي للأسبوعي)
+            </p>
+          </div>
+          <div className="flex items-center gap-1 rounded-xl bg-parchment p-1">
+            {(
+              [
+                ['all', 'الكل'],
+                ['daily', 'يومي'],
+                ['weekly', 'أسبوعي'],
+              ] as Array<[TaskFreqFilter, string]>
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setTaskFreqFilter(key)}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                  taskFreqFilter === key
+                    ? 'bg-midnight text-white'
+                    : 'text-ink-muted hover:text-midnight'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {filteredPerTaskData.length === 0 ? (
+          <p className="py-6 text-center text-xs text-ink-muted">لا توجد مهام مفعلة في هذا القسم.</p>
+        ) : (
+          <div
+            dir="ltr"
+            style={{ height: Math.max(190, filteredPerTaskData.length * 36 + 24) }}
+            className="w-full"
+          >
+            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+              <BarChart
+                data={filteredPerTaskData}
+                layout="vertical"
+                margin={{ top: 4, right: 16, left: 6, bottom: 4 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" stroke={COLORS.gridStroke} horizontal={false} />
+                <XAxis
+                  type="number"
+                  domain={[0, 100]}
+                  tickFormatter={(v: number) => `${v}%`}
+                  tick={{ fontSize: 10, fill: COLORS.slateMuted }}
+                  axisLine={{ stroke: COLORS.gridStroke }}
+                  tickLine={false}
+                />
+                <YAxis
+                  type="category"
+                  dataKey="shortTitle"
+                  width={108}
+                  tick={{ fontSize: 11, fill: '#1E293B', fontWeight: 600 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <Tooltip
+                  content={(props: {
+                    active?: boolean;
+                    payload?: ReadonlyArray<{ payload?: (typeof filteredPerTaskData)[number] }>;
+                  }) => {
+                    const { active, payload } = props;
+                    if (!active || !payload?.length || !payload[0]?.payload) return null;
+                    const row = payload[0].payload;
+                    return (
+                      <div
+                        dir="rtl"
+                        className="rounded-xl border border-gold-warm/60 bg-white px-3 py-2 text-right shadow-md"
+                      >
+                        <p className="text-xs font-bold text-midnight">{row.fullTitle}</p>
+                        <p className="mt-1 text-[11px] font-semibold text-status-approved">
+                          التزام الفترة الحالية: {row.pct}% ({row.committedCount} من {allUsersCount} شاب)
+                        </p>
+                        <p className="text-[10px] text-ink-muted">
+                          إجمالي التنفيذ منذ بداية التحدي: {row.totalAllTimeCount} مرة
+                        </p>
+                      </div>
+                    );
+                  }}
+                />
+                <Bar dataKey="pct" radius={[0, 8, 8, 0]} maxBarSize={20}>
+                  {filteredPerTaskData.map((entry) => (
+                    <Cell
+                      key={entry.id}
+                      fill={
+                        entry.frequency === 'daily'
+                          ? COLORS.midnight
+                          : entry.frequency === 'weekly'
+                            ? COLORS.gold
+                            : COLORS.burgundy
+                      }
+                    />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+
+        {topHabit && topHabit.totalAllTimeCount > 0 && (
+          <div className="mt-2.5 rounded-xl bg-parchment/70 px-3 py-2 text-[11px] text-ink-deep">
+            أكثر مهمة التزاماً حالياً:{' '}
+            <strong className="text-midnight">{topHabit.fullTitle}</strong> بنسبة{' '}
+            <strong className="text-status-approved">{topHabit.pct}%</strong> (إجمالي{' '}
+            {topHabit.totalAllTimeCount} مشاركة).
+          </div>
+        )}
+      </section>
+
+      {/* Chart 4: Category Share Donut Chart (Recharts PieChart) */}
+      <section className="rounded-[20px] border border-parchment-border bg-white p-4 shadow-2xs">
+        <div className="mb-2">
+          <h3 className="text-sm font-bold text-midnight">توزيع الممارسات الروحية حسب التكرار</h3>
+          <p className="mt-0.5 text-[11px] text-ink-muted">
+            حصة المهام اليومية والأسبوعية وسر الاعتراف من إجمالي النشاط الروحي
+          </p>
+        </div>
+
+        {frequencyDistribution.total === 0 ? (
+          <div className="py-8 text-center text-xs text-ink-muted">
+            لم تُسجل مشاركات بعد — ستظهر نسب التوزيع تلقائياً بمجرد بدء الشباب في إرسال مهامهم.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 items-center gap-3 sm:grid-cols-2">
+            <div dir="ltr" className="h-[190px] w-full">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <PieChart>
+                  <Pie
+                    data={frequencyDistribution.items.filter((i) => i.value > 0)}
+                    dataKey="value"
+                    nameKey="name"
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={46}
+                    outerRadius={74}
+                    paddingAngle={3}
+                  >
+                    {frequencyDistribution.items
+                      .filter((i) => i.value > 0)
+                      .map((entry) => (
+                        <Cell key={entry.key} fill={entry.color} />
+                      ))}
+                  </Pie>
+                  <Tooltip
+                    content={(props: {
+                      active?: boolean;
+                      payload?: ReadonlyArray<{ payload?: (typeof frequencyDistribution.items)[number] }>;
+                    }) => {
+                      const { active, payload } = props;
+                      if (!active || !payload?.length || !payload[0]?.payload) return null;
+                      const item = payload[0].payload;
+                      return (
+                        <div
+                          dir="rtl"
+                          className="rounded-xl border border-gold-warm/60 bg-white px-3 py-2 text-right shadow-md"
+                        >
+                          <p className="text-xs font-bold text-midnight">{item.name}</p>
+                          <p className="text-[11px] text-ink-deep">
+                            {item.value} مشاركة ({item.pct}%)
+                          </p>
+                        </div>
+                      );
+                    }}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+
+            <div className="space-y-2">
+              {frequencyDistribution.items.map((item) => (
+                <div
+                  key={item.key}
+                  className="flex items-center justify-between rounded-xl border border-parchment-border bg-parchment/35 px-3 py-2"
+                >
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="h-3 w-3 shrink-0 rounded-full"
+                      style={{ backgroundColor: item.color }}
+                    />
+                    <span className="text-xs font-bold text-ink-deep">{item.name}</span>
+                  </div>
+                  <div className="text-left">
+                    <span className="text-xs font-extrabold text-midnight">{item.pct}%</span>
+                    <span className="mr-1.5 text-[11px] text-ink-muted">({item.value})</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+};

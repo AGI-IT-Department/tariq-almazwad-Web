@@ -95,7 +95,7 @@ object FastCalendar {
     val START_DATE = FastDate(2026, 11, 30)
     val END_DATE = FastDate(2027, 1, 5)
     const val FAST_DAYS_COUNT: Int = 37
-    const val TOTAL_WEEKS: Int = 6
+    const val TOTAL_WEEKS: Int = 5
     const val TOP_PRIZE_RANKS: Int = 10
 
     fun currentFastDayIndex(today: FastDate = FastDate.today()): Int {
@@ -150,7 +150,7 @@ object FastCalendar {
         if (isTrialMode(date)) {
             return when (frequency) {
                 TaskFrequency.DAILY -> "TRIAL_${date.toIsoString()}"
-                TaskFrequency.WEEKLY -> "TRIAL_WEEK_${date.toIsoString()}"
+                TaskFrequency.WEEKLY -> "TRIAL_WEEK"
                 TaskFrequency.ONCE -> "TRIAL_ONCE"
             }
         }
@@ -168,6 +168,98 @@ object FastCalendar {
             TaskFrequency.ONCE -> "مرة خلال صوم الميلاد"
         }
         return if (isTrialMode(date)) "$base (تجريبي)" else base
+    }
+
+    fun nextWeekStartLabelAr(date: FastDate = FastDate.today()): String? {
+        if (isTrialMode(date)) return "الإثنين 30 نوفمبر"
+        return when (weekIndexForDate(date)) {
+            1 -> "الإثنين 7 ديسمبر"
+            2 -> "الإثنين 14 ديسمبر"
+            3 -> "الإثنين 21 ديسمبر"
+            4 -> "الإثنين 28 ديسمبر"
+            else -> null
+        }
+    }
+
+    fun lockedTaskNoticeAr(
+        frequency: TaskFrequency,
+        status: SubmissionStatus,
+        date: FastDate = FastDate.today()
+    ): String {
+        val isApproved = status == SubmissionStatus.APPROVED
+        return when (frequency) {
+            TaskFrequency.DAILY -> if (isApproved) {
+                "شكراً لجهادك وحماسك! تم احتساب نقاط اليوم، وتُفعَّل غداً لنقاط جديدة. استمر حسب طاقتك بإرشاد أب اعترافك."
+            } else {
+                "شكراً لجهادك! تم إرسال المهمة اليوم للمراجعة، وتُفعَّل غداً لنقاط جديدة. استمر حسب طاقتك بإرشاد أب اعترافك."
+            }
+            TaskFrequency.WEEKLY -> {
+                val nextStart = nextWeekStartLabelAr(date)
+                if (isApproved) {
+                    if (nextStart != null) {
+                        "شكراً لجهادك وحماسك! تم احتساب نقاط هذا الأسبوع، وتُفعَّل أول الأسبوع القادم ($nextStart). واصل حسب طاقتك بإرشاد أب اعترافك."
+                    } else {
+                        "شكراً لجهادك وحماسك! تم احتساب نقاط الأسبوع الختامي. واصل ممارستها حسب طاقتك بإرشاد أب اعترافك."
+                    }
+                } else {
+                    if (nextStart != null) {
+                        "شكراً لجهادك! تم إرسال المهمة هذا الأسبوع للمراجعة، وتُفعَّل أول الأسبوع القادم ($nextStart). واصل حسب طاقتك بإرشاد أب اعترافك."
+                    } else {
+                        "شكراً لجهادك! تم إرسال المهمة للأسبوع الختامي للمراجعة. واصل حسب طاقتك بإرشاد أب اعترافك."
+                    }
+                }
+            }
+            TaskFrequency.ONCE -> if (isApproved) {
+                "شكراً لجهادك وحماسك! تم احتساب نقاط المهمة (تُحسب مرة واحدة خلال الصوم). يمكنك ممارستها حسب طاقتك بإرشاد أب اعترافك."
+            } else {
+                "شكراً لجهادك! تم إرسال المهمة للمراجعة (تُحسب مرة واحدة خلال الصوم). واصل حسب طاقتك بإرشاد أب اعترافك."
+            }
+        }
+    }
+
+    fun lockedTaskBannerAr(
+        frequency: TaskFrequency,
+        status: SubmissionStatus,
+        date: FastDate = FastDate.today()
+    ): String {
+        val isApproved = status == SubmissionStatus.APPROVED
+        return when (frequency) {
+            TaskFrequency.DAILY -> if (isApproved) {
+                "تم احتساب نقاط اليوم — تُفعَّل غداً لنقاط جديدة"
+            } else {
+                "تم الإرسال اليوم (قيد المراجعة) — تُفعَّل غداً لنقاط جديدة"
+            }
+            TaskFrequency.WEEKLY -> {
+                val nextStart = nextWeekStartLabelAr(date)
+                if (isApproved) {
+                    if (nextStart != null) {
+                        "تم احتساب نقاط هذا الأسبوع — تُفعَّل أول الأسبوع القادم ($nextStart)"
+                    } else {
+                        "تم احتساب نقاط الأسبوع الختامي بنجاح"
+                    }
+                } else {
+                    if (nextStart != null) {
+                        "تم الإرسال هذا الأسبوع (قيد المراجعة) — تُفعَّل $nextStart"
+                    } else {
+                        "تم الإرسال للأسبوع الختامي (قيد المراجعة)"
+                    }
+                }
+            }
+            TaskFrequency.ONCE -> if (isApproved) {
+                "تم احتساب نقاط المهمة (مرة واحدة خلال الصوم)"
+            } else {
+                "تم الإرسال (قيد المراجعة) — تُحسب مرة واحدة خلال الصوم"
+            }
+        }
+    }
+
+    fun lockedButtonLabelAr(frequency: TaskFrequency, status: SubmissionStatus): String {
+        if (status == SubmissionStatus.PENDING) return "قيد المراجعة ⏳"
+        return when (frequency) {
+            TaskFrequency.DAILY -> "تُفعَّل غداً ✓"
+            TaskFrequency.WEEKLY -> "الأسبوع القادم ✓"
+            TaskFrequency.ONCE -> "تمت بالصوم ✓"
+        }
     }
 }
 

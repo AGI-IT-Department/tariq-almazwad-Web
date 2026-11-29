@@ -272,8 +272,10 @@ class ChallengeRepository(
         val existing = submissionDao.findForPeriod(user.id, task.id, periodKey)
 
         if (existing != null && existing.status != SubmissionStatus.REJECTED.key) {
-            val statusLabel = SubmissionStatus.fromKey(existing.status).labelAr
-            return Result.failure(IllegalStateException("تم تسجيل «${task.title}» بالفعل لهذه الفترة ($statusLabel)"))
+            val existingStatus = SubmissionStatus.fromKey(existing.status)
+            return Result.failure(
+                IllegalStateException(FastCalendar.lockedTaskNoticeAr(freq, existingStatus, date))
+            )
         }
 
         val submission = TaskSubmission(
@@ -423,6 +425,35 @@ class ChallengeRepository(
         }
         submissionDao.approveAllPendingLocal(now)
         return Result.success("تمت الموافقة على جميع الطلبات المعلقة وإضافة النقاط!")
+    }
+
+    suspend fun approveSelectedPending(submissionIds: List<String>): Result<String> {
+        val uniqueIds = submissionIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (uniqueIds.isEmpty()) {
+            return Result.failure(IllegalArgumentException("لم يتم تحديد أي طلبات معلقة للاعتماد"))
+        }
+        val targets = uniqueIds.mapNotNull { id ->
+            submissionDao.findById(id)?.takeIf { it.status == SubmissionStatus.PENDING.key }
+        }
+        if (targets.isEmpty()) {
+            return Result.failure(IllegalStateException("الطلبات المحددة تمت مراجعتها بالفعل"))
+        }
+        val now = System.currentTimeMillis()
+        if (supabase.isConfigured) {
+            supabase.approveSelectedPendingRemote(targets.map { it.id }, now).onFailure {
+                return Result.failure(IllegalStateException("تعذر اعتماد المهام المحددة على Supabase"))
+            }
+        }
+        val updatedList = targets.map { sub ->
+            sub.copy(
+                status = SubmissionStatus.APPROVED.key,
+                adminNote = "تمت الموافقة من الخادم",
+                reviewedAt = now
+            )
+        }
+        submissionDao.upsertAll(updatedList)
+        val totalPoints = updatedList.sumOf { it.points }
+        return Result.success("تم اعتماد ${updatedList.size} مهام بنجاح وإضافة +$totalPoints نقطة!")
     }
 
     suspend fun adjustUserBonusPoints(userId: String, delta: Int, reason: String): Result<String> {

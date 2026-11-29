@@ -1,4 +1,4 @@
-import type { FastDate, TaskFrequency, TaskSubmission } from '../types';
+import type { FastDate, SubmissionStatus, TaskFrequency, TaskSubmission } from '../types';
 
 const MONTHS_AR: Record<number, string> = {
   1: 'يناير',
@@ -122,7 +122,7 @@ export const FastCalendar = {
   periodKeyForTask(frequency: TaskFrequency, date: FastDate = todayFastDate()): string {
     if (this.isTrialMode(date)) {
       if (frequency === 'daily') return `TRIAL_${toIsoString(date)}`;
-      if (frequency === 'weekly') return `TRIAL_WEEK_${toIsoString(date)}`;
+      if (frequency === 'weekly') return 'TRIAL_WEEK';
       return 'TRIAL_ONCE';
     }
     if (frequency === 'daily') return toIsoString(date);
@@ -142,6 +142,84 @@ export const FastCalendar = {
       base = 'مرة خلال صوم الميلاد';
     }
     return this.isTrialMode(date) ? `${base} (تجريبي)` : base;
+  },
+
+  nextWeekStartLabelAr(date: FastDate = todayFastDate()): string | null {
+    if (this.isTrialMode(date)) return 'الإثنين 30 نوفمبر';
+    const week = this.weekIndexForDate(date);
+    switch (week) {
+      case 1:
+        return 'الإثنين 7 ديسمبر';
+      case 2:
+        return 'الإثنين 14 ديسمبر';
+      case 3:
+        return 'الإثنين 21 ديسمبر';
+      case 4:
+        return 'الإثنين 28 ديسمبر';
+      default:
+        return null;
+    }
+  },
+
+  lockedTaskNoticeAr(
+    frequency: TaskFrequency,
+    status: SubmissionStatus,
+    date: FastDate = todayFastDate()
+  ): string {
+    const isApproved = status === 'approved';
+    if (frequency === 'daily') {
+      return isApproved
+        ? 'شكراً لجهادك وحماسك! تم احتساب نقاط اليوم، وتُفعَّل غداً لنقاط جديدة. استمر حسب طاقتك بإرشاد أب اعترافك.'
+        : 'شكراً لجهادك! تم إرسال المهمة اليوم للمراجعة، وتُفعَّل غداً لنقاط جديدة. استمر حسب طاقتك بإرشاد أب اعترافك.';
+    }
+    if (frequency === 'weekly') {
+      const nextStart = this.nextWeekStartLabelAr(date);
+      if (isApproved) {
+        return nextStart
+          ? `شكراً لجهادك وحماسك! تم احتساب نقاط هذا الأسبوع، وتُفعَّل أول الأسبوع القادم (${nextStart}). واصل حسب طاقتك بإرشاد أب اعترافك.`
+          : 'شكراً لجهادك وحماسك! تم احتساب نقاط الأسبوع الختامي. واصل ممارستها حسب طاقتك بإرشاد أب اعترافك.';
+      }
+      return nextStart
+        ? `شكراً لجهادك! تم إرسال المهمة هذا الأسبوع للمراجعة، وتُفعَّل أول الأسبوع القادم (${nextStart}). واصل حسب طاقتك بإرشاد أب اعترافك.`
+        : 'شكراً لجهادك! تم إرسال المهمة للأسبوع الختامي للمراجعة. واصل حسب طاقتك بإرشاد أب اعترافك.';
+    }
+    return isApproved
+      ? 'شكراً لجهادك وحماسك! تم احتساب نقاط المهمة (تُحسب مرة واحدة خلال الصوم). يمكنك ممارستها حسب طاقتك بإرشاد أب اعترافك.'
+      : 'شكراً لجهادك! تم إرسال المهمة للمراجعة (تُحسب مرة واحدة خلال الصوم). واصل حسب طاقتك بإرشاد أب اعترافك.';
+  },
+
+  lockedTaskBannerAr(
+    frequency: TaskFrequency,
+    status: SubmissionStatus,
+    date: FastDate = todayFastDate()
+  ): string {
+    const isApproved = status === 'approved';
+    if (frequency === 'daily') {
+      return isApproved
+        ? 'تم احتساب نقاط اليوم — تُفعَّل غداً لنقاط جديدة'
+        : 'تم الإرسال اليوم (قيد المراجعة) — تُفعَّل غداً لنقاط جديدة';
+    }
+    if (frequency === 'weekly') {
+      const nextStart = this.nextWeekStartLabelAr(date);
+      if (isApproved) {
+        return nextStart
+          ? `تم احتساب نقاط هذا الأسبوع — تُفعَّل أول الأسبوع القادم (${nextStart})`
+          : 'تم احتساب نقاط الأسبوع الختامي بنجاح';
+      }
+      return nextStart
+        ? `تم الإرسال هذا الأسبوع (قيد المراجعة) — تُفعَّل ${nextStart}`
+        : 'تم الإرسال للأسبوع الختامي (قيد المراجعة)';
+    }
+    return isApproved
+      ? 'تم احتساب نقاط المهمة (مرة واحدة خلال الصوم)'
+      : 'تم الإرسال (قيد المراجعة) — تُحسب مرة واحدة خلال الصوم';
+  },
+
+  lockedButtonLabelAr(frequency: TaskFrequency, status: SubmissionStatus): string {
+    if (status === 'pending') return 'قيد المراجعة ⏳';
+    if (frequency === 'daily') return 'تُفعَّل غداً ✓';
+    if (frequency === 'weekly') return 'الأسبوع القادم ✓';
+    return 'تمت بالصوم ✓';
   },
 };
 

@@ -149,6 +149,7 @@ fun DailyTasksScreen(
     onOpenMyRank: () -> Unit,
     onOpenReminders: () -> Unit,
     onLogout: () -> Unit,
+    onFeedback: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -255,42 +256,52 @@ fun DailyTasksScreen(
     }
 
     if (showBookReader) {
+        val incStatus = incarnationSubThisWeek?.let { SubmissionStatus.fromKey(it.status) }
         InAppBookPdfReaderDialog(
             initialWeekNumber = activeWeek.weekNumber,
             activeWeekNumber = activeWeek.weekNumber,
             points = incarnationTask?.points ?: 200,
             isLocked = isIncarnationLocked,
-            statusLabel = when (incarnationSubThisWeek?.status) {
-                SubmissionStatus.APPROVED.key -> "تم اعتماد قراءة هذا الأسبوع ✅"
-                SubmissionStatus.PENDING.key -> "تم إرسال قراءة الأسبوع للمراجعة ⏳"
+            statusLabel = when (incStatus) {
+                SubmissionStatus.APPROVED, SubmissionStatus.PENDING ->
+                    FastCalendar.lockedTaskBannerAr(TaskFrequency.WEEKLY, incStatus, today)
                 else -> null
             },
             onDismiss = { showBookReader = false },
             onLogWeekReading = incarnationTask?.let { task ->
                 { week ->
                     showBookReader = false
-                    openTaskSheet(task, "تمت قراءة ورد ${week.titleAr} من كتاب «في تجسد الكلمة»")
+                    if (incStatus == SubmissionStatus.APPROVED || incStatus == SubmissionStatus.PENDING) {
+                        onFeedback(FastCalendar.lockedTaskNoticeAr(TaskFrequency.WEEKLY, incStatus, today))
+                    } else {
+                        openTaskSheet(task, "تمت قراءة ورد ${week.titleAr} من كتاب «في تجسد الكلمة»")
+                    }
                 }
             }
         )
     }
 
     if (showBibleReader) {
+        val bStatus = bibleSubToday?.let { SubmissionStatus.fromKey(it.status) }
         InAppBibleChapterReaderDialog(
             initialDayNumber = todayOfficialBible.dayNumber,
             todayDayNumber = todayOfficialBible.dayNumber,
             points = bibleTask?.points ?: 100,
             isLocked = isBibleLocked,
-            statusLabel = when (bibleSubToday?.status) {
-                SubmissionStatus.APPROVED.key -> "تم اعتماد قراءة اليوم ✅"
-                SubmissionStatus.PENDING.key -> "تم إرسال قراءة اليوم للمراجعة ⏳"
+            statusLabel = when (bStatus) {
+                SubmissionStatus.APPROVED, SubmissionStatus.PENDING ->
+                    FastCalendar.lockedTaskBannerAr(TaskFrequency.DAILY, bStatus, today)
                 else -> null
             },
             onDismiss = { showBibleReader = false },
             onLogBibleReading = bibleTask?.let { task ->
                 { dayPlan ->
                     showBibleReader = false
-                    openTaskSheet(task, "تمت قراءة ${dayPlan.fullLabelAr}")
+                    if (bStatus == SubmissionStatus.APPROVED || bStatus == SubmissionStatus.PENDING) {
+                        onFeedback(FastCalendar.lockedTaskNoticeAr(TaskFrequency.DAILY, bStatus, today))
+                    } else {
+                        openTaskSheet(task, "تمت قراءة ${dayPlan.fullLabelAr}")
+                    }
                 }
             }
         )
@@ -734,7 +745,8 @@ fun DailyTasksScreen(
                                 taskId = task.id
                             )
                         },
-                        onSubmitClick = { openTaskSheet(task) }
+                        onSubmitClick = { openTaskSheet(task) },
+                        onLockedClick = { msg -> onFeedback(msg) }
                     )
                 }
             }
@@ -790,7 +802,8 @@ private fun InteractiveTaskCard(
     onOpenReminders: () -> Unit,
     onOpenBookReader: () -> Unit,
     onOpenAutoQuiz: (weekNumber: Int, completedPoints: Int?) -> Unit,
-    onSubmitClick: () -> Unit
+    onSubmitClick: () -> Unit,
+    onLockedClick: (String) -> Unit
 ) {
     val context = LocalContext.current
     val status = existingSubmission?.let { SubmissionStatus.fromKey(it.status) }
@@ -1417,49 +1430,115 @@ private fun InteractiveTaskCard(
                                 }
                             }
                         } else {
-                            Row(
+                            val taskFreq = TaskFrequency.fromKey(task.frequency)
+                            Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                if (status != null) {
-                                    StatusBadge(status = status)
-                                } else {
-                                    Text(
-                                        text = when {
-                                            isAfterEnd -> "انتهت فترة التحدي (5/1/2027)"
-                                            isBeforeStart -> "اضغط للتجربة في الوضع التجريبي 🧪"
-                                            else -> "اضغط لتسجيل إنجازك الآن"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                if (status == SubmissionStatus.APPROVED || status == SubmissionStatus.PENDING) {
+                                    val isApproved = status == SubmissionStatus.APPROVED
+                                    val bannerBg = if (isApproved) {
+                                        if (isDark) ApprovedEmerald.copy(alpha = 0.18f) else ApprovedEmeraldBg.copy(alpha = 0.85f)
+                                    } else {
+                                        if (isDark) WarmGold.copy(alpha = 0.18f) else PendingAmberBg.copy(alpha = 0.85f)
+                                    }
+                                    val bannerFg = if (isApproved) {
+                                        ApprovedEmerald
+                                    } else {
+                                        if (isDark) BrightGold else WarmGold
+                                    }
+                                    Surface(
+                                        color = bannerBg,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, bannerFg.copy(alpha = 0.32f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isApproved) Icons.Filled.CheckCircle else Icons.Filled.HourglassTop,
+                                                contentDescription = null,
+                                                tint = bannerFg,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = FastCalendar.lockedTaskBannerAr(taskFreq, status, today),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = bannerFg
+                                            )
+                                        }
+                                    }
                                 }
 
-                                Button(
-                                    onClick = onSubmitClick,
-                                    enabled = !isLocked,
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MidnightTeal,
-                                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant
-                                    ),
-                                    modifier = Modifier
-                                        .height(44.dp)
-                                        .testTag("submit_task_${task.id}")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = when {
-                                            status == SubmissionStatus.APPROVED -> "تم الاعتماد"
-                                            status == SubmissionStatus.PENDING -> "تم الإرسال"
-                                            isAfterEnd -> "انتهى التحدي"
-                                            status == SubmissionStatus.REJECTED -> "إعادة التسجيل"
-                                            isBeforeStart -> "تجربة التسجيل 🧪"
-                                            else -> "تسجيل الإنجاز"
+                                    if (status != null) {
+                                        StatusBadge(status = status)
+                                    } else {
+                                        Text(
+                                            text = when {
+                                                isAfterEnd -> "انتهت فترة التحدي (5/1/2027)"
+                                                isBeforeStart -> "اضغط للتجربة في الوضع التجريبي 🧪"
+                                                else -> "اضغط لتسجيل إنجازك الآن"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+
+                                    Button(
+                                        onClick = {
+                                            if (isAfterEnd) return@Button
+                                            if (status == SubmissionStatus.APPROVED || status == SubmissionStatus.PENDING) {
+                                                onLockedClick(FastCalendar.lockedTaskNoticeAr(taskFreq, status, today))
+                                            } else {
+                                                onSubmitClick()
+                                            }
                                         },
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (isLocked) MaterialTheme.colorScheme.onSurfaceVariant else Color.White
-                                    )
+                                        enabled = !isAfterEnd,
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (isLocked) MaterialTheme.colorScheme.surfaceVariant else MidnightTeal,
+                                            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant
+                                        ),
+                                        border = if (isLocked && !isAfterEnd) {
+                                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                        } else {
+                                            null
+                                        },
+                                        modifier = Modifier
+                                            .height(44.dp)
+                                            .testTag("submit_task_${task.id}")
+                                    ) {
+                                        if (isLocked && !isAfterEnd) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Lock,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                        }
+                                        Text(
+                                            text = when {
+                                                status == SubmissionStatus.APPROVED || status == SubmissionStatus.PENDING ->
+                                                    FastCalendar.lockedButtonLabelAr(taskFreq, status)
+                                                isAfterEnd -> "انتهى التحدي"
+                                                status == SubmissionStatus.REJECTED -> "إعادة التسجيل"
+                                                isBeforeStart -> "تجربة التسجيل 🧪"
+                                                else -> "تسجيل الإنجاز"
+                                            },
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (isLocked) MaterialTheme.colorScheme.onSurfaceVariant else Color.White
+                                        )
+                                    }
                                 }
                             }
                         }

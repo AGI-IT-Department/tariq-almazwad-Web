@@ -8,7 +8,6 @@ import {
   type YouthTab,
   type YouthUser,
   ADDON_WEEKLY_TASKS,
-  STATUS_LABELS,
   mergeMissingAddonTasks,
 } from '../types';
 import { FastCalendar, todayFastDate, toIsoString } from '../lib/fastCalendar';
@@ -137,9 +136,10 @@ export function useChallengeApp() {
   const showToast = useCallback((text: string) => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     setToast({ id: Date.now(), text });
+    const durationMs = text.length > 85 ? 5800 : 4200;
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
-    }, 4200);
+    }, durationMs);
   }, []);
 
   const syncFromSupabase = useCallback(async (silent = true): Promise<boolean> => {
@@ -432,7 +432,7 @@ export function useChallengeApp() {
       );
 
       if (existing && existing.status !== 'rejected') {
-        showToast(`تم تسجيل «${task.title}» بالفعل لهذه الفترة (${STATUS_LABELS[existing.status]})`);
+        showToast(FastCalendar.lockedTaskNoticeAr(task.frequency, existing.status, today));
         return;
       }
 
@@ -669,6 +669,45 @@ export function useChallengeApp() {
     localStore.saveSubmissions(nextSubs);
     showToast('تمت الموافقة على جميع الطلبات المعلقة وإضافة النقاط!');
   }, [submissions, showToast]);
+
+  const approveSelectedPending = useCallback(
+    async (submissionIds: string[]) => {
+      const idSet = new Set(submissionIds);
+      const targets = submissions.filter((s) => s.status === 'pending' && idSet.has(s.id));
+      if (targets.length === 0) {
+        showToast('لم يتم تحديد أي طلبات معلقة للاعتماد');
+        return;
+      }
+      const now = Date.now();
+      if (supabaseClient.isConfigured) {
+        try {
+          await supabaseClient.approveSelectedPendingRemote(
+            targets.map((t) => t.id),
+            now
+          );
+        } catch {
+          showToast('تعذر اعتماد المهام المحددة على Supabase');
+          return;
+        }
+      }
+      const approvedIds = new Set(targets.map((t) => t.id));
+      const totalPoints = targets.reduce((acc, t) => acc + t.points, 0);
+      const nextSubs = submissions.map((s) =>
+        approvedIds.has(s.id)
+          ? {
+              ...s,
+              status: 'approved' as const,
+              adminNote: 'تمت الموافقة من الخادم',
+              reviewedAt: now,
+            }
+          : s
+      );
+      setSubmissions(nextSubs);
+      localStore.saveSubmissions(nextSubs);
+      showToast(`تم اعتماد ${targets.length} مهام بنجاح وإضافة +${totalPoints} نقطة!`);
+    },
+    [submissions, showToast]
+  );
 
   const adjustUserBonus = useCallback(
     async (userId: string, delta: number, reason: string) => {
@@ -1090,6 +1129,7 @@ export function useChallengeApp() {
     lockAdmin,
     reviewSubmission,
     approveAllPending,
+    approveSelectedPending,
     adjustUserBonus,
     adminAddUser,
     adminUpdateUser,

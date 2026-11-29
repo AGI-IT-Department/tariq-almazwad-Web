@@ -94,6 +94,7 @@ fun ReadingPlanScreen(
         preferredTaskId: String,
         onDone: (Boolean) -> Unit
     ) -> Unit,
+    onFeedback: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -411,6 +412,25 @@ fun ReadingPlanScreen(
                                         modifier = Modifier.padding(vertical = 6.dp),
                                         color = WarmGold.copy(alpha = 0.25f)
                                     )
+                                    if (incarnationStatus == SubmissionStatus.APPROVED || incarnationStatus == SubmissionStatus.PENDING) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = FastCalendar.lockedTaskBannerAr(
+                                                    TaskFrequency.WEEKLY,
+                                                    incarnationStatus,
+                                                    today
+                                                ),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = accentTeal,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -428,19 +448,38 @@ fun ReadingPlanScreen(
                                         }
                                         Button(
                                             onClick = {
-                                                sheetInitialNote =
-                                                    "أتممت قراءة ورد ${activeSyllabus.titleAr} من كتاب في تجسد الكلمة (${activeSyllabus.patristicTitleAr} • ${activeSyllabus.patristicDetailAr})"
-                                                selectedTaskForSheet = incarnationTask
+                                                if (isAfterEnd) return@Button
+                                                if (incarnationStatus == SubmissionStatus.APPROVED || incarnationStatus == SubmissionStatus.PENDING) {
+                                                    onFeedback(
+                                                        FastCalendar.lockedTaskNoticeAr(
+                                                            TaskFrequency.WEEKLY,
+                                                            incarnationStatus,
+                                                            today
+                                                        )
+                                                    )
+                                                } else {
+                                                    sheetInitialNote =
+                                                        "أتممت قراءة ورد ${activeSyllabus.titleAr} من كتاب في تجسد الكلمة (${activeSyllabus.patristicTitleAr} • ${activeSyllabus.patristicDetailAr})"
+                                                    selectedTaskForSheet = incarnationTask
+                                                }
                                             },
-                                            enabled = !isIncarnationLocked,
-                                            colors = ButtonDefaults.buttonColors(containerColor = MidnightTeal),
+                                            enabled = !isAfterEnd,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = if (isIncarnationLocked) MaterialTheme.colorScheme.surfaceVariant else MidnightTeal,
+                                                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant
+                                            ),
+                                            border = if (isIncarnationLocked && !isAfterEnd) {
+                                                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                            } else {
+                                                null
+                                            },
                                             shape = RoundedCornerShape(12.dp),
                                             modifier = Modifier.testTag("plan_log_incarnation_button")
                                         ) {
                                             Text(
                                                 text = when (incarnationStatus) {
-                                                    SubmissionStatus.APPROVED -> "تم الاعتماد ✓"
-                                                    SubmissionStatus.PENDING -> "قيد المراجعة ⏳"
+                                                    SubmissionStatus.APPROVED, SubmissionStatus.PENDING ->
+                                                        FastCalendar.lockedButtonLabelAr(TaskFrequency.WEEKLY, incarnationStatus)
                                                     else -> "تسجيل قراءة الكتاب"
                                                 },
                                                 style = MaterialTheme.typography.labelMedium,

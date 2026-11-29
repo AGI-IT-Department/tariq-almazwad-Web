@@ -55,6 +55,7 @@ export const App: React.FC = () => {
         <AdminDashboardScreen
           isUnlocked={app.isAdminUnlocked}
           pendingSubmissions={app.pendingSubmissions}
+          allSubmissions={app.allSubmissions}
           leaderboard={app.leaderboard}
           allUsersCount={app.allUsers.length}
           approvedSubmissionsCount={
@@ -67,6 +68,7 @@ export const App: React.FC = () => {
           onLock={app.lockAdmin}
           onReviewSubmission={app.reviewSubmission}
           onApproveAllPending={app.approveAllPending}
+          onApproveSelectedPending={app.approveSelectedPending}
           onAdjustBonus={app.adjustUserBonus}
           onAdminAddUser={app.adminAddUser}
           onAdminUpdateUser={app.adminUpdateUser}
@@ -125,6 +127,7 @@ export const App: React.FC = () => {
                 appConfig={app.appConfig}
                 onSubmitTask={app.submitTask}
                 onSubmitAutoQuiz={app.submitAutoQuizResult}
+                onFeedback={app.showToast}
               />
             )}
             {app.selectedTab === 'my_log' && (

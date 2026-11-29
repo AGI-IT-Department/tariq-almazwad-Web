@@ -305,6 +305,14 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun approveSelectedPending(submissionIds: List<String>) {
+        viewModelScope.launch {
+            val result = repository.approveSelectedPending(submissionIds)
+            result.onSuccess { emitMessage(it) }
+                .onFailure { emitMessage(it.message ?: "تعذر اعتماد المهام المحددة") }
+        }
+    }
+
     fun adjustUserBonus(userId: String, delta: Int, reason: String) {
         if (delta == 0) {
             emitMessage("يرجى إدخال عدد نقاط أكبر أو أقل من صفر")

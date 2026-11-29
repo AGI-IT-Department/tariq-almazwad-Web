@@ -298,17 +298,25 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
           points={incarnationTask?.points ?? 200}
           isLocked={isIncarnationLocked}
           statusLabel={
-            incarnationSubThisWeek?.status === 'approved'
-              ? 'تم اعتماد قراءة هذا الأسبوع ✅'
-              : incarnationSubThisWeek?.status === 'pending'
-                ? 'تم إرسال قراءة الأسبوع للمراجعة ⏳'
-                : undefined
+            incarnationSubThisWeek?.status === 'approved' ||
+            incarnationSubThisWeek?.status === 'pending'
+              ? FastCalendar.lockedTaskBannerAr('weekly', incarnationSubThisWeek.status, today)
+              : undefined
           }
           onDismiss={() => setShowBookReader(false)}
           onLogWeekReading={
             incarnationTask
               ? (week) => {
                   setShowBookReader(false);
+                  if (
+                    incarnationSubThisWeek?.status === 'approved' ||
+                    incarnationSubThisWeek?.status === 'pending'
+                  ) {
+                    onFeedback(
+                      FastCalendar.lockedTaskNoticeAr('weekly', incarnationSubThisWeek.status, today)
+                    );
+                    return;
+                  }
                   openTaskSubmission(
                     incarnationTask,
                     `تمت قراءة ورد ${week.titleAr} من كتاب «في تجسد الكلمة»`
@@ -326,11 +334,9 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
           points={bibleTask?.points ?? 100}
           isLocked={isBibleLocked}
           statusLabel={
-            bibleSubToday?.status === 'approved'
-              ? 'تم اعتماد قراءة اليوم ✅'
-              : bibleSubToday?.status === 'pending'
-                ? 'تم إرسال قراءة اليوم للمراجعة ⏳'
-                : undefined
+            bibleSubToday?.status === 'approved' || bibleSubToday?.status === 'pending'
+              ? FastCalendar.lockedTaskBannerAr('daily', bibleSubToday.status, today)
+              : undefined
           }
           onDismiss={() => setShowBibleReader(false)}
           onLogBibleReading={
@@ -836,44 +842,74 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                             </span>
                           </div>
                         ) : (
-                          <div className="flex items-center justify-between gap-2 pt-0.5">
-                            {status ? (
-                              <StatusBadge status={status} />
-                            ) : (
-                              <span className="text-[11px] text-ink-muted">
-                                {isAfterEnd
-                                  ? 'انتهت فترة التحدي (5/1/2027)'
-                                  : isBeforeStart
-                                    ? 'اضغط للتجربة في الوضع التجريبي 🧪'
-                                    : 'اضغط لتسجيل إنجازك الآن'}
-                              </span>
+                          <div className="space-y-2 pt-0.5">
+                            {(status === 'approved' || status === 'pending') && (
+                              <div
+                                className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-[11px] font-bold leading-relaxed ${
+                                  status === 'approved'
+                                    ? 'border-status-approved/30 bg-status-approvedBg/70 text-status-approved'
+                                    : 'border-gold-warm/35 bg-status-pendingBg/70 text-status-pending'
+                                }`}
+                              >
+                                {status === 'approved' ? (
+                                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                                ) : (
+                                  <Hourglass className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                                )}
+                                <span>
+                                  {FastCalendar.lockedTaskBannerAr(task.frequency, status, today)}
+                                </span>
+                              </div>
                             )}
 
-                            <button
-                              type="button"
-                              disabled={isLocked}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (!isLocked) openTaskSubmission(task);
-                              }}
-                              className={`h-11 shrink-0 rounded-2xl px-4 text-xs font-bold transition ${
-                                isLocked
-                                  ? 'bg-parchment-variant text-ink-muted'
-                                  : 'bg-midnight text-white shadow-sm hover:bg-midnight-dark active:scale-95'
-                              }`}
-                            >
-                              {status === 'approved'
-                                ? 'تم الاعتماد'
-                                : status === 'pending'
-                                  ? 'تم الإرسال'
-                                  : isAfterEnd
-                                    ? 'انتهى التحدي'
-                                    : status === 'rejected'
-                                      ? 'إعادة التسجيل'
-                                      : isBeforeStart
-                                        ? 'تجربة التسجيل 🧪'
-                                        : 'تسجيل الإنجاز'}
-                            </button>
+                            <div className="flex items-center justify-between gap-2">
+                              {status ? (
+                                <StatusBadge status={status} />
+                              ) : (
+                                <span className="text-[11px] text-ink-muted">
+                                  {isAfterEnd
+                                    ? 'انتهت فترة التحدي (5/1/2027)'
+                                    : isBeforeStart
+                                      ? 'اضغط للتجربة في الوضع التجريبي 🧪'
+                                      : 'اضغط لتسجيل إنجازك الآن'}
+                                </span>
+                              )}
+
+                              <button
+                                type="button"
+                                disabled={isAfterEnd}
+                                aria-disabled={isLocked}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (isAfterEnd) return;
+                                  if (status === 'approved' || status === 'pending') {
+                                    onFeedback(
+                                      FastCalendar.lockedTaskNoticeAr(task.frequency, status, today)
+                                    );
+                                    return;
+                                  }
+                                  openTaskSubmission(task);
+                                }}
+                                className={`inline-flex h-11 shrink-0 items-center gap-1.5 rounded-2xl px-4 text-xs font-bold transition ${
+                                  isLocked
+                                    ? 'border border-parchment-outline bg-parchment-variant/80 text-ink-muted hover:bg-parchment-variant'
+                                    : 'bg-midnight text-white shadow-sm hover:bg-midnight-dark active:scale-95'
+                                }`}
+                              >
+                                {isLocked && !isAfterEnd && <Lock className="h-3.5 w-3.5" />}
+                                <span>
+                                  {status === 'approved' || status === 'pending'
+                                    ? FastCalendar.lockedButtonLabelAr(task.frequency, status)
+                                    : isAfterEnd
+                                      ? 'انتهى التحدي'
+                                      : status === 'rejected'
+                                        ? 'إعادة التسجيل'
+                                        : isBeforeStart
+                                          ? 'تجربة التسجيل 🧪'
+                                          : 'تسجيل الإنجاز'}
+                                </span>
+                              </button>
+                            </div>
                           </div>
                         )}
                       </div>

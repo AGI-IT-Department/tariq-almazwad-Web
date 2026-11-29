@@ -308,6 +308,38 @@ class SupabaseClient {
         }
     }
 
+    suspend fun approveSelectedPendingRemote(ids: List<String>, reviewedAt: Long): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val cleanIds = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                if (cleanIds.isEmpty()) return@runCatching
+                val payload = JSONObject().apply {
+                    put("status", SubmissionStatus.APPROVED.key)
+                    put("admin_note", "تمت الموافقة من الخادم")
+                    put("reviewed_at", reviewedAt)
+                }
+                cleanIds.chunked(50).forEach { chunk ->
+                    val inList = chunk.joinToString(",") { "\"${it.replace("\"", "")}\"" }
+                    val req = Request.Builder()
+                        .url(
+                            buildUrl(
+                                "submissions",
+                                mapOf(
+                                    "status" to "eq.pending",
+                                    "id" to "in.($inList)"
+                                )
+                            )
+                        )
+                        .withSupabaseHeaders("return=minimal")
+                        .patch(payload.toString().toRequestBody(jsonMediaType))
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) error("Supabase approve selected HTTP ${resp.code}")
+                    }
+                }
+            }
+        }
+
     suspend fun fetchAppConfig(): Result<AppConfigEntity?> = withContext(Dispatchers.IO) {
         runCatching {
             val req = Request.Builder()

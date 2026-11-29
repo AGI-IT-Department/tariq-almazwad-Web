@@ -29,6 +29,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -93,7 +94,11 @@ fun TariqAlMazwadApp(
 
     LaunchedEffect(Unit) {
         viewModel.snackbarMessages.collect { msg ->
-            snackbarHostState.showSnackbar(msg)
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+                message = msg,
+                duration = if (msg.length > 80) SnackbarDuration.Long else SnackbarDuration.Short
+            )
         }
     }
 
@@ -157,6 +162,7 @@ fun TariqAlMazwadApp(
                     onLock = viewModel::lockAdmin,
                     onReviewSubmission = viewModel::reviewSubmission,
                     onApproveAllPending = viewModel::approveAllPending,
+                    onApproveSelectedPending = viewModel::approveSelectedPending,
                     onAdjustBonus = viewModel::adjustUserBonus,
                     onAdminAddUser = viewModel::adminAddUser,
                     onAdminUpdateUser = viewModel::adminUpdateUser,
@@ -272,7 +278,16 @@ fun TariqAlMazwadApp(
                                 onOpenReadingPlan = { viewModel.selectTab(YouthTab.READING_PLAN) },
                                 onOpenMyRank = { viewModel.selectTab(YouthTab.MY_RANK) },
                                 onOpenReminders = { showRemindersDialog = true },
-                                onLogout = { showLogoutDialog = true }
+                                onLogout = { showLogoutDialog = true },
+                                onFeedback = { msg ->
+                                    coroutineScope.launch {
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        snackbarHostState.showSnackbar(
+                                            message = msg,
+                                            duration = if (msg.length > 80) SnackbarDuration.Long else SnackbarDuration.Short
+                                        )
+                                    }
+                                }
                             )
                             YouthTab.READING_PLAN -> ReadingPlanScreen(
                                 uiState = uiState,
@@ -286,6 +301,15 @@ fun TariqAlMazwadApp(
                                         preferredTaskId = taskId,
                                         onComplete = onDone
                                     )
+                                },
+                                onFeedback = { msg ->
+                                    coroutineScope.launch {
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        snackbarHostState.showSnackbar(
+                                            message = msg,
+                                            duration = if (msg.length > 80) SnackbarDuration.Long else SnackbarDuration.Short
+                                        )
+                                    }
                                 }
                             )
                             YouthTab.MY_LOG -> MyLogScreen(

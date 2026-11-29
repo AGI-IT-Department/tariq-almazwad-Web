@@ -40,6 +40,7 @@ interface ReadingPlanScreenProps {
     earnedPoints: number,
     preferredTaskId?: string
   ) => Promise<boolean>;
+  onFeedback?: (msg: string) => void;
 }
 
 export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
@@ -49,6 +50,7 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
   appConfig,
   onSubmitTask,
   onSubmitAutoQuiz,
+  onFeedback,
 }) => {
   const today = useMemo(() => todayFastDate(), []);
   const isAfterEnd = FastCalendar.isAfterEnd(today);
@@ -200,35 +202,51 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
             <p className="text-xs font-semibold text-ink-muted">{activeSyllabus.patristicDetailAr}</p>
 
             {incarnationTask && (
-              <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-gold-warm/25 pt-2.5">
-                {incarnationSub ? (
-                  <StatusBadge status={incarnationSub.status} />
-                ) : (
-                  <span className="text-xs font-bold text-gold-warm">
-                    +{incarnationTask.points} نقطة أسبوعياً
-                  </span>
+              <div className="mt-2.5 space-y-2 border-t border-gold-warm/25 pt-2.5">
+                {(incarnationSub?.status === 'approved' || incarnationSub?.status === 'pending') && (
+                  <p className="rounded-xl bg-white/80 px-2.5 py-1.5 text-[11px] font-bold text-midnight">
+                    {FastCalendar.lockedTaskBannerAr('weekly', incarnationSub.status, today)}
+                  </p>
                 )}
-                <button
-                  type="button"
-                  disabled={isIncarnationLocked}
-                  onClick={() => {
-                    setSheetInitialNote(
-                      `أتممت قراءة ورد ${activeSyllabus.titleAr} من كتاب في تجسد الكلمة (${activeSyllabus.patristicTitleAr} • ${activeSyllabus.patristicDetailAr})`
-                    );
-                    setSelectedTaskForSheet(incarnationTask);
-                  }}
-                  className={`h-10 rounded-xl px-3.5 text-xs font-bold transition ${
-                    isIncarnationLocked
-                      ? 'bg-parchment-variant text-ink-muted'
-                      : 'bg-midnight text-white shadow-sm hover:bg-midnight-dark'
-                  }`}
-                >
-                  {incarnationSub?.status === 'approved'
-                    ? 'تم الاعتماد ✓'
-                    : incarnationSub?.status === 'pending'
-                      ? 'قيد المراجعة ⏳'
+                <div className="flex items-center justify-between gap-2">
+                  {incarnationSub ? (
+                    <StatusBadge status={incarnationSub.status} />
+                  ) : (
+                    <span className="text-xs font-bold text-gold-warm">
+                      +{incarnationTask.points} نقطة أسبوعياً
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isAfterEnd}
+                    aria-disabled={isIncarnationLocked}
+                    onClick={() => {
+                      if (isAfterEnd) return;
+                      if (
+                        incarnationSub?.status === 'approved' ||
+                        incarnationSub?.status === 'pending'
+                      ) {
+                        onFeedback?.(
+                          FastCalendar.lockedTaskNoticeAr('weekly', incarnationSub.status, today)
+                        );
+                        return;
+                      }
+                      setSheetInitialNote(
+                        `أتممت قراءة ورد ${activeSyllabus.titleAr} من كتاب في تجسد الكلمة (${activeSyllabus.patristicTitleAr} • ${activeSyllabus.patristicDetailAr})`
+                      );
+                      setSelectedTaskForSheet(incarnationTask);
+                    }}
+                    className={`h-10 rounded-xl px-3.5 text-xs font-bold transition ${
+                      isIncarnationLocked
+                        ? 'border border-parchment-outline bg-parchment-variant text-ink-muted'
+                        : 'bg-midnight text-white shadow-sm hover:bg-midnight-dark'
+                    }`}
+                  >
+                    {incarnationSub?.status === 'approved' || incarnationSub?.status === 'pending'
+                      ? FastCalendar.lockedButtonLabelAr('weekly', incarnationSub.status)
                       : 'تسجيل قراءة الكتاب'}
-                </button>
+                  </button>
+                </div>
               </div>
             )}
           </div>
