@@ -170,6 +170,7 @@ fun TariqAlMazwadApp(
                     onUpdateTask = viewModel::updateTask,
                     onUpdateConfig = viewModel::updateAppConfig,
                     onToggleQuizWeek = viewModel::toggleQuizWeek,
+                    onSendAdminReminder = viewModel::sendAdminReminder,
                     onExportCsv = viewModel::exportLeaderboardCsv,
                     onChangeAdminPin = viewModel::changeAdminPin,
                     onFeedback = { msg ->
@@ -279,6 +280,7 @@ fun TariqAlMazwadApp(
                                 onOpenMyRank = { viewModel.selectTab(YouthTab.MY_RANK) },
                                 onOpenReminders = { showRemindersDialog = true },
                                 onLogout = { showLogoutDialog = true },
+                                onDismissAdminReminder = viewModel::dismissAdminReminder,
                                 onFeedback = { msg ->
                                     coroutineScope.launch {
                                         snackbarHostState.currentSnackbarData?.dismiss()

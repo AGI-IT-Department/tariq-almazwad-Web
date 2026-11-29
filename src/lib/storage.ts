@@ -24,6 +24,8 @@ const KEYS = {
   APPROVAL_SNAPSHOTS: 'tariq_approval_snapshots_v1',
   NOTIF_PROMPT_DISMISSED: 'tariq_notif_prompt_dismissed_v1',
   FIRED_REMINDERS: 'tariq_fired_reminders_v1',
+  ADMIN_REMINDER_NOTIFIED: 'tariq_admin_reminder_notified_v1',
+  ADMIN_REMINDER_DISMISSED: 'tariq_admin_reminder_dismissed_v1',
 } as const;
 
 export interface ApprovalSnapshot {
@@ -227,5 +229,27 @@ export const localStore = {
       delete map[fullKey];
       writeJson(KEYS.FIRED_REMINDERS, map);
     }
+  },
+
+  getLastNotifiedAdminReminderId(userId: string): string | null {
+    const map = readJson<Record<string, string>>(KEYS.ADMIN_REMINDER_NOTIFIED, {});
+    return map[userId] ?? null;
+  },
+
+  markAdminReminderNotified(userId: string, reminderId: string): void {
+    const map = readJson<Record<string, string>>(KEYS.ADMIN_REMINDER_NOTIFIED, {});
+    map[userId] = reminderId;
+    writeJson(KEYS.ADMIN_REMINDER_NOTIFIED, map);
+  },
+
+  getDismissedAdminReminderId(userId: string): string | null {
+    const map = readJson<Record<string, string>>(KEYS.ADMIN_REMINDER_DISMISSED, {});
+    return map[userId] ?? null;
+  },
+
+  dismissAdminReminder(userId: string, reminderId: string): void {
+    const map = readJson<Record<string, string>>(KEYS.ADMIN_REMINDER_DISMISSED, {});
+    map[userId] = reminderId;
+    writeJson(KEYS.ADMIN_REMINDER_DISMISSED, map);
   },
 };

@@ -243,11 +243,35 @@ object OfficialReadingPlan {
         return if (idx >= 0) rawQuestion.substring(0, idx).trim() else rawQuestion
     }
 
+    enum class AdminReminderScope(val key: String, val labelAr: String) {
+        DAILY("daily", "المهام اليومية"),
+        WEEKLY("weekly", "المهام الأسبوعية"),
+        BOTH("both", "اليومية والأسبوعية");
+
+        companion object {
+            fun fromKey(key: String?): AdminReminderScope = when (key?.lowercase()) {
+                "weekly" -> WEEKLY
+                "both" -> BOTH
+                else -> DAILY
+            }
+        }
+    }
+
+    data class AdminReminderBroadcast(
+        val id: String,
+        val scope: AdminReminderScope,
+        val title: String,
+        val message: String,
+        val targetUserIds: List<String>,
+        val sentAt: Long
+    )
+
     fun encodeQuestionWithMeta(
         cleanQuestion: String,
         activeWeek: Int,
         questionsJson: String,
-        enabledQuizWeeks: List<Int>? = null
+        enabledQuizWeeks: List<Int>? = null,
+        adminReminder: AdminReminderBroadcast? = null
     ): String {
         val base = stripMetaFromQuestion(cleanQuestion).trim()
         val questions = parseQuizQuestionsJson(questionsJson)
@@ -261,6 +285,17 @@ object OfficialReadingPlan {
                     .sorted()
                 put("ew", JSONArray(cleanWeeks))
             }
+            if (adminReminder != null && adminReminder.id.isNotBlank() && adminReminder.message.isNotBlank()) {
+                val arObj = JSONObject().apply {
+                    put("id", adminReminder.id)
+                    put("sc", adminReminder.scope.key)
+                    put("t", adminReminder.title)
+                    put("m", adminReminder.message)
+                    put("u", JSONArray(adminReminder.targetUserIds.distinct().filter { it.isNotBlank() }))
+                    put("at", adminReminder.sentAt)
+                }
+                put("ar", arObj)
+            }
         }
         return "$base$META_START$payload$META_END"
     }
@@ -269,15 +304,44 @@ object OfficialReadingPlan {
         val cleanQuestion: String,
         val activeWeek: Int?,
         val questionsJson: String?,
-        val enabledQuizWeeks: List<Int>?
+        val enabledQuizWeeks: List<Int>?,
+        val adminReminder: AdminReminderBroadcast? = null
     )
+
+    private fun parseAdminReminder(obj: JSONObject?): AdminReminderBroadcast? {
+        if (obj == null) return null
+        val id = obj.optString("id", "").trim()
+        val msg = obj.optString("m", "").trim()
+        if (id.isEmpty() || msg.isEmpty()) return null
+        val scope = AdminReminderScope.fromKey(obj.optString("sc", "daily"))
+        val title = obj.optString("t", "").trim().ifEmpty { "تذكير لطيف من خدام التحدي ✨" }
+        val uArr = obj.optJSONArray("u")
+        val users = buildList {
+            if (uArr != null) {
+                for (i in 0 until uArr.length()) {
+                    val uid = uArr.optString(i, "").trim()
+                    if (uid.isNotEmpty()) add(uid)
+                }
+            }
+        }.distinct()
+        val sentAt = obj.optLong("at", System.currentTimeMillis()).takeIf { it > 0L }
+            ?: System.currentTimeMillis()
+        return AdminReminderBroadcast(
+            id = id,
+            scope = scope,
+            title = title,
+            message = msg,
+            targetUserIds = users,
+            sentAt = sentAt
+        )
+    }
 
     fun extractMetaFromQuestion(rawQuestion: String): ExtractedQuizMeta {
         val startIdx = rawQuestion.indexOf(META_START)
-        if (startIdx < 0) return ExtractedQuizMeta(rawQuestion, null, null, null)
+        if (startIdx < 0) return ExtractedQuizMeta(rawQuestion, null, null, null, null)
         val clean = rawQuestion.substring(0, startIdx).trim()
         val endIdx = rawQuestion.indexOf(META_END, startIdx + META_START.length)
-        if (endIdx < 0) return ExtractedQuizMeta(clean, null, null, null)
+        if (endIdx < 0) return ExtractedQuizMeta(clean, null, null, null, null)
         val jsonPart = rawQuestion.substring(startIdx + META_START.length, endIdx)
         return runCatching {
             val obj = JSONObject(jsonPart)
@@ -295,13 +359,34 @@ object OfficialReadingPlan {
             } else {
                 null
             }
-            ExtractedQuizMeta(clean, w, qJson, ewList)
-        }.getOrDefault(ExtractedQuizMeta(clean, null, null, null))
+            val ar = parseAdminReminder(obj.optJSONObject("ar"))
+            ExtractedQuizMeta(clean, w, qJson, ewList, ar)
+        }.getOrDefault(ExtractedQuizMeta(clean, null, null, null, null))
     }
 
     fun getEnabledQuizWeeks(config: AppConfigEntity): List<Int> {
         val meta = extractMetaFromQuestion(config.weeklyQuizQuestion)
         return meta.enabledQuizWeeks ?: AutoContentBank.DEFAULT_ENABLED_QUIZ_WEEKS
+    }
+
+    fun getAdminReminder(config: AppConfigEntity): AdminReminderBroadcast? {
+        return extractMetaFromQuestion(config.weeklyQuizQuestion).adminReminder
+    }
+
+    fun withAdminReminder(
+        config: AppConfigEntity,
+        reminder: AdminReminderBroadcast?
+    ): AppConfigEntity {
+        val cleanQ = stripMetaFromQuestion(config.weeklyQuizQuestion)
+        val enabledWeeks = getEnabledQuizWeeks(config)
+        val encoded = encodeQuestionWithMeta(
+            cleanQuestion = cleanQ,
+            activeWeek = config.activeWeek,
+            questionsJson = config.weeklyQuizQuestionsJson,
+            enabledQuizWeeks = enabledWeeks,
+            adminReminder = reminder
+        )
+        return config.copy(weeklyQuizQuestion = encoded)
     }
 
     fun withToggledQuizWeek(
@@ -315,11 +400,13 @@ object OfficialReadingPlan {
         val nextWeeks = current.sorted()
         val nextActiveWeek = if (enabled) safeWeek else (nextWeeks.lastOrNull() ?: config.activeWeek)
         val cleanQ = stripMetaFromQuestion(config.weeklyQuizQuestion)
+        val existingReminder = getAdminReminder(config)
         val encoded = encodeQuestionWithMeta(
             cleanQuestion = cleanQ,
             activeWeek = nextActiveWeek,
             questionsJson = config.weeklyQuizQuestionsJson,
-            enabledQuizWeeks = nextWeeks
+            enabledQuizWeeks = nextWeeks,
+            adminReminder = existingReminder
         )
         return config.copy(
             activeWeek = nextActiveWeek,

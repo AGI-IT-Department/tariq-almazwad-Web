@@ -48,6 +48,17 @@ export interface TaskSubmission {
   reviewedAt: number | null;
 }
 
+export type AdminReminderScope = 'daily' | 'weekly' | 'both';
+
+export interface AdminReminderBroadcast {
+  id: string;
+  scope: AdminReminderScope;
+  title: string;
+  message: string;
+  targetUserIds: string[];
+  sentAt: number;
+}
+
 export interface AppConfig {
   id: number;
   activeWeek: number;
@@ -59,6 +70,7 @@ export interface AppConfig {
   dailyVerseText: string;
   dailyVerseRef: string;
   dailyEncouragement: string;
+  adminReminder?: AdminReminderBroadcast | null;
 }
 
 export interface ReminderSettings {
@@ -125,6 +137,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   dailyVerseRef: 'إنجيل لوقا 2: 14',
   dailyEncouragement:
     'كل خطوة في طريق المزود تقربنا لملك السلام. سجّل إنجازاتك اليومية ليعتمدها الخادم!',
+  adminReminder: null,
 };
 
 export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = {

@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Visibility
@@ -131,6 +132,13 @@ fun AdminDashboardScreen(
     onUpdateTask: (ChallengeTask) -> Unit,
     onUpdateConfig: (AppConfigEntity) -> Unit,
     onToggleQuizWeek: (Int, Boolean) -> Unit,
+    onSendAdminReminder: (
+        OfficialReadingPlan.AdminReminderScope,
+        List<String>,
+        String,
+        String,
+        (Boolean) -> Unit
+    ) -> Unit,
     onExportCsv: () -> Unit,
     onChangeAdminPin: (String, String) -> Unit,
     onFeedback: (String) -> Unit,
@@ -162,7 +170,23 @@ fun AdminDashboardScreen(
     var editingUserEntry by remember { mutableStateOf<LeaderboardEntry?>(null) }
     var deletingUserEntry by remember { mutableStateOf<LeaderboardEntry?>(null) }
     var showAddUserDialog by remember { mutableStateOf(false) }
+    var showReminderDialog by remember { mutableStateOf(false) }
     var editingTask by remember { mutableStateOf<ChallengeTask?>(null) }
+
+    // 0) Direct Encouraging Reminder Dialog
+    if (showReminderDialog) {
+        val lastReminder = remember(uiState.appConfig) {
+            OfficialReadingPlan.getAdminReminder(uiState.appConfig)
+        }
+        AdminReminderDialog(
+            allUsers = uiState.allUsers,
+            allTasks = uiState.allTasks,
+            allSubmissions = uiState.allSubmissions,
+            lastReminder = lastReminder,
+            onSend = onSendAdminReminder,
+            onDismiss = { showReminderDialog = false }
+        )
+    }
 
     // 1) Add New Youth Dialog
     if (showAddUserDialog) {
@@ -479,10 +503,41 @@ fun AdminDashboardScreen(
                         )
                     }
                 }
-                TextButton(onClick = onLock) {
-                    Icon(Icons.Filled.Lock, contentDescription = null, tint = BrightGold, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("قفل", color = Color.White)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Button(
+                        onClick = { showReminderDialog = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = WarmGold),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .height(36.dp)
+                            .testTag("admin_open_reminder_header_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.NotificationsActive,
+                            contentDescription = "تذكير المتأخرين",
+                            tint = MidnightTealDark,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "تذكير",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MidnightTealDark,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                    TextButton(
+                        onClick = onLock,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Filled.Lock, contentDescription = null, tint = BrightGold, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text("قفل", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
         }
@@ -524,6 +579,7 @@ fun AdminDashboardScreen(
                 1 -> AdminLeaderboardAndUsersTab(
                     entries = uiState.leaderboard,
                     onAddUserClick = { showAddUserDialog = true },
+                    onOpenReminderClick = { showReminderDialog = true },
                     onBonusClick = { bonusTargetEntry = it },
                     onEditUserClick = { editingUserEntry = it },
                     onDeleteUserClick = { deletingUserEntry = it },
@@ -1269,6 +1325,7 @@ private fun AdminPendingQueueTab(
 private fun AdminLeaderboardAndUsersTab(
     entries: List<LeaderboardEntry>,
     onAddUserClick: () -> Unit,
+    onOpenReminderClick: () -> Unit,
     onBonusClick: (LeaderboardEntry) -> Unit,
     onEditUserClick: (LeaderboardEntry) -> Unit,
     onDeleteUserClick: (LeaderboardEntry) -> Unit,
@@ -1324,23 +1381,66 @@ private fun AdminLeaderboardAndUsersTab(
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.88f)
                     )
-                    Button(
-                        onClick = onAddUserClick,
-                        colors = ButtonDefaults.buttonColors(containerColor = WarmGold),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp)
-                            .testTag("admin_add_new_user_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Filled.PersonAdd, contentDescription = null, tint = MidnightTealDark)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "إضافة مشارك جديد +",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MidnightTealDark,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Button(
+                            onClick = onAddUserClick,
+                            colors = ButtonDefaults.buttonColors(containerColor = WarmGold),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .testTag("admin_add_new_user_button")
+                        ) {
+                            Icon(
+                                Icons.Filled.PersonAdd,
+                                contentDescription = null,
+                                tint = MidnightTealDark,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "إضافة مشارك +",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MidnightTealDark,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onOpenReminderClick,
+                            border = BorderStroke(1.2.dp, BrightGold.copy(alpha = 0.7f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = Color.White.copy(alpha = 0.10f),
+                                contentColor = BrightGold
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .testTag("admin_open_reminder_button")
+                        ) {
+                            Icon(
+                                Icons.Filled.NotificationsActive,
+                                contentDescription = null,
+                                tint = BrightGold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "تذكير المتأخرين 🔔",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = BrightGold,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

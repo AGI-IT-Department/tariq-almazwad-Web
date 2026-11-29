@@ -1,4 +1,4 @@
-import type { FastDate } from '../types';
+import type { AdminReminderBroadcast, AdminReminderScope, FastDate } from '../types';
 import { compareFastDate, daysBetween, FastCalendar, todayFastDate } from './fastCalendar';
 
 export type QuizQuestionType = 'mcq' | 'tf';
@@ -267,7 +267,8 @@ export function encodeQuestionWithMeta(
   cleanQuestion: string,
   activeWeek: number,
   questions: QuizQuestion[],
-  enabledQuizWeeks?: number[]
+  enabledQuizWeeks?: number[],
+  adminReminder?: AdminReminderBroadcast | null
 ): string {
   const base = stripQuizMetaFromQuestion(cleanQuestion).trim();
   const payload: Record<string, unknown> = {
@@ -284,7 +285,41 @@ export function encodeQuestionWithMeta(
     ).sort((a, b) => a - b);
     payload.ew = cleanWeeks;
   }
+  if (adminReminder && adminReminder.id && adminReminder.message.trim()) {
+    payload.ar = {
+      id: adminReminder.id,
+      sc: adminReminder.scope,
+      t: adminReminder.title,
+      m: adminReminder.message,
+      u: Array.from(new Set(adminReminder.targetUserIds.filter(Boolean))),
+      at: adminReminder.sentAt,
+    };
+  }
   return `${base}${META_START}${JSON.stringify(payload)}${META_END}`;
+}
+
+function parseAdminReminder(raw: unknown): AdminReminderBroadcast | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const id = String(o.id ?? '').trim();
+  const message = String(o.m ?? '').trim();
+  if (!id || !message) return null;
+  const rawScope = String(o.sc ?? 'daily');
+  const scope: AdminReminderScope =
+    rawScope === 'weekly' || rawScope === 'both' ? rawScope : 'daily';
+  const title = String(o.t ?? 'تذكير لطيف من خدام التحدي ✨').trim();
+  const targetUserIds = Array.isArray(o.u)
+    ? Array.from(new Set(o.u.map((x) => String(x ?? '').trim()).filter(Boolean)))
+    : [];
+  const sentAt = Number(o.at ?? 0);
+  return {
+    id,
+    scope,
+    title: title || 'تذكير لطيف من خدام التحدي ✨',
+    message,
+    targetUserIds,
+    sentAt: Number.isFinite(sentAt) && sentAt > 0 ? sentAt : Date.now(),
+  };
 }
 
 export function extractQuizMetaFromQuestion(rawQuestion: string): {
@@ -292,19 +327,37 @@ export function extractQuizMetaFromQuestion(rawQuestion: string): {
   activeWeek: number | null;
   questions: QuizQuestion[] | null;
   enabledQuizWeeks: number[] | null;
+  adminReminder: AdminReminderBroadcast | null;
 } {
   const startIdx = rawQuestion.indexOf(META_START);
   if (startIdx < 0) {
-    return { cleanQuestion: rawQuestion, activeWeek: null, questions: null, enabledQuizWeeks: null };
+    return {
+      cleanQuestion: rawQuestion,
+      activeWeek: null,
+      questions: null,
+      enabledQuizWeeks: null,
+      adminReminder: null,
+    };
   }
   const endIdx = rawQuestion.indexOf(META_END, startIdx + META_START.length);
   const cleanQuestion = rawQuestion.slice(0, startIdx).trim();
   if (endIdx < 0) {
-    return { cleanQuestion, activeWeek: null, questions: null, enabledQuizWeeks: null };
+    return {
+      cleanQuestion,
+      activeWeek: null,
+      questions: null,
+      enabledQuizWeeks: null,
+      adminReminder: null,
+    };
   }
   const jsonPart = rawQuestion.slice(startIdx + META_START.length, endIdx);
   try {
-    const parsed = JSON.parse(jsonPart) as { w?: number; q?: unknown; ew?: unknown };
+    const parsed = JSON.parse(jsonPart) as {
+      w?: number;
+      q?: unknown;
+      ew?: unknown;
+      ar?: unknown;
+    };
     const week =
       typeof parsed.w === 'number' && parsed.w >= 1 && parsed.w <= 5
         ? Math.round(parsed.w)
@@ -319,8 +372,15 @@ export function extractQuizMetaFromQuestion(rawQuestion: string): {
           )
         ).sort((a, b) => a - b)
       : null;
-    return { cleanQuestion, activeWeek: week, questions, enabledQuizWeeks };
+    const adminReminder = parseAdminReminder(parsed.ar);
+    return { cleanQuestion, activeWeek: week, questions, enabledQuizWeeks, adminReminder };
   } catch {
-    return { cleanQuestion, activeWeek: null, questions: null, enabledQuizWeeks: null };
+    return {
+      cleanQuestion,
+      activeWeek: null,
+      questions: null,
+      enabledQuizWeeks: null,
+      adminReminder: null,
+    };
   }
 }

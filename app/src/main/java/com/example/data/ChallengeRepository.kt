@@ -47,6 +47,9 @@ class ChallengeRepository(
     private val _pointsApprovalEvents = MutableSharedFlow<PointsApprovalNotice>(extraBufferCapacity = 6)
     val pointsApprovalEvents: SharedFlow<PointsApprovalNotice> = _pointsApprovalEvents.asSharedFlow()
 
+    private val _adminReminderEvents = MutableSharedFlow<OfficialReadingPlan.AdminReminderBroadcast>(extraBufferCapacity = 4)
+    val adminReminderEvents: SharedFlow<OfficialReadingPlan.AdminReminderBroadcast> = _adminReminderEvents.asSharedFlow()
+
     companion object {
         private const val DUPLICATE_TASK_ID = "task_incarnation_reading"
         private const val LEGACY_WEEKLY_QUIZ_ID = "task_weekly_quiz"
@@ -114,9 +117,60 @@ class ChallengeRepository(
             val remoteConfig = supabase.fetchAppConfig().getOrNull()
             if (remoteConfig != null) {
                 configDao.upsert(remoteConfig)
+                checkAndEmitAdminReminder(remoteConfig)
             }
             checkAndEmitPointsApproval(remoteUsers, remoteSubs)
         }
+    }
+
+    private suspend fun checkAndEmitAdminReminder(config: AppConfigEntity) {
+        val activeUid = preferences.activeUserIdFlow.first() ?: return
+        val reminder = OfficialReadingPlan.getAdminReminder(config) ?: return
+        val maxAgeMs = 72L * 60L * 60L * 1000L
+        if (System.currentTimeMillis() - reminder.sentAt > maxAgeMs) return
+        if (activeUid !in reminder.targetUserIds) return
+        if (preferences.getLastNotifiedAdminReminderId(activeUid) == reminder.id) return
+        preferences.markAdminReminderNotified(activeUid, reminder.id)
+        _adminReminderEvents.tryEmit(reminder)
+    }
+
+    suspend fun sendAdminReminder(
+        scope: OfficialReadingPlan.AdminReminderScope,
+        targetUserIds: List<String>,
+        title: String,
+        message: String
+    ): Result<String> {
+        val cleanTargets = targetUserIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val cleanMsg = message.trim()
+        val cleanTitle = title.trim().ifEmpty { "تذكير لطيف من خدام تحدي طريق المزود ✨" }
+        if (cleanTargets.isEmpty()) {
+            return Result.failure(IllegalArgumentException("رائع! كل الشباب أتموا هذه المهام بالفعل 🎉"))
+        }
+        if (cleanMsg.isEmpty()) {
+            return Result.failure(IllegalArgumentException("يرجى كتابة رسالة التذكير المشجعة أولاً"))
+        }
+        val currentConfig = configDao.getConfig() ?: AppConfigEntity()
+        val broadcast = OfficialReadingPlan.AdminReminderBroadcast(
+            id = UUID.randomUUID().toString(),
+            scope = scope,
+            title = cleanTitle,
+            message = cleanMsg,
+            targetUserIds = cleanTargets,
+            sentAt = System.currentTimeMillis()
+        )
+        val nextConfig = OfficialReadingPlan.withAdminReminder(currentConfig, broadcast)
+        if (supabase.isConfigured) {
+            supabase.upsertAppConfig(nextConfig).onFailure {
+                return Result.failure(IllegalStateException("تعذر إرسال التذكير عبر Supabase — حاول مجدداً"))
+            }
+        }
+        configDao.upsert(nextConfig)
+        checkAndEmitAdminReminder(nextConfig)
+        return Result.success("تم إرسال التذكير المشجع مباشرة إلى ${cleanTargets.size} شاب بنجاح 🔔✨")
+    }
+
+    suspend fun dismissAdminReminder(userId: String, reminderId: String) {
+        preferences.dismissAdminReminder(userId, reminderId)
     }
 
     private suspend fun checkAndEmitPointsApproval(

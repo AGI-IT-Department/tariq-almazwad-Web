@@ -52,6 +52,7 @@ data class AppUiState(
     val leaderboard: List<LeaderboardEntry> = emptyList(),
     val activeUserRankEntry: LeaderboardEntry? = null,
     val appConfig: AppConfigEntity = AppConfigEntity(),
+    val activeAdminReminder: OfficialReadingPlan.AdminReminderBroadcast? = null,
     val reminderSettings: ReminderSettings = ReminderSettings(),
     val selectedTab: YouthTab = YouthTab.DAILY,
     val isAdminOpen: Boolean = false,
@@ -99,8 +100,9 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
         dataFlow,
         repository.reminderSettings,
         _hasSeenWelcome,
-        uiControlsFlow
-    ) { data, reminders, seenWelcome, controls ->
+        uiControlsFlow,
+        preferences.dismissedAdminRemindersFlow
+    ) { data, reminders, seenWelcome, controls, dismissedMap ->
         val activeUser = data.users.firstOrNull { it.id == data.activeId }
         val leaderboard = repository.computeLeaderboard(data.users, data.submissions)
         val activeRank = activeUser?.let { u -> leaderboard.firstOrNull { it.user.id == u.id } }
@@ -115,6 +117,20 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
             }
             .sortedBy { it.submittedAt }
 
+        val activeAdminReminder = activeUser?.let { u ->
+            val ar = OfficialReadingPlan.getAdminReminder(data.config)
+            val maxAgeMs = 72L * 60L * 60L * 1000L
+            if (ar != null &&
+                u.id in ar.targetUserIds &&
+                System.currentTimeMillis() - ar.sentAt <= maxAgeMs &&
+                dismissedMap[u.id] != ar.id
+            ) {
+                ar
+            } else {
+                null
+            }
+        }
+
         AppUiState(
             isLoading = false,
             isSyncing = controls.isSyncing,
@@ -128,6 +144,7 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
             leaderboard = leaderboard,
             activeUserRankEntry = activeRank,
             appConfig = data.config,
+            activeAdminReminder = activeAdminReminder,
             reminderSettings = reminders,
             selectedTab = controls.selectedTab,
             isAdminOpen = controls.isAdminOpen,
@@ -158,6 +175,18 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
                     message = notice.body
                 )
                 emitMessage("🎉 ${notice.body}")
+            }
+        }
+
+        // Listen for direct encouraging reminders sent by servants to targeted youth
+        viewModelScope.launch {
+            repository.adminReminderEvents.collect { reminder ->
+                ReminderScheduler.showPointsApprovedNotification(
+                    context = appContext,
+                    title = reminder.title,
+                    message = reminder.message
+                )
+                emitMessage("🔔 ${reminder.title}")
             }
         }
 
@@ -390,6 +419,32 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
             }.onFailure {
                 emitMessage(it.message ?: "تعذر حفظ حالة المسابقة")
             }
+        }
+    }
+
+    fun sendAdminReminder(
+        scope: OfficialReadingPlan.AdminReminderScope,
+        targetUserIds: List<String>,
+        title: String,
+        message: String,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val result = repository.sendAdminReminder(scope, targetUserIds, title, message)
+            result.onSuccess {
+                emitMessage(it)
+                onComplete(true)
+            }.onFailure {
+                emitMessage(it.message ?: "تعذر إرسال التذكير")
+                onComplete(false)
+            }
+        }
+    }
+
+    fun dismissAdminReminder(reminderId: String) {
+        val uid = uiState.value.activeUser?.id ?: return
+        viewModelScope.launch {
+            repository.dismissAdminReminder(uid, reminderId)
         }
     }
 

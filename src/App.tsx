@@ -57,6 +57,7 @@ export const App: React.FC = () => {
           pendingSubmissions={app.pendingSubmissions}
           allSubmissions={app.allSubmissions}
           leaderboard={app.leaderboard}
+          allUsers={app.allUsers}
           allUsersCount={app.allUsers.length}
           approvedSubmissionsCount={
             app.allSubmissions.filter((s) => s.status === 'approved').length
@@ -76,6 +77,7 @@ export const App: React.FC = () => {
           onUpdateTask={app.updateTask}
           onUpdateConfig={app.updateAppConfig}
           onToggleQuizWeek={app.toggleQuizWeek}
+          onSendAdminReminder={app.sendAdminReminder}
           onExportCsv={app.exportLeaderboardCsv}
           onChangeAdminPin={app.changeAdminPin}
           onFeedback={app.showToast}
@@ -110,6 +112,8 @@ export const App: React.FC = () => {
                 userSubmissions={app.userSubmissions}
                 appConfig={app.appConfig}
                 reminderSettings={app.reminderSettings}
+                activeAdminReminder={app.activeAdminReminder}
+                onDismissAdminReminder={app.dismissAdminReminder}
                 onSubmitTask={app.submitTask}
                 onSubmitAutoQuiz={app.submitAutoQuizResult}
                 onOpenReadingPlan={() => app.setSelectedTab('plan')}

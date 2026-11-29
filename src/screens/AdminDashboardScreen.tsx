@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  BellRing,
   BookOpen,
   Check,
   CheckCheck,
@@ -24,10 +25,12 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  type AdminReminderScope,
   type AppConfig,
   type ChallengeTask,
   type LeaderboardEntry,
   type TaskSubmission,
+  type YouthUser,
   FREQUENCY_LABELS,
 } from '../types';
 import { FastCalendar, formatTimestampArabic } from '../lib/fastCalendar';
@@ -40,12 +43,14 @@ import {
 } from '../lib/autoContent';
 import { AutoWeeklyQuizModal } from '../components/AutoWeeklyQuizModal';
 import { AdminAnalyticsTab } from '../components/AdminAnalyticsTab';
+import { AdminReminderModal } from '../components/AdminReminderModal';
 
 interface AdminDashboardScreenProps {
   isUnlocked: boolean;
   pendingSubmissions: TaskSubmission[];
   allSubmissions: TaskSubmission[];
   leaderboard: LeaderboardEntry[];
+  allUsers: YouthUser[];
   allUsersCount: number;
   approvedSubmissionsCount: number;
   allTasks: ChallengeTask[];
@@ -63,6 +68,12 @@ interface AdminDashboardScreenProps {
   onUpdateTask: (task: ChallengeTask) => void;
   onUpdateConfig: (config: AppConfig) => void;
   onToggleQuizWeek: (weekNumber: number, enabled: boolean) => void;
+  onSendAdminReminder: (
+    scope: AdminReminderScope,
+    targetUserIds: string[],
+    title: string,
+    message: string
+  ) => Promise<boolean>;
   onExportCsv: () => void;
   onChangeAdminPin: (currentPin: string, newPin: string) => Promise<boolean>;
   onFeedback: (msg: string) => void;
@@ -73,6 +84,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   pendingSubmissions,
   allSubmissions,
   leaderboard,
+  allUsers,
   allUsersCount,
   approvedSubmissionsCount,
   allTasks,
@@ -89,6 +101,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   onAdminDeleteUser,
   onUpdateTask,
   onToggleQuizWeek,
+  onSendAdminReminder,
   onExportCsv,
   onChangeAdminPin,
   onFeedback,
@@ -97,6 +110,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
 
   // Dialog states
   const [showAddUser, setShowAddUser] = useState(false);
+  const [showReminderModal, setShowReminderModal] = useState(false);
   const [editingUser, setEditingUser] = useState<LeaderboardEntry | null>(null);
   const [deletingUser, setDeletingUser] = useState<LeaderboardEntry | null>(null);
   const [rejectingSub, setRejectingSub] = useState<TaskSubmission | null>(null);
@@ -136,14 +150,25 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onLock}
-            className="inline-flex h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-bold text-white transition hover:bg-white/10"
-          >
-            <Lock className="h-4 w-4 text-gold-bright" />
-            <span>قفل</span>
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setShowReminderModal(true)}
+              data-testid="admin_open_reminder_header_button"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-gold-warm px-2.5 text-xs font-extrabold text-midnight-dark shadow-xs transition hover:bg-gold-bright active:scale-95"
+            >
+              <BellRing className="h-3.5 w-3.5" />
+              <span>تذكير</span>
+            </button>
+            <button
+              type="button"
+              onClick={onLock}
+              className="inline-flex h-10 items-center gap-1 rounded-xl px-2.5 text-xs font-bold text-white transition hover:bg-white/10"
+            >
+              <Lock className="h-4 w-4 text-gold-bright" />
+              <span>قفل</span>
+            </button>
+          </div>
         </div>
 
         {/* 4 Scrollable Admin Tabs */}
@@ -186,6 +211,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           <LeaderboardUsersTab
             entries={leaderboard}
             onAddUserClick={() => setShowAddUser(true)}
+            onOpenReminderClick={() => setShowReminderModal(true)}
             onBonusClick={(e) => setBonusTarget(e)}
             onEditUserClick={(e) => setEditingUser(e)}
             onDeleteUserClick={(e) => setDeletingUser(e)}
@@ -221,6 +247,16 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
       </main>
 
       {/* Modals */}
+      {showReminderModal && (
+        <AdminReminderModal
+          allUsers={allUsers}
+          allTasks={allTasks}
+          allSubmissions={allSubmissions}
+          lastReminder={appConfig.adminReminder}
+          onSend={onSendAdminReminder}
+          onClose={() => setShowReminderModal(false)}
+        />
+      )}
       {showAddUser && (
         <AddUserModal
           onClose={() => setShowAddUser(false)}
@@ -816,6 +852,7 @@ const PendingQueueTab: React.FC<{
 const LeaderboardUsersTab: React.FC<{
   entries: LeaderboardEntry[];
   onAddUserClick: () => void;
+  onOpenReminderClick: () => void;
   onBonusClick: (entry: LeaderboardEntry) => void;
   onEditUserClick: (entry: LeaderboardEntry) => void;
   onDeleteUserClick: (entry: LeaderboardEntry) => void;
@@ -823,6 +860,7 @@ const LeaderboardUsersTab: React.FC<{
 }> = ({
   entries,
   onAddUserClick,
+  onOpenReminderClick,
   onBonusClick,
   onEditUserClick,
   onDeleteUserClick,
@@ -850,14 +888,25 @@ const LeaderboardUsersTab: React.FC<{
             ? 'الوضع التجريبي مفعل حالياً 🧪 • اضغط على أي اسم لفتح التفاصيل والإجراءات.'
             : 'الترتيب الرسمي الحصري (30/11/2026 — 5/1/2027) • اضغط على أي اسم لفتح التفاصيل.'}
         </p>
-        <button
-          type="button"
-          onClick={onAddUserClick}
-          className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-gold-warm text-sm font-bold text-midnight-dark transition hover:bg-gold-bright active:scale-[0.99]"
-        >
-          <UserPlus className="h-4 w-4" />
-          <span>إضافة مشارك جديد +</span>
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={onAddUserClick}
+            className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-gold-warm px-2.5 text-xs font-bold text-midnight-dark transition hover:bg-gold-bright active:scale-[0.99]"
+          >
+            <UserPlus className="h-4 w-4 shrink-0" />
+            <span>إضافة مشارك +</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenReminderClick}
+            data-testid="admin_open_reminder_button"
+            className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-gold-bright/55 bg-white/12 px-2.5 text-xs font-bold text-gold-bright transition hover:bg-white/20 active:scale-[0.99]"
+          >
+            <BellRing className="h-4 w-4 shrink-0" />
+            <span>تذكير المتأخرين 🔔</span>
+          </button>
+        </div>
       </div>
 
       <div className="relative">

@@ -367,6 +367,7 @@ class SupabaseRestClient {
       dailyVerseText: String(o.daily_verse_text ?? ''),
       dailyVerseRef: String(o.daily_verse_ref ?? ''),
       dailyEncouragement: String(o.daily_encouragement ?? ''),
+      adminReminder: meta.adminReminder ?? null,
     };
   }
 
@@ -379,7 +380,8 @@ class SupabaseRestClient {
       cleanQuestion,
       config.activeWeek,
       config.weeklyQuizQuestions,
-      enabledWeeks
+      enabledWeeks,
+      config.adminReminder ?? null
     );
     const fullPayload = {
       id: 1,

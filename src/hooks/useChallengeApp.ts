@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  type AdminReminderBroadcast,
+  type AdminReminderScope,
   type AppConfig,
   type ChallengeTask,
   type LeaderboardEntry,
@@ -111,6 +113,7 @@ export function useChallengeApp() {
   const [isAdminUnlocked, setIsAdminUnlocked] = useState(false);
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [dismissedReminderTick, setDismissedReminderTick] = useState(0);
   const toastTimerRef = useRef<number | null>(null);
   const activeUserIdRef = useRef<string | null>(activeUserId);
   const reminderSettingsRef = useRef<ReminderSettings>(reminderSettings);
@@ -184,6 +187,21 @@ export function useChallengeApp() {
       if (remoteConfig) {
         setAppConfig(remoteConfig);
         localStore.saveAppConfig(remoteConfig);
+
+        const uid = activeUserIdRef.current;
+        const ar = remoteConfig.adminReminder;
+        const maxAgeMs = 72 * 60 * 60 * 1000;
+        if (
+          uid &&
+          ar &&
+          ar.targetUserIds.includes(uid) &&
+          Date.now() - ar.sentAt <= maxAgeMs &&
+          localStore.getLastNotifiedAdminReminderId(uid) !== ar.id
+        ) {
+          localStore.markAdminReminderNotified(uid, ar.id);
+          showToast(`🔔 ${ar.title}: ${ar.message}`);
+          void showLocalOrSwNotification(ar.title, ar.message, `tariq-admin-reminder-${ar.id}`);
+        }
       }
 
       const approvalNotice = detectNewApprovedPoints(
@@ -322,6 +340,39 @@ export function useChallengeApp() {
       )
       .sort((a, b) => a.submittedAt - b.submittedAt);
   }, [submissions]);
+
+  const activeAdminReminder = useMemo<AdminReminderBroadcast | null>(() => {
+    void dismissedReminderTick;
+    if (!activeUser) return null;
+    const ar = appConfig.adminReminder;
+    if (!ar) return null;
+    const maxAgeMs = 72 * 60 * 60 * 1000;
+    if (Date.now() - ar.sentAt > maxAgeMs) return null;
+    if (!ar.targetUserIds.includes(activeUser.id)) return null;
+    if (localStore.getDismissedAdminReminderId(activeUser.id) === ar.id) return null;
+    return ar;
+  }, [activeUser, appConfig.adminReminder, dismissedReminderTick]);
+
+  // Also alert locally when user logs in or switches account while an unread admin reminder targets them
+  useEffect(() => {
+    if (!activeUser || !activeAdminReminder) return;
+    if (localStore.getLastNotifiedAdminReminderId(activeUser.id) === activeAdminReminder.id) return;
+    localStore.markAdminReminderNotified(activeUser.id, activeAdminReminder.id);
+    void showLocalOrSwNotification(
+      activeAdminReminder.title,
+      activeAdminReminder.message,
+      `tariq-admin-reminder-${activeAdminReminder.id}`
+    );
+  }, [activeUser, activeAdminReminder]);
+
+  const dismissAdminReminder = useCallback(
+    (reminderId: string) => {
+      if (!activeUser) return;
+      localStore.dismissAdminReminder(activeUser.id, reminderId);
+      setDismissedReminderTick((t) => t + 1);
+    },
+    [activeUser]
+  );
 
   const completeWelcome = useCallback(() => {
     setHasSeenWelcome(true);
@@ -951,6 +1002,52 @@ export function useChallengeApp() {
     [appConfig, showToast]
   );
 
+  const sendAdminReminder = useCallback(
+    async (
+      scope: AdminReminderScope,
+      targetUserIds: string[],
+      title: string,
+      message: string
+    ): Promise<boolean> => {
+      const cleanTargets = Array.from(new Set(targetUserIds.map((id) => id.trim()).filter(Boolean)));
+      const cleanMsg = message.trim();
+      const cleanTitle = title.trim() || 'تذكير لطيف من خدام تحدي طريق المزود ✨';
+      if (cleanTargets.length === 0) {
+        showToast('رائع! كل الشباب أتموا هذه المهام بالفعل 🎉');
+        return false;
+      }
+      if (!cleanMsg) {
+        showToast('يرجى كتابة رسالة التذكير المشجعة أولاً');
+        return false;
+      }
+      const broadcast: AdminReminderBroadcast = {
+        id: generateUuid(),
+        scope,
+        title: cleanTitle,
+        message: cleanMsg,
+        targetUserIds: cleanTargets,
+        sentAt: Date.now(),
+      };
+      const nextConfig: AppConfig = {
+        ...appConfig,
+        adminReminder: broadcast,
+      };
+      if (supabaseClient.isConfigured) {
+        try {
+          await supabaseClient.upsertAppConfig(nextConfig);
+        } catch {
+          showToast('تعذر إرسال التذكير عبر Supabase — حاول مجدداً');
+          return false;
+        }
+      }
+      setAppConfig(nextConfig);
+      localStore.saveAppConfig(nextConfig);
+      showToast(`تم إرسال التذكير المشجع مباشرة إلى ${cleanTargets.length} شاب بنجاح 🔔✨`);
+      return true;
+    },
+    [appConfig, showToast]
+  );
+
   const changeAdminPin = useCallback(
     async (currentPin: string, newPin: string): Promise<boolean> => {
       if (!isAdminUnlocked) {
@@ -1109,6 +1206,7 @@ export function useChallengeApp() {
     leaderboard,
     activeUserRankEntry,
     appConfig,
+    activeAdminReminder,
     reminderSettings,
     selectedTab,
     isAdminOpen,
@@ -1137,6 +1235,8 @@ export function useChallengeApp() {
     updateTask,
     updateAppConfig,
     toggleQuizWeek,
+    sendAdminReminder,
+    dismissAdminReminder,
     changeAdminPin,
     exportLeaderboardCsv,
     updateReminders,

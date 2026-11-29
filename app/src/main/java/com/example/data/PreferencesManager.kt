@@ -217,6 +217,42 @@ class PreferencesManager(private val context: Context) {
         }
     }
 
+    suspend fun getLastNotifiedAdminReminderId(userId: String): String? {
+        val key = stringPreferencesKey("admin_reminder_notified_$userId")
+        return context.dataStore.data.first()[key]?.takeIf { it.isNotBlank() }
+    }
+
+    suspend fun markAdminReminderNotified(userId: String, reminderId: String) {
+        val key = stringPreferencesKey("admin_reminder_notified_$userId")
+        context.dataStore.edit { prefs ->
+            prefs[key] = reminderId
+        }
+    }
+
+    val dismissedAdminRemindersFlow: Flow<Map<String, String>> = context.dataStore.data.map { prefs ->
+        val raw = prefs[stringPreferencesKey("admin_reminder_dismissed_map")] ?: return@map emptyMap()
+        runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                obj.keys().forEach { uid ->
+                    val rid = obj.optString(uid, "")
+                    if (uid.isNotBlank() && rid.isNotBlank()) put(uid, rid)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    suspend fun dismissAdminReminder(userId: String, reminderId: String) {
+        val mapKey = stringPreferencesKey("admin_reminder_dismissed_map")
+        context.dataStore.edit { prefs ->
+            val current = runCatching {
+                JSONObject(prefs[mapKey] ?: "{}")
+            }.getOrDefault(JSONObject())
+            current.put(userId, reminderId)
+            prefs[mapKey] = current.toString()
+        }
+    }
+
     companion object {
         const val DEFAULT_ADMIN_PIN = "2026"
     }

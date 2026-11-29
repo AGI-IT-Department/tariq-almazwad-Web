@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  type AdminReminderBroadcast,
   type AppConfig,
   type ChallengeTask,
   type LeaderboardEntry,
@@ -26,7 +27,12 @@ import {
   type TaskSubmission,
   type YouthUser,
 } from '../types';
-import { FastCalendar, formatTimeArabic, todayFastDate } from '../lib/fastCalendar';
+import {
+  FastCalendar,
+  formatTimeArabic,
+  formatTimestampArabic,
+  todayFastDate,
+} from '../lib/fastCalendar';
 import {
   getActiveSyllabusWeek,
   getTodayOfficialBiblePlan,
@@ -75,6 +81,8 @@ interface DailyTasksScreenProps {
   userSubmissions: TaskSubmission[];
   appConfig: AppConfig;
   reminderSettings: ReminderSettings;
+  activeAdminReminder?: AdminReminderBroadcast | null;
+  onDismissAdminReminder?: (reminderId: string) => void;
   onSubmitTask: (task: ChallengeTask, note: string) => void;
   onSubmitAutoQuiz: (
     weekNumber: number,
@@ -107,6 +115,8 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
   userSubmissions,
   appConfig,
   reminderSettings,
+  activeAdminReminder,
+  onDismissAdminReminder,
   onSubmitTask,
   onSubmitAutoQuiz,
   onOpenMyRank,
@@ -440,6 +450,48 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Warm Direct Encouraging Reminder from Challenge Servants */}
+      {activeAdminReminder && (
+        <section
+          data-testid="active_admin_reminder_banner"
+          className="relative overflow-hidden rounded-[20px] border-2 border-gold-warm/70 bg-gradient-to-br from-status-pendingBg via-white to-parchment p-3.5 shadow-sm"
+        >
+          <div className="flex items-start gap-2.5">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-midnight text-gold-bright shadow-xs">
+              <BellRing className="h-5 w-5" />
+            </div>
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="inline-flex items-center gap-1 rounded-full bg-gold-warm/25 px-2 py-0.5 text-[10px] font-extrabold text-midnight-dark">
+                  <Sparkles className="h-3 w-3 text-gold-warm" />
+                  <span>رسالة تشجيعية من خدام التحدي</span>
+                </span>
+                <span className="text-[10px] font-medium text-ink-muted">
+                  {formatTimestampArabic(activeAdminReminder.sentAt)}
+                </span>
+              </div>
+              <h3 className="text-sm font-extrabold text-midnight-dark">
+                {activeAdminReminder.title}
+              </h3>
+              <p className="text-xs leading-relaxed text-ink-deep">
+                {activeAdminReminder.message}
+              </p>
+              <div className="pt-1.5">
+                <button
+                  type="button"
+                  data-testid="dismiss_admin_reminder_button"
+                  onClick={() => onDismissAdminReminder?.(activeAdminReminder.id)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-midnight px-3.5 text-xs font-bold text-white shadow-xs transition hover:bg-midnight-dark active:scale-95"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5 text-gold-bright" />
+                  <span>شكراً! سأبدأ الآن ✓</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* One-tap Points Approval Notification Prompt */}
       {showNotifPrompt && (

@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
@@ -108,6 +109,7 @@ import com.example.ui.components.MetaniasWeeklyPanel
 import com.example.ui.components.StatusBadge
 import com.example.ui.components.TaskSubmissionBottomSheet
 import com.example.ui.components.formatTimeArabic
+import com.example.ui.components.formatTimestampArabic
 import com.example.ui.components.sharePlainText
 import com.example.ui.components.taskIconForKey
 import com.example.ui.state.AppUiState
@@ -149,6 +151,7 @@ fun DailyTasksScreen(
     onOpenMyRank: () -> Unit,
     onOpenReminders: () -> Unit,
     onLogout: () -> Unit,
+    onDismissAdminReminder: (String) -> Unit = {},
     onFeedback: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -592,6 +595,122 @@ fun DailyTasksScreen(
                                 trackColor = Color.White.copy(alpha = 0.24f),
                                 strokeCap = StrokeCap.Round
                             )
+                        }
+                    }
+                }
+            }
+
+            // Warm Direct Encouraging Reminder from Challenge Servants
+            uiState.activeAdminReminder?.let { reminder ->
+                item(key = "admin_reminder_${reminder.id}") {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isDark) WarmGold.copy(alpha = 0.14f) else PendingAmberBg
+                        ),
+                        border = BorderStroke(1.5.dp, WarmGold.copy(alpha = 0.78f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("active_admin_reminder_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(13.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MidnightTeal),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.NotificationsActive,
+                                    contentDescription = "رسالة تشجيعية من خدام التحدي",
+                                    tint = BrightGold,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        color = WarmGold.copy(alpha = if (isDark) 0.25f else 0.30f),
+                                        shape = RoundedCornerShape(50)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.AutoAwesome,
+                                                contentDescription = null,
+                                                tint = if (isDark) BrightGold else MidnightTealDark,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Text(
+                                                text = "رسالة تشجيعية من خدام التحدي",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (isDark) BrightGold else MidnightTealDark
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = formatTimestampArabic(reminder.sentAt),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                Text(
+                                    text = reminder.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isDark) BrightGold else MidnightTealDark
+                                )
+                                Text(
+                                    text = reminder.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Button(
+                                    onClick = { onDismissAdminReminder(reminder.id) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isDark) WarmGold else MidnightTeal
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .height(38.dp)
+                                        .testTag("dismiss_admin_reminder_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = null,
+                                        tint = if (isDark) MidnightTealDark else BrightGold,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "شكراً! سأبدأ الآن ✓",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isDark) MidnightTealDark else Color.White
+                                    )
+                                }
+                            }
                         }
                     }
                 }
