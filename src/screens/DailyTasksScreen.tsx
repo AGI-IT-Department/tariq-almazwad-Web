@@ -49,6 +49,16 @@ import {
   InAppBibleChapterReaderModal,
   InAppBookPdfReaderModal,
 } from '../components/InAppReaders';
+import {
+  JesusPrayerDailyPanel,
+  MetaniasWeeklyPanel,
+} from '../components/SpiritualTaskPanels';
+import {
+  formatMetaniasCountAr,
+  getDailyJesusPrayers,
+  getJesusPrayerWeeklyTarget,
+  getMetaniasWeeklyTarget,
+} from '../lib/spiritualGuides';
 import { APP_ASSETS } from '../lib/assets';
 import {
   getNotificationPermission,
@@ -133,6 +143,7 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
   const { activeWeek } = useMemo(() => getActiveSyllabusWeek(today), [today]);
   const todayOfficialBible = useMemo(() => getTodayOfficialBiblePlan(today), [today]);
   const todayDevotion = useMemo(() => getTodayAutoDevotion(today), [today]);
+  const dailyJesusPrayers = useMemo(() => getDailyJesusPrayers(today, 15), [today]);
   const enabledQuizWeeks = useMemo(() => getEnabledQuizWeeks(appConfig), [appConfig]);
 
   const activeTasks = useMemo(
@@ -219,6 +230,14 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
   const getDefaultNoteForTask = (task: ChallengeTask): string => {
     if (task.id === 'task_bible_reading') {
       return `تمت قراءة ${todayOfficialBible.fullLabelAr}`;
+    }
+    if (task.id === 'task_fasting_metanoias' || task.title.includes('ميطان') || task.title.includes('مطان')) {
+      const target = getMetaniasWeeklyTarget(activeWeek.weekNumber);
+      return `تم الصوم والميطانيات (${formatMetaniasCountAr(target)} على الأقل — ${activeWeek.titleAr})`;
+    }
+    if (task.id === 'task_jesus_prayer' || task.title.includes('صلاة يسوع')) {
+      const target = getJesusPrayerWeeklyTarget(activeWeek.weekNumber);
+      return `تمت صلاة يسوع (${target} مرة على الأقل — ${activeWeek.titleAr})`;
     }
     if (task.id === 'task_incarnation_book') {
       return `تمت قراءة ورد ${activeWeek.titleAr} من كتاب «في تجسد الكلمة»`;
@@ -509,6 +528,12 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                 const isExpanded = expandedTaskId === task.id;
 
                 const isBibleTask = task.id === 'task_bible_reading';
+                const isMetaniasTask =
+                  task.id === 'task_fasting_metanoias' ||
+                  task.title.includes('ميطان') ||
+                  task.title.includes('مطان');
+                const isJesusPrayerTask =
+                  task.id === 'task_jesus_prayer' || task.title.includes('صلاة يسوع');
                 const isIncarnationTask = task.id === 'task_incarnation_book';
                 const isWeeklyExamTask =
                   task.id === 'task_weekly_exam_incarnation' || task.id === 'task_weekly_quiz';
@@ -600,6 +625,17 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                           <p className="text-xs leading-relaxed text-ink-muted">
                             {task.description}
                           </p>
+                        )}
+
+                        {/* INLINE: Progressive Weekly Metanias Goal (5 -> 10 -> 15 -> 20 -> 25) */}
+                        {isMetaniasTask && <MetaniasWeeklyPanel activeWeek={activeWeek} />}
+
+                        {/* INLINE: Progressive Weekly Jesus Prayer Goal (50 -> 75 -> 100 -> 125 -> 150) + 15 Daily Petitions */}
+                        {isJesusPrayerTask && (
+                          <JesusPrayerDailyPanel
+                            activeWeek={activeWeek}
+                            dailyPrayers={dailyJesusPrayers}
+                          />
                         )}
 
                         {/* INLINE: Daily Bible Plan + In-App Chapter Reader */}

@@ -90,8 +90,10 @@ import com.example.data.AutoContentBank
 import com.example.data.ChallengeTask
 import com.example.data.FastCalendar
 import com.example.data.FastDate
+import com.example.data.JesusPrayerItem
 import com.example.data.OfficialBibleDayPlan
 import com.example.data.OfficialReadingPlan
+import com.example.data.SpiritualGuides
 import com.example.data.SubmissionStatus
 import com.example.data.TaskFrequency
 import com.example.data.TaskSubmission
@@ -101,6 +103,8 @@ import com.example.ui.components.AutoWeeklyQuizDialog
 import com.example.ui.components.DailyVerseBanner
 import com.example.ui.components.InAppBibleChapterReaderDialog
 import com.example.ui.components.InAppBookPdfReaderDialog
+import com.example.ui.components.JesusPrayerDailyPanel
+import com.example.ui.components.MetaniasWeeklyPanel
 import com.example.ui.components.StatusBadge
 import com.example.ui.components.TaskSubmissionBottomSheet
 import com.example.ui.components.formatTimeArabic
@@ -169,6 +173,7 @@ fun DailyTasksScreen(
     val activeWeek = remember(today) { WeeklySyllabusSchedule.getActiveWeek(today).activeWeek }
     val todayOfficialBible = remember(today) { WeeklySyllabusSchedule.getTodayOfficialBiblePlan(today) }
     val todayDevotion = remember(today) { AutoContentBank.getTodayAutoDevotion(context, today) }
+    val dailyJesusPrayers = remember(today) { SpiritualGuides.getDailyJesusPrayers(today, 15) }
     val enabledQuizWeeks = remember(uiState.appConfig.weeklyQuizQuestion) {
         OfficialReadingPlan.getEnabledQuizWeeks(uiState.appConfig)
     }
@@ -196,10 +201,18 @@ fun DailyTasksScreen(
         incarnationSubThisWeek?.status == SubmissionStatus.PENDING.key ||
         incarnationSubThisWeek?.status == SubmissionStatus.APPROVED.key
 
-    fun defaultNoteForTask(task: ChallengeTask): String = when (task.id) {
-        "task_bible_reading" -> "تمت قراءة ${todayOfficialBible.fullLabelAr}"
-        "task_incarnation_book" -> "تمت قراءة ورد ${activeWeek.titleAr} من كتاب «في تجسد الكلمة»"
-        "task_weekly_exam_incarnation", "task_weekly_quiz" ->
+    fun defaultNoteForTask(task: ChallengeTask): String = when {
+        task.id == "task_bible_reading" -> "تمت قراءة ${todayOfficialBible.fullLabelAr}"
+        task.id == "task_fasting_metanoias" || task.title.contains("ميطان") || task.title.contains("مطان") -> {
+            val target = SpiritualGuides.getMetaniasWeeklyTarget(activeWeek.weekNumber)
+            "تم الصوم والميطانيات (${SpiritualGuides.formatMetaniasCountAr(target)} على الأقل — ${activeWeek.titleAr})"
+        }
+        task.id == "task_jesus_prayer" || task.title.contains("صلاة يسوع") -> {
+            val target = SpiritualGuides.getJesusPrayerWeeklyTarget(activeWeek.weekNumber)
+            "تمت صلاة يسوع ($target مرة على الأقل — ${activeWeek.titleAr})"
+        }
+        task.id == "task_incarnation_book" -> "تمت قراءة ورد ${activeWeek.titleAr} من كتاب «في تجسد الكلمة»"
+        task.id == "task_weekly_exam_incarnation" || task.id == "task_weekly_quiz" ->
             "${activeWeek.titleAr} (${activeWeek.examDateAr}) — إنجيل + كتاب في تجسد الكلمة"
         else -> ""
     }
@@ -701,6 +714,7 @@ fun DailyTasksScreen(
                         isAfterEnd = isAfterEnd,
                         activeWeek = activeWeek,
                         todayOfficialBible = todayOfficialBible,
+                        dailyJesusPrayers = dailyJesusPrayers,
                         bibleReminderTimeLabel = formatTimeArabic(
                             uiState.reminderSettings.bibleReadingHour,
                             uiState.reminderSettings.bibleReadingMinute
@@ -765,6 +779,7 @@ private fun InteractiveTaskCard(
     isAfterEnd: Boolean,
     activeWeek: WeeklySyllabusItem,
     todayOfficialBible: OfficialBibleDayPlan,
+    dailyJesusPrayers: List<JesusPrayerItem>,
     bibleReminderTimeLabel: String,
     enabledQuizWeeks: List<Int>,
     userId: String,
@@ -781,6 +796,12 @@ private fun InteractiveTaskCard(
     val isLocked = isAfterEnd || status == SubmissionStatus.PENDING || status == SubmissionStatus.APPROVED
 
     val isBibleTask = task.id == "task_bible_reading"
+    val isMetaniasTask =
+        task.id == "task_fasting_metanoias" ||
+            task.title.contains("ميطان") ||
+            task.title.contains("مطان")
+    val isJesusPrayerTask =
+        task.id == "task_jesus_prayer" || task.title.contains("صلاة يسوع")
     val isIncarnationTask = task.id == "task_incarnation_book"
     val isWeeklyExamTask =
         task.id == "task_weekly_exam_incarnation" || task.id == "task_weekly_quiz"
@@ -954,6 +975,19 @@ private fun InteractiveTaskCard(
                                 text = task.description,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        // INLINE: Progressive Weekly Metanias Goal (5 -> 10 -> 15 -> 20 -> 25)
+                        if (isMetaniasTask) {
+                            MetaniasWeeklyPanel(activeWeek = activeWeek)
+                        }
+
+                        // INLINE: Progressive Weekly Jesus Prayer Goal (50 -> 75 -> 100 -> 125 -> 150) + 15 Daily Petitions
+                        if (isJesusPrayerTask) {
+                            JesusPrayerDailyPanel(
+                                activeWeek = activeWeek,
+                                dailyPrayers = dailyJesusPrayers
                             )
                         }
 
