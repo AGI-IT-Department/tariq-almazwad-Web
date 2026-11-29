@@ -156,7 +156,14 @@ export function useChallengeApp() {
         if (remoteTasks.some((t) => t.id === 'task_incarnation_reading')) {
           await supabaseClient.deleteTask('task_incarnation_reading').catch(() => {});
         }
-        const cleanedRemoteTasks = remoteTasks.filter((t) => t.id !== 'task_incarnation_reading');
+        // Safely deactivate legacy duplicate quiz in Supabase (avoid DELETE CASCADE on historical rows)
+        const legacyQuiz = remoteTasks.find((t) => t.id === 'task_weekly_quiz');
+        if (legacyQuiz && legacyQuiz.isActive) {
+          await supabaseClient.upsertTask({ ...legacyQuiz, isActive: false }).catch(() => {});
+        }
+        const cleanedRemoteTasks = remoteTasks.filter(
+          (t) => t.id !== 'task_incarnation_reading' && t.id !== 'task_weekly_quiz'
+        );
         const remoteIds = new Set(cleanedRemoteTasks.map((t) => t.id));
         const missingAddons = ADDON_WEEKLY_TASKS.filter((t) => !remoteIds.has(t.id));
         if (missingAddons.length > 0) {
@@ -698,7 +705,7 @@ export function useChallengeApp() {
         id: generateUuid(),
         userId: user.id,
         userName: user.fullName,
-        taskId: 'task_weekly_quiz',
+        taskId: 'task_weekly_exam_incarnation',
         taskTitle:
           delta >= 0 ? `مكافأة من الخادم (+${delta})` : `تعديل نقاط من الخادم (${delta})`,
         points: 0,

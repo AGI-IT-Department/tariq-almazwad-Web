@@ -92,10 +92,10 @@ CREATE POLICY "allow_app_config_all" ON public.app_config
 
 -- إدخال المهام الأساسية لتحدي طريق المزود
 DELETE FROM public.tasks WHERE id = 'task_incarnation_reading';
+UPDATE public.tasks SET is_active = FALSE WHERE id = 'task_weekly_quiz';
 
 INSERT INTO public.tasks (id, title, description, points, frequency, icon_key, is_active, sort_order) VALUES
   ('task_bible_reading', 'قراءة الإنجيل اليومية', 'قراءة إصحاح يومي من خطة صوم الميلاد (لوقا، أفسس، فيلبي، كولوسي)', 100, 'daily', 'book', TRUE, 1),
-  ('task_weekly_quiz', 'مسابقة نهاية الأسبوع', 'المشاركة والإجابة في المسابقة الأسبوعية للاجتماع', 200, 'weekly', 'quiz', TRUE, 2),
   ('task_confession', 'سر الاعتراف', 'ممارسة سر التوبة والاعتراف خلال صوم الميلاد', 200, 'once', 'confession', TRUE, 3),
   ('task_liturgy', 'حضور القداس والتناول', 'حضور القداس الإلهي والتناول من الأسرار المقدسة', 100, 'weekly', 'church', TRUE, 4),
   ('task_kiahk_tasbeha', 'حضور تسبحة كيهك', 'المشاركة في سهرة التسبحة الكيهكية الأسبوعية', 150, 'weekly', 'music', TRUE, 5),

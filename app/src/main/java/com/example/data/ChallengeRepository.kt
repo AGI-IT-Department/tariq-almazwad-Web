@@ -49,10 +49,12 @@ class ChallengeRepository(
 
     companion object {
         private const val DUPLICATE_TASK_ID = "task_incarnation_reading"
+        private const val LEGACY_WEEKLY_QUIZ_ID = "task_weekly_quiz"
     }
 
     suspend fun initializeAndSync(): Result<Unit> {
         taskDao.deleteById(DUPLICATE_TASK_ID)
+        taskDao.deleteById(LEGACY_WEEKLY_QUIZ_ID)
         if (taskDao.countTasks() == 0) {
             taskDao.upsertAll(DefaultChallengeTasks.allWithAddons)
         } else {
@@ -80,8 +82,16 @@ class ChallengeRepository(
             if (rawRemoteTasks.any { it.id == DUPLICATE_TASK_ID }) {
                 supabase.deleteTask(DUPLICATE_TASK_ID)
             }
+            // Safely deactivate legacy duplicate quiz in Supabase (avoid DELETE CASCADE on historical rows)
+            val legacyQuiz = rawRemoteTasks.firstOrNull { it.id == LEGACY_WEEKLY_QUIZ_ID }
+            if (legacyQuiz != null && legacyQuiz.isActive) {
+                supabase.upsertTask(legacyQuiz.copy(isActive = false))
+            }
             taskDao.deleteById(DUPLICATE_TASK_ID)
-            val remoteTasks = rawRemoteTasks.filterNot { it.id == DUPLICATE_TASK_ID }
+            taskDao.deleteById(LEGACY_WEEKLY_QUIZ_ID)
+            val remoteTasks = rawRemoteTasks.filterNot {
+                it.id == DUPLICATE_TASK_ID || it.id == LEGACY_WEEKLY_QUIZ_ID
+            }
             if (remoteTasks.isNotEmpty()) {
                 taskDao.upsertAll(remoteTasks)
                 val remoteIds = remoteTasks.map { it.id }.toSet()
@@ -435,7 +445,7 @@ class ChallengeRepository(
             id = UUID.randomUUID().toString(),
             userId = user.id,
             userName = user.fullName,
-            taskId = "task_weekly_quiz",
+            taskId = "task_weekly_exam_incarnation",
             taskTitle = if (delta >= 0) "مكافأة من الخادم (+$delta)" else "تعديل نقاط من الخادم ($delta)",
             points = 0, // Bonus already counted in user.bonusPoints so we don't double-count
             periodKey = "BONUS_${System.currentTimeMillis()}",

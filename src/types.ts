@@ -168,16 +168,6 @@ export const DEFAULT_CHALLENGE_TASKS: ChallengeTask[] = [
     sortOrder: 1,
   },
   {
-    id: 'task_weekly_quiz',
-    title: 'مسابقة نهاية الأسبوع',
-    description: 'المشاركة والإجابة في المسابقة الأسبوعية للاجتماع',
-    points: 200,
-    frequency: 'weekly',
-    iconKey: 'quiz',
-    isActive: true,
-    sortOrder: 2,
-  },
-  {
     id: 'task_confession',
     title: 'سر الاعتراف',
     description: 'ممارسة سر التوبة والاعتراف خلال صوم الميلاد',

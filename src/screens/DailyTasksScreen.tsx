@@ -596,7 +596,7 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                       </div>
 
                       <div className="min-w-0 flex-1">
-                        <h4 className="truncate text-[13.5px] font-bold text-ink-deep">
+                        <h4 className="line-clamp-2 text-[13.5px] font-bold leading-snug text-ink-deep">
                           {task.title}
                         </h4>
                       </div>

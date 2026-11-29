@@ -260,16 +260,6 @@ object DefaultChallengeTasks {
             sortOrder = 1
         ),
         ChallengeTask(
-            id = "task_weekly_quiz",
-            title = "مسابقة نهاية الأسبوع",
-            description = "المشاركة والإجابة في المسابقة الأسبوعية للاجتماع",
-            points = 200,
-            frequency = TaskFrequency.WEEKLY.key,
-            iconKey = "quiz",
-            isActive = true,
-            sortOrder = 2
-        ),
-        ChallengeTask(
             id = "task_confession",
             title = "سر الاعتراف",
             description = "ممارسة سر التوبة والاعتراف خلال صوم الميلاد",

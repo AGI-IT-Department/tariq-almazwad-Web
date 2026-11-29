@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tariq-almazwad-pwa-v16';
+const CACHE_NAME = 'tariq-almazwad-pwa-v17';
 
 const PRECACHE_ASSETS = [
   '/',

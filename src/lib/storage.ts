@@ -61,14 +61,14 @@ export const localStore = {
 
   getTasks(): ChallengeTask[] {
     const stored = readJson<ChallengeTask[]>(KEYS.TASKS, []).filter(
-      (t) => t.id !== 'task_incarnation_reading'
+      (t) => t.id !== 'task_incarnation_reading' && t.id !== 'task_weekly_quiz'
     );
     return stored.length > 0 ? mergeMissingAddonTasks(stored) : ALL_DEFAULT_CHALLENGE_TASKS;
   },
   saveTasks(tasks: ChallengeTask[]): void {
     writeJson(
       KEYS.TASKS,
-      tasks.filter((t) => t.id !== 'task_incarnation_reading')
+      tasks.filter((t) => t.id !== 'task_incarnation_reading' && t.id !== 'task_weekly_quiz')
     );
   },
 
