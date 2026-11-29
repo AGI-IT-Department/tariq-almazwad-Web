@@ -10,6 +10,8 @@ import {
   getTodayBibleReading,
 } from './bibleReadingPlan';
 import { getTodayAutoDevotion } from './autoContent';
+import { getActiveSyllabusWeek } from './weeklySyllabus';
+import { formatFastingAndMetaniasReminderAr } from './spiritualGuides';
 import { localStore } from './storage';
 
 export interface PointsApprovalNotice {
@@ -237,9 +239,11 @@ export async function checkAndFireScheduledReminders(
         }).length;
 
         if (remainingCount > 0) {
+          const { activeWeek } = getActiveSyllabusWeek(today);
+          const fastingMetanias = formatFastingAndMetaniasReminderAr(activeWeek.weekNumber);
           return {
             title: 'تذكير بإنجازاتك اليومية ✨',
-            body: `متبقي لك ${remainingCount} من المهام اليومية اليوم في تحدي طريق المزود! خصص دقائق الآن لإنجازها وتسجيل نقاطك.`,
+            body: `متبقي لك ${remainingCount} من المهام اليومية اليوم! تذكير ${activeWeek.titleAr}: ${fastingMetanias} — سجّل إنجازاتك ونقاطك الآن.`,
           };
         }
         return {
@@ -250,16 +254,20 @@ export async function checkAndFireScheduledReminders(
     );
   }
 
-  // 3. Morning prayer reminder
+  // 3. Morning prayer + Abstinence Fasting & Metanias reminder
   if (settings.morningPrayerEnabled) {
     await fireOnce(
       'morning_prayer',
       settings.morningPrayerHour,
       settings.morningPrayerMinute,
-      () => ({
-        title: 'صباح الخير • صلاة باكر ☀️',
-        body: 'ابدأ يومك في صوم الميلاد بصلاة باكر وسجّل مشاركتك في تحدي طريق المزود!',
-      })
+      () => {
+        const { activeWeek } = getActiveSyllabusWeek(today);
+        const fastingMetanias = formatFastingAndMetaniasReminderAr(activeWeek.weekNumber);
+        return {
+          title: 'صباح الخير • صلاة باكر والصوم الانقطاعي ☀️',
+          body: `ابدأ يومك في صوم الميلاد بصلاة باكر — تذكير ${activeWeek.titleAr}: ${fastingMetanias}.`,
+        };
+      }
     );
   }
 

@@ -27,7 +27,9 @@ import {
 } from 'lucide-react';
 import type { WeeklySyllabusItem } from '../lib/weeklySyllabus';
 import {
+  FASTING_WEEKLY_PLAN,
   formatMetaniasCountAr,
+  getFastingWeeklyTarget,
   getJesusPrayerWeeklyTarget,
   getMetaniasWeeklyTarget,
   JESUS_PRAYER_WEEKLY_PLAN,
@@ -122,59 +124,110 @@ const JesusPrayerIcon: React.FC<{ iconKey: JesusPrayerIconKey; className?: strin
 export const MetaniasWeeklyPanel: React.FC<{
   activeWeek: WeeklySyllabusItem;
 }> = ({ activeWeek }) => {
-  const target = getMetaniasWeeklyTarget(activeWeek.weekNumber);
+  const fastingTarget = getFastingWeeklyTarget(activeWeek.weekNumber);
+  const metaniasTarget = getMetaniasWeeklyTarget(activeWeek.weekNumber);
 
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className="space-y-2.5 rounded-2xl border border-gold-warm/45 bg-white p-3"
+      className="space-y-3 rounded-2xl border border-gold-warm/45 bg-white p-3"
     >
-      <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-midnight">
-          <Flame className="h-4 w-4 text-burgundy" />
-          <span>
-            هدف {activeWeek.titleAr}: على الأقل {formatMetaniasCountAr(target)} يومياً
+      {/* 1. Abstinence Fasting Weekly Progression */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-midnight">
+            <Clock className="h-4 w-4 text-gold-warm" />
+            <span>
+              الصوم الانقطاعي ({activeWeek.titleAr}): على الأقل حتى {fastingTarget.fullTimeAr}
+            </span>
           </span>
-        </span>
-        <span className="rounded-full bg-burgundy/10 px-2 py-0.5 text-[10px] font-bold text-burgundy">
-          +5 كل أسبوع
-        </span>
+          <span className="rounded-full bg-midnight/10 px-2 py-0.5 text-[10px] font-bold text-midnight">
+            +1 ساعة كل أسبوع
+          </span>
+        </div>
+
+        <div className="grid grid-cols-5 gap-1.5">
+          {FASTING_WEEKLY_PLAN.map((step) => {
+            const isCurrent = step.weekNumber === activeWeek.weekNumber;
+            return (
+              <div
+                key={step.weekNumber}
+                className={`rounded-xl border px-1 py-1.5 text-center transition ${
+                  isCurrent
+                    ? 'border-midnight bg-midnight text-white shadow-xs'
+                    : 'border-parchment-outline bg-parchment/50 text-ink-muted'
+                }`}
+              >
+                <span
+                  className={`block text-[9px] font-bold ${
+                    isCurrent ? 'text-gold-bright' : 'text-ink-muted'
+                  }`}
+                >
+                  {step.shortLabelAr}
+                </span>
+                <span
+                  className={`block text-[11px] font-extrabold ${
+                    isCurrent ? 'text-white' : 'text-ink-deep'
+                  }`}
+                >
+                  {step.shortTimeAr}
+                </span>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
-      {/* 5-week progression grid */}
-      <div className="grid grid-cols-5 gap-1.5">
-        {METANIAS_WEEKLY_PLAN.map((step) => {
-          const isCurrent = step.weekNumber === activeWeek.weekNumber;
-          return (
-            <div
-              key={step.weekNumber}
-              className={`rounded-xl border px-1.5 py-1.5 text-center transition ${
-                isCurrent
-                  ? 'border-midnight bg-midnight text-white shadow-xs'
-                  : 'border-parchment-outline bg-parchment/50 text-ink-muted'
-              }`}
-            >
-              <span
-                className={`block text-[9px] font-bold ${
-                  isCurrent ? 'text-gold-bright' : 'text-ink-muted'
+      <div className="h-px bg-parchment-outline/70" />
+
+      {/* 2. Metanias Weekly Progression */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-midnight">
+            <Flame className="h-4 w-4 text-burgundy" />
+            <span>
+              الميطانيات ({activeWeek.titleAr}): على الأقل {formatMetaniasCountAr(metaniasTarget)} يومياً
+            </span>
+          </span>
+          <span className="rounded-full bg-burgundy/10 px-2 py-0.5 text-[10px] font-bold text-burgundy">
+            +5 كل أسبوع
+          </span>
+        </div>
+
+        <div className="grid grid-cols-5 gap-1.5">
+          {METANIAS_WEEKLY_PLAN.map((step) => {
+            const isCurrent = step.weekNumber === activeWeek.weekNumber;
+            return (
+              <div
+                key={step.weekNumber}
+                className={`rounded-xl border px-1.5 py-1.5 text-center transition ${
+                  isCurrent
+                    ? 'border-burgundy bg-burgundy text-white shadow-xs'
+                    : 'border-parchment-outline bg-parchment/50 text-ink-muted'
                 }`}
               >
-                {step.shortLabelAr}
-              </span>
-              <span
-                className={`block text-xs font-extrabold ${
-                  isCurrent ? 'text-white' : 'text-ink-deep'
-                }`}
-              >
-                {step.targetCount}
-              </span>
-            </div>
-          );
-        })}
+                <span
+                  className={`block text-[9px] font-bold ${
+                    isCurrent ? 'text-gold-bright' : 'text-ink-muted'
+                  }`}
+                >
+                  {step.shortLabelAr}
+                </span>
+                <span
+                  className={`block text-xs font-extrabold ${
+                    isCurrent ? 'text-white' : 'text-ink-deep'
+                  }`}
+                >
+                  {step.targetCount}
+                </span>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       <p className="text-[11px] leading-relaxed text-ink-muted">
-        التدرّج الأسبوعي للميطانيات: نبدأ بـ 5 مطانيات يومياً في الأسبوع الأول ونزيد 5 كل أسبوع حتى نصل لـ 25 مطانية على الأقل في الأسبوع الأخير.
+        التدرّج الأسبوعي: نبدأ في الأسبوع الأول بصوم انقطاعي على الأقل حتى 9 صباحاً (+1 ساعة كل أسبوع حتى 1 ظهراً) مع 5 مطانيات يومياً (+5 كل أسبوع حتى 25 مطانية) — ويصلك تنبيه يومي بها تلقائياً.
       </p>
     </div>
   );

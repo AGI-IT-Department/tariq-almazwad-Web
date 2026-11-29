@@ -3,6 +3,8 @@ import { BellRing, BookOpen, CheckCircle2, Clock, ListChecks, X } from 'lucide-r
 import type { ReminderSettings } from '../types';
 import { formatTimeArabic } from '../lib/fastCalendar';
 import { BIBLE_BOOKS, getTodayBibleReading } from '../lib/bibleReadingPlan';
+import { getActiveSyllabusWeek } from '../lib/weeklySyllabus';
+import { formatFastingAndMetaniasReminderAr } from '../lib/spiritualGuides';
 import {
   getNotificationPermission,
   isNotificationSupported,
@@ -49,6 +51,11 @@ export const RemindersModal: React.FC<RemindersModalProps> = ({
   const todayReading = useMemo(
     () => getTodayBibleReading(settings.bibleBookId, settings.bibleStartDateIso),
     [settings.bibleBookId, settings.bibleStartDateIso]
+  );
+  const { activeWeek } = useMemo(() => getActiveSyllabusWeek(), []);
+  const fastingMetaniasReminder = useMemo(
+    () => formatFastingAndMetaniasReminderAr(activeWeek.weekNumber),
+    [activeWeek.weekNumber]
   );
 
   const requestPermission = async () => {
@@ -239,6 +246,15 @@ export const RemindersModal: React.FC<RemindersModalProps> = ({
                 />
               </div>
             </div>
+
+            <div className="mt-2 rounded-xl bg-white/85 border border-gold-warm/35 px-3 py-2 text-[11px] leading-relaxed text-midnight-dark">
+              <p className="font-bold">
+                تذكير الصوم والميطانيات ({activeWeek.titleAr}): {fastingMetaniasReminder}
+              </p>
+              <p className="mt-0.5 text-ink-muted">
+                يتحدّث تلقائياً كل أسبوع (+1 ساعة صوم انقطاعي و+5 مطانيات) ضمن تنبيهات الصباح والمهام اليومية.
+              </p>
+            </div>
           </div>
 
           {/* 3. Instant Points Approval Alerts */}
@@ -253,7 +269,7 @@ export const RemindersModal: React.FC<RemindersModalProps> = ({
           <p className="pt-1 text-xs font-bold text-ink-muted">تذكيرات روحية إضافية</p>
 
           <ReminderToggleRow
-            title="صلاة باكر"
+            title="صلاة باكر + تذكير الصوم والميطانيات"
             timeLabel={formatTimeArabic(settings.morningPrayerHour, settings.morningPrayerMinute)}
             checked={settings.morningPrayerEnabled}
             onChange={(v) => onUpdateSettings({ ...settings, morningPrayerEnabled: v })}

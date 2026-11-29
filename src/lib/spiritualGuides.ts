@@ -39,6 +39,35 @@ export interface WeeklyProgressionTarget {
   targetCount: number;
 }
 
+export interface FastingProgressionTarget {
+  weekNumber: number;
+  shortLabelAr: string;
+  endHour24: number;
+  shortTimeAr: string;
+  fullTimeAr: string;
+}
+
+/**
+ * Progressive weekly minimum for Abstinence Fasting (الصوم الانقطاعي):
+ * Week 1: 9 AM | Week 2: 10 AM | Week 3: 11 AM | Week 4: 12 PM | Week 5: 1 PM (+1 hour each week).
+ */
+export const FASTING_WEEKLY_PLAN: FastingProgressionTarget[] = [
+  { weekNumber: 1, shortLabelAr: 'أ1', endHour24: 9, shortTimeAr: '9 ص', fullTimeAr: '9 صباحاً' },
+  { weekNumber: 2, shortLabelAr: 'أ2', endHour24: 10, shortTimeAr: '10 ص', fullTimeAr: '10 صباحاً' },
+  { weekNumber: 3, shortLabelAr: 'أ3', endHour24: 11, shortTimeAr: '11 ص', fullTimeAr: '11 صباحاً' },
+  { weekNumber: 4, shortLabelAr: 'أ4', endHour24: 12, shortTimeAr: '12 ظ', fullTimeAr: '12 ظهراً' },
+  { weekNumber: 5, shortLabelAr: 'أ5', endHour24: 13, shortTimeAr: '1 ظ', fullTimeAr: '1 ظهراً' },
+];
+
+export function getFastingWeeklyTarget(weekNumber: number): FastingProgressionTarget {
+  const clamped = Math.min(Math.max(weekNumber, 1), 5);
+  return FASTING_WEEKLY_PLAN[clamped - 1];
+}
+
+export function formatFastingEndTimeAr(weekNumber: number): string {
+  return getFastingWeeklyTarget(weekNumber).fullTimeAr;
+}
+
 /**
  * Progressive weekly minimum for Metanias (المطانيات):
  * Week 1: 5 | Week 2: 10 | Week 3: 15 | Week 4: 20 | Week 5: 25 (+5 each week).
@@ -58,6 +87,12 @@ export function getMetaniasWeeklyTarget(weekNumber: number): number {
 
 export function formatMetaniasCountAr(count: number): string {
   return count <= 10 ? `${count} مطانيات` : `${count} مطانية`;
+}
+
+export function formatFastingAndMetaniasReminderAr(weekNumber: number): string {
+  const fastingTime = formatFastingEndTimeAr(weekNumber);
+  const metaniasCount = formatMetaniasCountAr(getMetaniasWeeklyTarget(weekNumber));
+  return `صوم انقطاعي حتى ${fastingTime} على الأقل + ${metaniasCount} يومياً`;
 }
 
 /**

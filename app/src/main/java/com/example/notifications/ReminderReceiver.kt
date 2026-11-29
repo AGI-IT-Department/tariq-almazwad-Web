@@ -9,8 +9,10 @@ import com.example.data.BibleReadingPlan
 import com.example.data.FastCalendar
 import com.example.data.FastDate
 import com.example.data.PreferencesManager
+import com.example.data.SpiritualGuides
 import com.example.data.SubmissionStatus
 import com.example.data.TaskFrequency
+import com.example.data.WeeklySyllabusSchedule
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -72,8 +74,10 @@ class ReminderReceiver : BroadcastReceiver() {
                         }
 
                         val (title, body) = if (remaining > 0) {
+                            val activeWeek = WeeklySyllabusSchedule.getActiveWeek(today).activeWeek
+                            val fastingMetanias = SpiritualGuides.formatFastingAndMetaniasReminderAr(activeWeek.weekNumber)
                             "تذكير بإنجازاتك اليومية ✨" to
-                                "متبقي لك $remaining من المهام اليومية اليوم في تحدي طريق المزود! خصص دقائق الآن لإنجازها وتسجيل نقاطك."
+                                "متبقي لك $remaining من المهام اليومية اليوم! تذكير ${activeWeek.titleAr}: $fastingMetanias — سجّل إنجازاتك ونقاطك الآن."
                         } else {
                             "أحسنت! أتممت إنجازاتك اليومية 🎉" to
                                 "رائع! سجلت جميع مهامك اليومية اليوم. تابع مركزك واستعد لورد الغد في تحدي طريق المزود."
@@ -90,6 +94,16 @@ class ReminderReceiver : BroadcastReceiver() {
                     pendingResult.finish()
                 }
             }
+            return
+        }
+
+        if (id == ReminderScheduler.ID_MORNING_PRAYER) {
+            val today = FastDate.today()
+            val activeWeek = WeeklySyllabusSchedule.getActiveWeek(today).activeWeek
+            val fastingMetanias = SpiritualGuides.formatFastingAndMetaniasReminderAr(activeWeek.weekNumber)
+            val title = "صباح الخير • صلاة باكر والصوم الانقطاعي ☀️"
+            val message = "ابدأ يومك في صوم الميلاد بصلاة باكر — تذكير ${activeWeek.titleAr}: $fastingMetanias."
+            ReminderScheduler.showNotificationNow(appContext, id, title, message)
             return
         }
 

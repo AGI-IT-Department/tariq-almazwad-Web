@@ -54,6 +54,7 @@ import {
   MetaniasWeeklyPanel,
 } from '../components/SpiritualTaskPanels';
 import {
+  formatFastingEndTimeAr,
   formatMetaniasCountAr,
   getDailyJesusPrayers,
   getJesusPrayerWeeklyTarget,
@@ -232,8 +233,9 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
       return `تمت قراءة ${todayOfficialBible.fullLabelAr}`;
     }
     if (task.id === 'task_fasting_metanoias' || task.title.includes('ميطان') || task.title.includes('مطان')) {
+      const fastingTime = formatFastingEndTimeAr(activeWeek.weekNumber);
       const target = getMetaniasWeeklyTarget(activeWeek.weekNumber);
-      return `تم الصوم والميطانيات (${formatMetaniasCountAr(target)} على الأقل — ${activeWeek.titleAr})`;
+      return `تم الصوم الانقطاعي حتى ${fastingTime} والميطانيات (${formatMetaniasCountAr(target)} على الأقل — ${activeWeek.titleAr})`;
     }
     if (task.id === 'task_jesus_prayer' || task.title.includes('صلاة يسوع')) {
       const target = getJesusPrayerWeeklyTarget(activeWeek.weekNumber);

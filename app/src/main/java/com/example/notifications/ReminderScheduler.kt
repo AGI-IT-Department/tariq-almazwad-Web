@@ -86,8 +86,8 @@ object ReminderScheduler {
                 requestCode = ID_MORNING_PRAYER,
                 hour = settings.morningPrayerHour,
                 minute = settings.morningPrayerMinute,
-                title = "صباح الخير • صلاة باكر",
-                message = "ابدأ يومك في صوم الميلاد بصلاة باكر وسجّل مشاركتك في تحدي شباب أبي سيفين!"
+                title = "صباح الخير • صلاة باكر والصوم الانقطاعي ☀️",
+                message = "ابدأ يومك في صوم الميلاد بصلاة باكر وتذكير الصوم الانقطاعي والميطانيات في تحدي طريق المزود!"
             )
         } else {
             cancelReminder(context, ID_MORNING_PRAYER)

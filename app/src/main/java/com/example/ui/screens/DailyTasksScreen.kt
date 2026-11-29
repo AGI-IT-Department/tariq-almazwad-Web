@@ -204,8 +204,9 @@ fun DailyTasksScreen(
     fun defaultNoteForTask(task: ChallengeTask): String = when {
         task.id == "task_bible_reading" -> "تمت قراءة ${todayOfficialBible.fullLabelAr}"
         task.id == "task_fasting_metanoias" || task.title.contains("ميطان") || task.title.contains("مطان") -> {
+            val fastingTime = SpiritualGuides.formatFastingEndTimeAr(activeWeek.weekNumber)
             val target = SpiritualGuides.getMetaniasWeeklyTarget(activeWeek.weekNumber)
-            "تم الصوم والميطانيات (${SpiritualGuides.formatMetaniasCountAr(target)} على الأقل — ${activeWeek.titleAr})"
+            "تم الصوم الانقطاعي حتى $fastingTime والميطانيات (${SpiritualGuides.formatMetaniasCountAr(target)} على الأقل — ${activeWeek.titleAr})"
         }
         task.id == "task_jesus_prayer" || task.title.contains("صلاة يسوع") -> {
             val target = SpiritualGuides.getJesusPrayerWeeklyTarget(activeWeek.weekNumber)

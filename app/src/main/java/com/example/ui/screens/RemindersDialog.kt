@@ -59,6 +59,8 @@ import com.example.data.BibleBook
 import com.example.data.BibleReadingPlan
 import com.example.data.BibleTestament
 import com.example.data.ReminderSettings
+import com.example.data.SpiritualGuides
+import com.example.data.WeeklySyllabusSchedule
 import com.example.notifications.ReminderScheduler
 import com.example.ui.components.formatTimeArabic
 import com.example.ui.theme.MidnightTeal
@@ -104,6 +106,10 @@ fun RemindersDialog(
     }
     val todayReading = remember(settings.bibleBookId, settings.bibleStartDateIso) {
         BibleReadingPlan.getTodayReading(settings.bibleBookId, settings.bibleStartDateIso)
+    }
+    val activeWeek = remember { WeeklySyllabusSchedule.getActiveWeek().activeWeek }
+    val fastingMetaniasReminder = remember(activeWeek.weekNumber) {
+        SpiritualGuides.formatFastingAndMetaniasReminderAr(activeWeek.weekNumber)
     }
 
     if (showBookPicker) {
@@ -363,6 +369,27 @@ fun RemindersDialog(
                                 }
                             )
                         }
+
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, WarmGold.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp)) {
+                                Text(
+                                    text = "تذكير الصوم والميطانيات (${activeWeek.titleAr}): $fastingMetaniasReminder",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "يتحدّث تلقائياً كل أسبوع (+1 ساعة صوم انقطاعي و+5 مطانيات) ضمن تنبيهات الصباح والمهام اليومية.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -383,7 +410,7 @@ fun RemindersDialog(
                 )
 
                 ReminderToggleRow(
-                    title = "صلاة باكر",
+                    title = "صلاة باكر + تذكير الصوم والميطانيات",
                     timeLabel = formatTimeArabic(settings.morningPrayerHour, settings.morningPrayerMinute),
                     checked = settings.morningPrayerEnabled,
                     onCheckedChange = { onUpdateSettings(settings.copy(morningPrayerEnabled = it)) },

@@ -14,7 +14,36 @@ data class WeeklyProgressionTarget(
     val targetCount: Int
 )
 
+data class FastingProgressionTarget(
+    val weekNumber: Int,
+    val shortLabelAr: String,
+    val endHour24: Int,
+    val shortTimeAr: String,
+    val fullTimeAr: String
+)
+
 object SpiritualGuides {
+
+    /**
+     * Progressive weekly minimum for Abstinence Fasting (الصوم الانقطاعي):
+     * Week 1: 9 AM | Week 2: 10 AM | Week 3: 11 AM | Week 4: 12 PM | Week 5: 1 PM (+1 hour each week).
+     */
+    val FASTING_WEEKLY_PLAN: List<FastingProgressionTarget> = listOf(
+        FastingProgressionTarget(1, "أ1", 9, "9 ص", "9 صباحاً"),
+        FastingProgressionTarget(2, "أ2", 10, "10 ص", "10 صباحاً"),
+        FastingProgressionTarget(3, "أ3", 11, "11 ص", "11 صباحاً"),
+        FastingProgressionTarget(4, "أ4", 12, "12 ظ", "12 ظهراً"),
+        FastingProgressionTarget(5, "أ5", 13, "1 ظ", "1 ظهراً")
+    )
+
+    fun getFastingWeeklyTarget(weekNumber: Int): FastingProgressionTarget {
+        val clamped = weekNumber.coerceIn(1, 5)
+        return FASTING_WEEKLY_PLAN[clamped - 1]
+    }
+
+    fun formatFastingEndTimeAr(weekNumber: Int): String {
+        return getFastingWeeklyTarget(weekNumber).fullTimeAr
+    }
 
     /**
      * Progressive weekly minimum for Metanias (المطانيات):
@@ -34,6 +63,12 @@ object SpiritualGuides {
 
     fun formatMetaniasCountAr(count: Int): String {
         return if (count <= 10) "$count مطانيات" else "$count مطانية"
+    }
+
+    fun formatFastingAndMetaniasReminderAr(weekNumber: Int): String {
+        val fastingTime = formatFastingEndTimeAr(weekNumber)
+        val metaniasCount = formatMetaniasCountAr(getMetaniasWeeklyTarget(weekNumber))
+        return "صوم انقطاعي حتى $fastingTime على الأقل + $metaniasCount يومياً"
     }
 
     /**
