@@ -1,15 +1,16 @@
 package com.example
 
+import android.app.Activity
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.History
@@ -37,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,8 +47,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.components.NativityAppHeader
@@ -91,6 +95,18 @@ fun TariqAlMazwadApp(
     val coroutineScope = rememberCoroutineScope()
     var showRemindersDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
+    val view = LocalView.current
+    val isDarkTheme = isSystemInDarkTheme()
+    val hasDarkTopBar = !uiState.isLoading && (
+        !uiState.hasSeenWelcome ||
+            (uiState.isAdminOpen && uiState.isAdminUnlocked) ||
+            (!uiState.isAdminOpen && uiState.activeUser != null)
+        )
+    SideEffect {
+        val window = (view.context as? Activity)?.window ?: return@SideEffect
+        WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars =
+            !hasDarkTopBar && !isDarkTheme
+    }
 
     LaunchedEffect(Unit) {
         viewModel.snackbarMessages.collect { msg ->
@@ -211,8 +227,7 @@ fun TariqAlMazwadApp(
                         onOpenAdmin = viewModel::openAdmin,
                         onOpenReminders = { showRemindersDialog = true },
                         onRefresh = viewModel::refreshNow,
-                        onLogout = { showLogoutDialog = true },
-                        modifier = Modifier.statusBarsPadding()
+                        onLogout = { showLogoutDialog = true }
                     )
                 },
                 bottomBar = {

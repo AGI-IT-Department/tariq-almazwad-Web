@@ -407,8 +407,8 @@ fun DailyTasksScreen(
                                 .background(
                                     Brush.verticalGradient(
                                         colors = listOf(
-                                            MidnightTealDark.copy(alpha = 0.64f),
-                                            MidnightTealDark.copy(alpha = 0.95f)
+                                            MidnightTealDark.copy(alpha = 0.68f),
+                                            MidnightTealDark.copy(alpha = 0.96f)
                                         )
                                     )
                                 )
@@ -416,8 +416,8 @@ fun DailyTasksScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 11.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -426,26 +426,32 @@ fun DailyTasksScreen(
                             ) {
                                 Column(
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
+                                    Text(
+                                        text = "أهلاً يا ${user.fullName}",
+                                        fontSize = 17.sp,
+                                        lineHeight = 22.sp,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+
+                                    val daySubtitle = when {
+                                        isBeforeStart -> "وضع تجريبي • يبدأ خلال $daysToStart يوم"
+                                        isAfterEnd -> "انتهى التحدي يوم 5 يناير 2027 🎉"
+                                        else -> "اليوم $currentDay من ${FastCalendar.FAST_DAYS_COUNT} • متبقي $daysToEnd يوم"
+                                    }
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Text(
-                                            text = "أهلاً يا ${user.fullName} ✨",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = Color.White,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
                                         if (rankEntry != null) {
                                             Surface(
                                                 color = NativityBurgundy,
                                                 shape = RoundedCornerShape(50),
-                                                border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.5f)),
+                                                border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.55f)),
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(50))
                                                     .clickable { onOpenMyRank() }
@@ -460,45 +466,41 @@ fun DailyTasksScreen(
                                                         imageVector = Icons.Filled.EmojiEvents,
                                                         contentDescription = "مركزك الحالي",
                                                         tint = BrightGold,
-                                                        modifier = Modifier.size(13.dp)
+                                                        modifier = Modifier.size(12.dp)
                                                     )
                                                     Text(
                                                         text = "#${rankEntry.rank}",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
                                                         color = Color.White
                                                     )
                                                 }
                                             }
                                         }
+                                        Text(
+                                            text = daySubtitle,
+                                            fontSize = 11.sp,
+                                            color = BrightGold,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
                                     }
-
-                                    val daySubtitle = when {
-                                        isBeforeStart -> "وضع تجريبي 🧪 • التحدي يبدأ خلال $daysToStart يوم (30/11)"
-                                        isAfterEnd -> "انتهى التحدي يوم 5 يناير 2027 🎉"
-                                        else -> "اليوم $currentDay من ${FastCalendar.FAST_DAYS_COUNT} • متبقي $daysToEnd يوم"
-                                    }
-                                    Text(
-                                        text = daySubtitle,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = BrightGold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
                                 }
 
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
 
                                 Box(
                                     contentAlignment = Alignment.Center,
-                                    modifier = Modifier.size(54.dp)
+                                    modifier = Modifier.size(56.dp)
                                 ) {
                                     Canvas(modifier = Modifier.fillMaxSize()) {
-                                        val stroke = 5.5.dp.toPx()
+                                        val stroke = 4.5.dp.toPx()
                                         val inset = stroke / 2f
                                         val arcSize = Size(size.width - stroke, size.height - stroke)
                                         drawArc(
-                                            color = Color.White.copy(alpha = 0.2f),
+                                            color = Color.White.copy(alpha = 0.22f),
                                             startAngle = -90f,
                                             sweepAngle = 360f,
                                             useCenter = false,
@@ -519,15 +521,15 @@ fun DailyTasksScreen(
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Text(
                                             text = "$completedNowCount/${activeTasks.size}",
-                                            fontSize = 11.sp,
-                                            lineHeight = 12.sp,
+                                            fontSize = 12.sp,
+                                            lineHeight = 13.sp,
                                             color = Color.White,
                                             fontWeight = FontWeight.ExtraBold
                                         )
                                         Text(
                                             text = "مُنجَز",
                                             fontSize = 9.sp,
-                                            lineHeight = 10.sp,
+                                            lineHeight = 11.sp,
                                             color = BrightGold,
                                             fontWeight = FontWeight.SemiBold
                                         )
@@ -535,73 +537,143 @@ fun DailyTasksScreen(
                                 }
                             }
 
-                            // Slim Horizontal Score Row
+                            // Symmetrical 2-Column Score Cards
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Surface(
                                     color = WarmGold,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Text(
-                                            text = if (isBeforeStart) "تجريبية 🧪" else "المعتمدة ✅",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MidnightTealDark
-                                        )
-                                        Text(
-                                            text = "$animatedApproved",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MidnightTealDark,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CheckCircle,
+                                                contentDescription = null,
+                                                tint = MidnightTealDark,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = if (isBeforeStart) "نقاط تجريبية" else "النقاط المعتمدة",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MidnightTealDark.copy(alpha = 0.88f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.Bottom,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "$animatedApproved",
+                                                fontSize = 20.sp,
+                                                lineHeight = 24.sp,
+                                                color = MidnightTealDark,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                            Text(
+                                                text = "نقطة",
+                                                fontSize = 11.sp,
+                                                color = MidnightTealDark.copy(alpha = 0.78f),
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(bottom = 2.dp)
+                                            )
+                                        }
                                     }
                                 }
 
                                 Surface(
-                                    color = Color.White.copy(alpha = 0.14f),
-                                    border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.45f)),
-                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.White.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.42f)),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Text(
-                                            text = "معلقة ⏳",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = BrightGold
-                                        )
-                                        Text(
-                                            text = "$animatedPending",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = Color.White,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.HourglassTop,
+                                                contentDescription = null,
+                                                tint = BrightGold,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "قيد المراجعة",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = BrightGold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.Bottom,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "$animatedPending",
+                                                fontSize = 20.sp,
+                                                lineHeight = 24.sp,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                            Text(
+                                                text = "نقطة",
+                                                fontSize = 11.sp,
+                                                color = Color.White.copy(alpha = 0.78f),
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(bottom = 2.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
 
-                            LinearProgressIndicator(
-                                progress = { fastProgress },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(4.dp)
-                                    .clip(RoundedCornerShape(50)),
-                                color = BrightGold,
-                                trackColor = Color.White.copy(alpha = 0.24f),
-                                strokeCap = StrokeCap.Round
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "مسيرة صوم الميلاد",
+                                        fontSize = 10.sp,
+                                        color = Color.White.copy(alpha = 0.78f),
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = "${(fastProgress * 100).toInt()}%",
+                                        fontSize = 10.sp,
+                                        color = BrightGold,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { fastProgress },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(5.dp)
+                                        .clip(RoundedCornerShape(50)),
+                                    color = BrightGold,
+                                    trackColor = Color.White.copy(alpha = 0.22f),
+                                    strokeCap = StrokeCap.Round
+                                )
+                            }
                         }
                     }
                 }

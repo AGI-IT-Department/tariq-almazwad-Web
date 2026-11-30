@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -199,40 +201,58 @@ fun NativityAppHeader(
         color = MidnightTeal,
         shadowElevation = 4.dp
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.logo_challenge_emblem),
-                        contentDescription = "شعار تحدي طريق المزود",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                    )
-                    Column {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, WarmGold.copy(alpha = 0.5f)),
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.logo_challenge_emblem),
+                            contentDescription = "شعار تحدي طريق المزود",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
                         Text(
                             text = "تحدي طريق المزود",
-                            style = MaterialTheme.typography.titleLarge,
+                            fontSize = 16.sp,
+                            lineHeight = 20.sp,
                             color = Color.White,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "صوم الميلاد المجيد • اجتماع أبو سيفين للشباب الخريجين",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = BrightGold
+                            text = "صوم الميلاد • شباب أبو سيفين",
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            color = BrightGold,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -242,65 +262,95 @@ fun NativityAppHeader(
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     if (onRefresh != null && isSupabaseLive) {
-                        IconButton(
+                        HeaderActionPill(
+                            icon = Icons.Filled.Refresh,
+                            contentDescription = "تحديث البيانات",
+                            tint = Color.White.copy(alpha = 0.92f),
                             onClick = onRefresh,
-                            modifier = Modifier.testTag("header_refresh_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = "تحديث البيانات",
-                                tint = Color.White.copy(alpha = 0.9f)
-                            )
-                        }
+                            testTag = "header_refresh_button"
+                        )
                     }
                     if (onOpenReminders != null) {
-                        IconButton(
+                        HeaderActionPill(
+                            icon = Icons.Filled.NotificationsActive,
+                            contentDescription = "التنبيهات اليومية",
+                            tint = BrightGold,
                             onClick = onOpenReminders,
-                            modifier = Modifier.testTag("header_reminders_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.NotificationsActive,
-                                contentDescription = "التنبيهات اليومية",
-                                tint = BrightGold
-                            )
-                        }
+                            testTag = "header_reminders_button"
+                        )
                     }
-                    IconButton(
-                        onClick = onOpenAdmin,
-                        modifier = Modifier.testTag("header_admin_login_button")
-                    ) {
-                        BadgedBox(
-                            badge = {
-                                if (pendingAdminCount > 0) {
-                                    Badge(containerColor = NativityBurgundy) {
-                                        Text(
-                                            text = "$pendingAdminCount",
-                                            color = Color.White
-                                        )
-                                    }
+                    BadgedBox(
+                        badge = {
+                            if (pendingAdminCount > 0) {
+                                Badge(containerColor = NativityBurgundy) {
+                                    Text(
+                                        text = "$pendingAdminCount",
+                                        color = Color.White,
+                                        fontSize = 10.sp
+                                    )
                                 }
                             }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AdminPanelSettings,
-                                contentDescription = "دخول الخادم / الأدمن",
-                                tint = Color.White
-                            )
                         }
+                    ) {
+                        HeaderActionPill(
+                            icon = Icons.Filled.AdminPanelSettings,
+                            contentDescription = "دخول الخادم / الأدمن",
+                            tint = Color.White,
+                            onClick = onOpenAdmin,
+                            testTag = "header_admin_login_button"
+                        )
                     }
                     if (onLogout != null) {
-                        IconButton(
+                        HeaderActionPill(
+                            icon = Icons.AutoMirrored.Filled.Logout,
+                            contentDescription = "تسجيل الخروج",
+                            tint = Color.White.copy(alpha = 0.92f),
                             onClick = onLogout,
-                            modifier = Modifier.testTag("header_logout_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Logout,
-                                contentDescription = "تسجيل الخروج",
-                                tint = Color.White.copy(alpha = 0.9f)
-                            )
-                        }
+                            testTag = "header_logout_button"
+                        )
                     }
                 }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(WarmGold.copy(alpha = 0.25f))
+            )
+        }
+    }
+}
+
+@Composable
+private fun HeaderActionPill(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .width(36.dp)
+            .height(48.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = Color.White.copy(alpha = 0.10f),
+            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
+            modifier = Modifier.size(34.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = tint,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }
