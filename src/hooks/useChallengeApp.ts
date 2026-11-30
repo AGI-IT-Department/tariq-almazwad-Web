@@ -38,6 +38,10 @@ import {
   findUserAutoQuizSubmission,
   getAutoWeeklyQuiz,
   getTodayAutoDevotion,
+  getUserAutoQuizState,
+  MAX_QUIZ_ATTEMPTS,
+  parseQuizAttemptsFromNote,
+  recordAutoQuizAttemptScore,
   withToggledQuizWeek,
 } from '../lib/autoContent';
 
@@ -539,7 +543,8 @@ export function useChallengeApp() {
       correctCount: number,
       totalItems: number,
       earnedPoints: number,
-      preferredTaskId = 'task_weekly_exam_incarnation'
+      preferredTaskId = 'task_weekly_exam_incarnation',
+      options?: { attemptNumber?: number; timedOut?: boolean }
     ): Promise<boolean> => {
       if (!activeUser) return false;
       const today = todayFastDate();
@@ -549,8 +554,8 @@ export function useChallengeApp() {
       }
 
       const existing = findUserAutoQuizSubmission(submissions, activeUser.id, weekNumber, today);
-      if (existing) {
-        showToast(`لقد أتممت هذه المسابقة بالفعل وحصلت على ${existing.points} نقطة ✅`);
+      if (existing && existing.status === 'approved') {
+        showToast(`تم اعتماد نتيجتك في هذه المسابقة بالفعل (${existing.points} نقطة) ✅`);
         return false;
       }
 
@@ -565,20 +570,49 @@ export function useChallengeApp() {
       const now = Date.now();
       const safePoints = Math.min(Math.max(Math.round(earnedPoints), 0), quiz.maxPoints);
 
+      const prevState = getUserAutoQuizState(submissions, activeUser.id, weekNumber, today);
+      const attemptNum = Math.min(
+        MAX_QUIZ_ATTEMPTS,
+        Math.max(options?.attemptNumber ?? 0, prevState.attemptsUsed, existing ? 2 : 1)
+      );
+
+      const localRec = recordAutoQuizAttemptScore(
+        activeUser.id,
+        weekNumber,
+        safePoints,
+        attemptNum,
+        today
+      );
+      const noteScores = parseQuizAttemptsFromNote(existing?.note).scores;
+      const combinedScores =
+        noteScores.length > 0
+          ? [...noteScores, safePoints].slice(0, MAX_QUIZ_ATTEMPTS)
+          : localRec.scores;
+
+      const bestPoints = existing ? Math.max(existing.points, safePoints) : safePoints;
+      const bestCorrect =
+        !existing || safePoints >= existing.points
+          ? correctCount
+          : Math.round(bestPoints / Math.max(quiz.pointsPerItem, 1));
+      const remaining = Math.max(0, MAX_QUIZ_ATTEMPTS - attemptNum);
+      const timeoutLabel = options?.timedOut ? ' • انتهى وقت الـ 45 دقيقة وأُرسلت تلقائياً' : '';
+      const scoresSummary =
+        combinedScores.length > 0 ? ` • المحاولات: [${combinedScores.join('، ')}]` : '';
+
       const submission: TaskSubmission = {
-        id: generateUuid(),
+        id: existing?.id ?? generateUuid(),
         userId: activeUser.id,
         userName: activeUser.fullName,
         taskId: resolvedTaskId,
-        taskTitle: `${quiz.titleAr} (${correctCount}/${totalItems})`,
-        points: safePoints,
+        taskTitle: `${quiz.titleAr} (${bestCorrect}/${totalItems})`,
+        points: bestPoints,
         periodKey,
         submissionDate: toIsoString(today),
-        note: `تصحيح تلقائي فوري: ${correctCount} إجابة صحيحة من ${totalItems} (+${safePoints} نقطة)`,
-        status: 'approved',
-        adminNote: 'تصحيح واعتماد تلقائي فوري من نظام المسابقات',
+        note: `المحاولة ${attemptNum}/${MAX_QUIZ_ATTEMPTS} • أعلى نتيجة: ${bestPoints}/${quiz.maxPoints} (${bestCorrect}/${totalItems} صحيح) • هذه المحاولة: ${safePoints} نقطة${scoresSummary}${timeoutLabel} • بانتظار اعتماد الأدمن`,
+        status: 'pending',
+        adminNote: '',
         submittedAt: now,
-        reviewedAt: now,
+        reviewedAt: null,
       };
 
       if (supabaseClient.isConfigured) {
@@ -593,24 +627,17 @@ export function useChallengeApp() {
         }
       }
 
-      const nextSubs = [submission, ...submissions];
+      const nextSubs = [submission, ...submissions.filter((s) => s.id !== submission.id)];
       setSubmissions(nextSubs);
       localStore.saveSubmissions(nextSubs);
       clearAutoQuizDraft(activeUser.id, weekNumber);
 
-      // Update approval snapshot so the self-credited quiz doesn't double-notify on next poll
-      const prevSnap = localStore.getApprovalSnapshot(activeUser.id);
-      if (prevSnap) {
-        localStore.saveApprovalSnapshot(activeUser.id, {
-          seenApprovedIds: Array.from(new Set([...prevSnap.seenApprovedIds, submission.id])),
-          lastBonusPoints: prevSnap.lastBonusPoints,
-        });
-      }
-
+      const remainText =
+        remaining > 0 ? ` (متبقي ${remaining} محاولة لتحسين الدرجة)` : ' (استُخدمت المحاولات الـ 3)';
       showToast(
         isTrial
-          ? `مبروك! نتيجتك ${safePoints}/${quiz.maxPoints} نقطة (${correctCount}/${totalItems}) وأُضيفت مباشرة لرصيدك (تجريبي 🧪)`
-          : `مبروك! نتيجتك ${safePoints}/${quiz.maxPoints} نقطة (${correctCount}/${totalItems}) وأُضيفت مباشرة لرصيدك 🎉`
+          ? `تم إرسال نتيجتك ${safePoints}/${quiz.maxPoints} (الأعلى: ${bestPoints}) لاعتماد الأدمن ⏳${remainText} (تجريبي 🧪)`
+          : `تم إرسال نتيجتك ${safePoints}/${quiz.maxPoints} (الأعلى: ${bestPoints}) لاعتماد الأدمن ⏳${remainText}`
       );
       return true;
     },

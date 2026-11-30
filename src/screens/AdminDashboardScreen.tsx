@@ -1324,7 +1324,7 @@ const TasksAndQuizTab: React.FC<{
               </h3>
             </div>
             <p className="mt-1 text-xs leading-relaxed text-ink-muted">
-              جميع المسابقات جاهزة تلقائياً (100 سؤال لكل أسبوع: 40 اختيار من متعدد + 40 صح وخطأ + 20 توصيل × 2 نقطة = 200 نقطة). فعّل مسابقة أي أسبوع لتظهر فوراً للشباب وتُصحّح وتُضاف لرصيدهم مباشرة.
+              جميع المسابقات جاهزة تلقائياً (100 سؤال لكل أسبوع: 50 اختيار من متعدد + 50 صح وخطأ فقط × 2 نقطة = 200 نقطة). تايمر 45 دقيقة من بدء المشارك، وحتى 3 محاولات وتُحتسب أعلى درجة وتُضاف للرصيد بعد اعتمادها من الأدمن.
             </p>
           </div>
           <span className="shrink-0 rounded-full bg-midnight/10 px-2.5 py-1 text-[11px] font-extrabold text-midnight">
@@ -1335,7 +1335,6 @@ const TasksAndQuizTab: React.FC<{
         <div className="space-y-2.5">
           {allQuizzes.map((quiz) => {
             const isEnabled = enabledWeeks.includes(quiz.weekNumber);
-            const matchItemsCount = quiz.match.reduce((acc, g) => acc + g.pairs.length, 0);
             return (
               <div
                 key={quiz.weekNumber}
@@ -1361,7 +1360,7 @@ const TasksAndQuizTab: React.FC<{
                     </div>
                     <p className="text-xs font-medium text-ink-deep">{quiz.subtitleAr}</p>
                     <p className="text-[11px] text-ink-muted">
-                      {quiz.mcq.length} اختيار • {quiz.tf.length} صح وخطأ • {matchItemsCount} توصيل ={' '}
+                      {quiz.mcq.length} اختيار من متعدد • {quiz.tf.length} صح وخطأ • تايمر 45 دقيقة ={' '}
                       <span className="font-bold text-burgundy">
                         {quiz.totalItems} سؤال ({quiz.maxPoints} نقطة)
                       </span>
@@ -1390,7 +1389,7 @@ const TasksAndQuizTab: React.FC<{
                 <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-parchment-border/70 pt-2">
                   <span className="text-[11px] font-semibold text-ink-muted">
                     {isEnabled
-                      ? 'ظاهرة الآن للشباب • التصحيح وإضافة النقاط تلقائياً'
+                      ? 'ظاهرة الآن للشباب • حتى 3 محاولات وتُرسل النتيجة لاعتماد الأدمن'
                       : 'مخفية عن المشاركين حتى تقوم بتفعيلها'}
                   </span>
                   <button

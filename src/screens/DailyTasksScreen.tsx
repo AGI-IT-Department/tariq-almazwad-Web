@@ -42,6 +42,8 @@ import {
   getAutoWeeklyQuiz,
   getEnabledQuizWeeks,
   getTodayAutoDevotion,
+  getUserAutoQuizState,
+  MAX_QUIZ_ATTEMPTS,
 } from '../lib/autoContent';
 import { shareOrCopyText } from '../lib/securityAndExport';
 import {
@@ -90,7 +92,8 @@ interface DailyTasksScreenProps {
     correctCount: number,
     totalItems: number,
     earnedPoints: number,
-    preferredTaskId?: string
+    preferredTaskId?: string,
+    options?: { attemptNumber?: number; timedOut?: boolean }
   ) => Promise<boolean>;
   onOpenReadingPlan?: () => void;
   onOpenMyRank: () => void;
@@ -139,7 +142,6 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
   const [sheetInitialNote, setSheetInitialNote] = useState('');
   const [activeAutoQuiz, setActiveAutoQuiz] = useState<{
     weekNumber: number;
-    completedPoints: number | null;
     taskId: string;
   } | null>(null);
   const [showBookReader, setShowBookReader] = useState(false);
@@ -292,14 +294,20 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
         <AutoWeeklyQuizModal
           quiz={getAutoWeeklyQuiz(activeAutoQuiz.weekNumber)}
           userId={user.id}
-          completedPoints={activeAutoQuiz.completedPoints}
-          onSubmitResult={(weekNumber, correctCount, totalItems, earnedPoints) =>
+          quizState={getUserAutoQuizState(
+            userSubmissions,
+            user.id,
+            activeAutoQuiz.weekNumber,
+            today
+          )}
+          onSubmitResult={(weekNumber, correctCount, totalItems, earnedPoints, options) =>
             onSubmitAutoQuiz(
               weekNumber,
               correctCount,
               totalItems,
               earnedPoints,
-              activeAutoQuiz.taskId
+              activeAutoQuiz.taskId,
+              options
             )
           }
           onClose={() => setActiveAutoQuiz(null)}
@@ -603,13 +611,17 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                 const isWeeklyExamTask =
                   task.id === 'task_weekly_exam_incarnation' || task.id === 'task_weekly_quiz';
 
-                const anyAutoQuizSolved =
-                  isWeeklyExamTask &&
-                  enabledQuizWeeks.some((w) =>
-                    Boolean(findUserAutoQuizSubmission(userSubmissions, user.id, w, today))
-                  );
+                const enabledQuizSubs = isWeeklyExamTask
+                  ? enabledQuizWeeks
+                      .map((w) => findUserAutoQuizSubmission(userSubmissions, user.id, w, today))
+                      .filter((s): s is TaskSubmission => Boolean(s))
+                  : [];
 
-                const effectiveStatus = anyAutoQuizSolved ? 'approved' : status;
+                const effectiveStatus = enabledQuizSubs.some((s) => s.status === 'approved')
+                  ? 'approved'
+                  : enabledQuizSubs.some((s) => s.status === 'pending')
+                    ? 'pending'
+                    : status;
 
                 const borderClass = isExpanded
                   ? 'border-midnight/50 ring-1 ring-midnight/10'
@@ -811,10 +823,27 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                                 </span>
                               </div>
                             ) : (
-                              <div className="space-y-2 pt-1">
+                              <div className="space-y-2.5 pt-1">
+                                {/* Activated Quiz Rules Alert Banner */}
+                                <div className="rounded-xl border border-amber-300 bg-amber-50/90 p-3 text-[11px] leading-relaxed text-amber-950 space-y-1">
+                                  <div className="flex items-center gap-1.5 font-extrabold text-amber-900">
+                                    <AlertCircle className="h-4 w-4 shrink-0 text-amber-700" />
+                                    <span>تنبيهات هامة قبل بدء المسابقة (50 اختيار + 50 صح وخطأ):</span>
+                                  </div>
+                                  <p>
+                                    ⏱️ المدة <strong>45 دقيقة فقط</strong> من لحظة الضغط على «ابدأ» وتُغلق وتُرسل الإجابات تلقائياً عند انتهاء الوقت.
+                                  </p>
+                                  <p>
+                                    🚫 <strong>ممنوع عمل Refresh (تحديث)</strong> للصفحة حتى لا يغلق الامتحان وتُحتسب المحاولة. يُفضّل الفتح من رابط الويب على <strong>لابتوب أو كمبيوتر</strong>.
+                                  </p>
+                                  <p>
+                                    📖 <strong>امتحان مفتوح</strong> (الإنجيل + كتاب في تجسد الكلمة) لكن من خارج الجهاز الذي تمتحن عليه — مع <strong>{MAX_QUIZ_ATTEMPTS} محاولات</strong> كحد أقصى وتُحتسب أعلى درجة بعد اعتماد الأدمن.
+                                  </p>
+                                </div>
+
                                 {enabledQuizWeeks.map((weekNum) => {
                                   const quiz = getAutoWeeklyQuiz(weekNum);
-                                  const solvedSub = findUserAutoQuizSubmission(
+                                  const qState = getUserAutoQuizState(
                                     userSubmissions,
                                     user.id,
                                     weekNum,
@@ -830,17 +859,17 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                                           {quiz.titleAr}
                                         </span>
                                         <span className="rounded-full bg-gold-warm/20 px-2 py-0.5 text-[10px] font-bold text-midnight">
-                                          {quiz.totalItems} سؤال • {quiz.maxPoints} نقطة
+                                          50 اختيار + 50 ص/خ • 45 دقيقة
                                         </span>
                                       </div>
                                       <p className="text-[11px] text-ink-muted">{quiz.subtitleAr}</p>
 
-                                      {solvedSub ? (
+                                      {qState.isApproved ? (
                                         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                                           <span className="inline-flex items-center gap-1 rounded-full bg-status-approvedBg px-2.5 py-1 text-[11px] font-extrabold text-status-approved">
                                             <CheckCircle2 className="h-3.5 w-3.5" />
                                             <span>
-                                              تم الحل والاعتماد: {solvedSub.points} / {quiz.maxPoints} نقطة
+                                              تم الاعتماد: {qState.bestPoints ?? 0} / {quiz.maxPoints} نقطة
                                             </span>
                                           </span>
                                           <button
@@ -848,7 +877,6 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                                             onClick={() =>
                                               setActiveAutoQuiz({
                                                 weekNumber: weekNum,
-                                                completedPoints: solvedSub.points,
                                                 taskId: task.id,
                                               })
                                             }
@@ -859,25 +887,58 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                                           </button>
                                         </div>
                                       ) : (
-                                        <button
-                                          type="button"
-                                          disabled={isAfterEnd}
-                                          onClick={() =>
-                                            setActiveAutoQuiz({
-                                              weekNumber: weekNum,
-                                              completedPoints: null,
-                                              taskId: task.id,
-                                            })
-                                          }
-                                          className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-burgundy px-3 text-xs font-bold text-white shadow-xs transition hover:opacity-95 active:scale-[0.98] disabled:opacity-50"
-                                        >
-                                          <ClipboardCheck className="h-4 w-4 text-gold-bright" />
-                                          <span>
-                                            {isAfterEnd
-                                              ? 'انتهت فترة التحدي'
-                                              : `ابدأ ${quiz.titleAr} الآن (${quiz.totalItems} سؤال • تصحيح فوري)`}
-                                          </span>
-                                        </button>
+                                        <div className="space-y-1.5 pt-0.5">
+                                          {qState.isPending && (
+                                            <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-status-pendingBg/80 px-2.5 py-1.5 text-[11px] font-extrabold text-status-pending">
+                                              <span className="inline-flex items-center gap-1">
+                                                <Hourglass className="h-3.5 w-3.5" />
+                                                <span>
+                                                  بانتظار اعتماد الأدمن • أعلى درجة: {qState.bestPoints ?? 0} / {quiz.maxPoints}
+                                                </span>
+                                              </span>
+                                              <span>
+                                                المحاولات: {qState.attemptsUsed}/{MAX_QUIZ_ATTEMPTS}
+                                              </span>
+                                            </div>
+                                          )}
+
+                                          {qState.canAttempt ? (
+                                            <button
+                                              type="button"
+                                              disabled={isAfterEnd}
+                                              onClick={() =>
+                                                setActiveAutoQuiz({
+                                                  weekNumber: weekNum,
+                                                  taskId: task.id,
+                                                })
+                                              }
+                                              className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-burgundy px-3 text-xs font-bold text-white shadow-xs transition hover:opacity-95 active:scale-[0.98] disabled:opacity-50"
+                                            >
+                                              <ClipboardCheck className="h-4 w-4 text-gold-bright" />
+                                              <span>
+                                                {isAfterEnd
+                                                  ? 'انتهت فترة التحدي'
+                                                  : qState.attemptsUsed > 0
+                                                    ? `محاولة إضافية لتحسين الدرجة (متبقي ${qState.remainingAttempts} من ${MAX_QUIZ_ATTEMPTS})`
+                                                    : `ابدأ ${quiz.titleAr} (45 دقيقة • ${MAX_QUIZ_ATTEMPTS} محاولات)`}
+                                              </span>
+                                            </button>
+                                          ) : (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setActiveAutoQuiz({
+                                                  weekNumber: weekNum,
+                                                  taskId: task.id,
+                                                })
+                                              }
+                                              className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-midnight/25 bg-parchment/50 px-3 text-xs font-bold text-midnight transition hover:bg-midnight hover:text-white"
+                                            >
+                                              <Eye className="h-4 w-4" />
+                                              <span>مراجعة الإجابات (استُخدمت الـ {MAX_QUIZ_ATTEMPTS} محاولات)</span>
+                                            </button>
+                                          )}
+                                        </div>
                                       )}
                                     </div>
                                   );
@@ -897,7 +958,7 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                           <div className="flex items-center gap-1.5 rounded-xl bg-white px-3 py-2 border border-parchment-outline/70">
                             <Sparkles className="h-3.5 w-3.5 shrink-0 text-gold-warm" />
                             <span className="text-[11px] font-bold text-midnight">
-                              تصحيح وإضافة النقاط تلقائياً لرصيدك فور إنهاء المسابقة
+                              تُحتسب أعلى درجة من محاولاتك الـ 3 وتُضاف للرصيد بعد اعتماد الأدمن
                             </span>
                           </div>
                         ) : (

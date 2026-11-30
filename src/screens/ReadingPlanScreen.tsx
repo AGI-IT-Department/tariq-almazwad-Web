@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   BookMarked,
   BookOpen,
   CalendarDays,
   CheckCircle2,
   Eye,
   HelpCircle,
+  Hourglass,
   Lock,
   PlayCircle,
   Sparkles,
@@ -20,9 +22,10 @@ import {
   isQuizHighlightDay,
 } from '../lib/readingPlan';
 import {
-  findUserAutoQuizSubmission,
   getAutoWeeklyQuiz,
   getEnabledQuizWeeks,
+  getUserAutoQuizState,
+  MAX_QUIZ_ATTEMPTS,
 } from '../lib/autoContent';
 import { StatusBadge, TaskSubmissionSheet } from '../components/SharedUi';
 import { AutoWeeklyQuizModal } from '../components/AutoWeeklyQuizModal';
@@ -38,7 +41,8 @@ interface ReadingPlanScreenProps {
     correctCount: number,
     totalItems: number,
     earnedPoints: number,
-    preferredTaskId?: string
+    preferredTaskId?: string,
+    options?: { attemptNumber?: number; timedOut?: boolean }
   ) => Promise<boolean>;
   onFeedback?: (msg: string) => void;
 }
@@ -63,10 +67,7 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
   const [expandedWeek, setExpandedWeek] = useState<number>(activeWeekNum);
   const [selectedTaskForSheet, setSelectedTaskForSheet] = useState<ChallengeTask | null>(null);
   const [sheetInitialNote, setSheetInitialNote] = useState('');
-  const [activeAutoQuiz, setActiveAutoQuiz] = useState<{
-    weekNumber: number;
-    completedPoints: number | null;
-  } | null>(null);
+  const [activeAutoQuizWeek, setActiveAutoQuizWeek] = useState<number | null>(null);
 
   const incarnationTask = useMemo(
     () => allTasks.find((t) => t.id === 'task_incarnation_book' && t.isActive) ?? null,
@@ -89,8 +90,8 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
 
   const activeAutoQuizData = useMemo(() => getAutoWeeklyQuiz(activeWeekNum), [activeWeekNum]);
   const isActiveWeekQuizEnabled = enabledQuizWeeks.includes(activeWeekNum);
-  const activeWeekQuizSub = useMemo(
-    () => findUserAutoQuizSubmission(userSubmissions, userId, activeWeekNum, today),
+  const activeWeekQuizState = useMemo(
+    () => getUserAutoQuizState(userSubmissions, userId, activeWeekNum, today),
     [userSubmissions, userId, activeWeekNum, today]
   );
 
@@ -112,21 +113,22 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
         />
       )}
 
-      {activeAutoQuiz && (
+      {activeAutoQuizWeek !== null && (
         <AutoWeeklyQuizModal
-          quiz={getAutoWeeklyQuiz(activeAutoQuiz.weekNumber)}
+          quiz={getAutoWeeklyQuiz(activeAutoQuizWeek)}
           userId={userId}
-          completedPoints={activeAutoQuiz.completedPoints}
-          onSubmitResult={(weekNumber, correctCount, totalItems, earnedPoints) =>
+          quizState={getUserAutoQuizState(userSubmissions, userId, activeAutoQuizWeek, today)}
+          onSubmitResult={(weekNumber, correctCount, totalItems, earnedPoints, options) =>
             onSubmitAutoQuiz(
               weekNumber,
               correctCount,
               totalItems,
               earnedPoints,
-              'task_weekly_exam_incarnation'
+              'task_weekly_exam_incarnation',
+              options
             )
           }
-          onClose={() => setActiveAutoQuiz(null)}
+          onClose={() => setActiveAutoQuizWeek(null)}
         />
       )}
 
@@ -252,7 +254,7 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
           </div>
 
           {/* Automatic Weekly Quiz Card */}
-          <div className="rounded-2xl border border-burgundy/35 bg-burgundy/8 p-3.5">
+          <div className="rounded-2xl border border-burgundy/35 bg-burgundy/8 p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-burgundy">
                 <Trophy className="h-4 w-4 shrink-0" />
@@ -261,31 +263,38 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
                 </p>
               </div>
               <span className="rounded-full bg-burgundy px-2.5 py-0.5 text-[11px] font-bold text-white">
-                {activeAutoQuizData.totalItems} سؤال • {activeAutoQuizData.maxPoints} نقطة
+                50 اختيار + 50 ص/خ • 45 د
               </span>
             </div>
 
-            <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">
-              {activeAutoQuizData.subtitleAr} — تصحيح تلقائي فوري وإضافة النقاط مباشرة لرصيدك (2 نقطة لكل سؤال).
+            <p className="text-xs leading-relaxed text-ink-muted">
+              {activeAutoQuizData.subtitleAr} — 100 سؤال (200 نقطة) • تايمر 45 دقيقة • حتى {MAX_QUIZ_ATTEMPTS} محاولات وتُحتسب أعلى درجة بعد اعتماد الأدمن.
             </p>
 
-            <div className="mt-3">
-              {activeWeekQuizSub ? (
+            {isActiveWeekQuizEnabled && !activeWeekQuizState.isApproved && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50/90 p-2.5 text-[11px] leading-relaxed text-amber-950 space-y-1">
+                <div className="flex items-center gap-1.5 font-extrabold text-amber-900">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-700" />
+                  <span>تنبيه قبل الدخول:</span>
+                </div>
+                <p>
+                  ممنوع عمل Refresh أثناء الحل، ويُفضّل الفتح من لابتوب أو كمبيوتر. الامتحان مفتوح (الإنجيل والكتاب من خارج الجهاز) والوقت 45 دقيقة فقط.
+                </p>
+              </div>
+            )}
+
+            <div>
+              {activeWeekQuizState.isApproved ? (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1 rounded-full bg-status-approvedBg px-3 py-1 text-xs font-extrabold text-status-approved">
                     <CheckCircle2 className="h-4 w-4" />
                     <span>
-                      تم الحل والاعتماد: {activeWeekQuizSub.points} / {activeAutoQuizData.maxPoints} نقطة
+                      تم الاعتماد: {activeWeekQuizState.bestPoints ?? 0} / {activeAutoQuizData.maxPoints} نقطة
                     </span>
                   </span>
                   <button
                     type="button"
-                    onClick={() =>
-                      setActiveAutoQuiz({
-                        weekNumber: activeWeekNum,
-                        completedPoints: activeWeekQuizSub.points,
-                      })
-                    }
+                    onClick={() => setActiveAutoQuizWeek(activeWeekNum)}
                     className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-midnight/25 bg-white px-3.5 text-xs font-bold text-midnight hover:bg-midnight hover:text-white"
                   >
                     <Eye className="h-4 w-4" />
@@ -293,24 +302,47 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
                   </button>
                 </div>
               ) : isActiveWeekQuizEnabled ? (
-                <button
-                  type="button"
-                  disabled={isAfterEnd}
-                  onClick={() =>
-                    setActiveAutoQuiz({
-                      weekNumber: activeWeekNum,
-                      completedPoints: null,
-                    })
-                  }
-                  className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-burgundy px-3 text-xs font-bold text-white shadow-sm transition hover:opacity-95 disabled:opacity-50"
-                >
-                  <PlayCircle className="h-4 w-4 text-gold-bright" />
-                  <span>
-                    {isAfterEnd
-                      ? 'انتهت فترة التحدي'
-                      : `ابدأ ${activeAutoQuizData.titleAr} (${activeAutoQuizData.totalItems} سؤال • تصحيح فوري)`}
-                  </span>
-                </button>
+                <div className="space-y-2">
+                  {activeWeekQuizState.isPending && (
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl bg-status-pendingBg px-3 py-1.5 text-[11px] font-extrabold text-status-pending">
+                      <span className="inline-flex items-center gap-1">
+                        <Hourglass className="h-3.5 w-3.5" />
+                        <span>
+                          بانتظار اعتماد الأدمن • أعلى درجة: {activeWeekQuizState.bestPoints ?? 0} / {activeAutoQuizData.maxPoints}
+                        </span>
+                      </span>
+                      <span>
+                        المحاولات: {activeWeekQuizState.attemptsUsed}/{MAX_QUIZ_ATTEMPTS}
+                      </span>
+                    </div>
+                  )}
+                  {activeWeekQuizState.canAttempt ? (
+                    <button
+                      type="button"
+                      disabled={isAfterEnd}
+                      onClick={() => setActiveAutoQuizWeek(activeWeekNum)}
+                      className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-burgundy px-3 text-xs font-bold text-white shadow-sm transition hover:opacity-95 disabled:opacity-50"
+                    >
+                      <PlayCircle className="h-4 w-4 text-gold-bright" />
+                      <span>
+                        {isAfterEnd
+                          ? 'انتهت فترة التحدي'
+                          : activeWeekQuizState.attemptsUsed > 0
+                            ? `محاولة إضافية لتحسين الدرجة (متبقي ${activeWeekQuizState.remainingAttempts} من ${MAX_QUIZ_ATTEMPTS})`
+                            : `ابدأ ${activeAutoQuizData.titleAr} (45 دقيقة • ${MAX_QUIZ_ATTEMPTS} محاولات)`}
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setActiveAutoQuizWeek(activeWeekNum)}
+                      className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-midnight/25 bg-white px-3.5 text-xs font-bold text-midnight hover:bg-midnight hover:text-white"
+                    >
+                      <Eye className="h-4 w-4" />
+                      <span>مراجعة الإجابات (استُخدمت الـ {MAX_QUIZ_ATTEMPTS} محاولات)</span>
+                    </button>
+                  )}
+                </div>
               ) : (
                 <div className="flex items-center gap-2 rounded-xl border border-parchment-outline bg-white/85 px-3 py-2 text-xs font-semibold text-ink-muted">
                   <Lock className="h-4 w-4 shrink-0 text-gold-warm" />
@@ -333,7 +365,7 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
           const isOpen = expandedWeek === week.weekNumber;
           const weekQuiz = getAutoWeeklyQuiz(week.weekNumber);
           const isWeekQuizEnabled = enabledQuizWeeks.includes(week.weekNumber);
-          const weekQuizSub = findUserAutoQuizSubmission(
+          const weekQuizState = getUserAutoQuizState(
             userSubmissions,
             userId,
             week.weekNumber,
@@ -372,9 +404,13 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
                           الأسبوع الحالي
                         </span>
                       )}
-                      {weekQuizSub ? (
+                      {weekQuizState.isApproved ? (
                         <span className="rounded-full bg-status-approvedBg px-2 py-0.5 text-[10px] font-bold text-status-approved">
-                          تم حل المسابقة ({weekQuizSub.points}/200) ✓
+                          معتمدة ({weekQuizState.bestPoints ?? 0}/200) ✓
+                        </span>
+                      ) : weekQuizState.isPending ? (
+                        <span className="rounded-full bg-status-pendingBg px-2 py-0.5 text-[10px] font-bold text-status-pending">
+                          قيد الاعتماد ({weekQuizState.bestPoints ?? 0}/200) ⏳
                         </span>
                       ) : isWeekQuizEnabled ? (
                         <span className="rounded-full bg-burgundy/12 px-2 py-0.5 text-[10px] font-bold text-burgundy">
@@ -413,27 +449,22 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
                     <div>
                       <span className="font-bold text-burgundy">{week.quizTitleAr}: </span>
                       <span className="font-semibold text-ink-deep">
-                        {week.quizDateAr} ({weekQuiz.totalItems} سؤال • {weekQuiz.maxPoints} نقطة)
+                        {week.quizDateAr} (50 اختيار + 50 ص/خ • 45 دقيقة • {weekQuiz.maxPoints} نقطة)
                       </span>
                     </div>
                   </div>
 
-                  {weekQuizSub ? (
+                  {weekQuizState.isApproved ? (
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <span className="inline-flex items-center gap-1 rounded-full bg-status-approvedBg px-2.5 py-1 text-[11px] font-bold text-status-approved">
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         <span>
-                          نتيجتك المعتمدة: {weekQuizSub.points} / {weekQuiz.maxPoints} نقطة
+                          نتيجتك المعتمدة: {weekQuizState.bestPoints ?? 0} / {weekQuiz.maxPoints} نقطة
                         </span>
                       </span>
                       <button
                         type="button"
-                        onClick={() =>
-                          setActiveAutoQuiz({
-                            weekNumber: week.weekNumber,
-                            completedPoints: weekQuizSub.points,
-                          })
-                        }
+                        onClick={() => setActiveAutoQuizWeek(week.weekNumber)}
                         className="inline-flex h-9 items-center gap-1 rounded-xl border border-midnight/25 bg-white px-3 text-[11px] font-bold text-midnight hover:bg-midnight hover:text-white"
                       >
                         <Eye className="h-3.5 w-3.5" />
@@ -441,20 +472,42 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
                       </button>
                     </div>
                   ) : isWeekQuizEnabled ? (
-                    <button
-                      type="button"
-                      disabled={isAfterEnd}
-                      onClick={() =>
-                        setActiveAutoQuiz({
-                          weekNumber: week.weekNumber,
-                          completedPoints: null,
-                        })
-                      }
-                      className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-burgundy px-3 text-xs font-bold text-white shadow-xs transition hover:opacity-95 disabled:opacity-50"
-                    >
-                      <PlayCircle className="h-4 w-4 text-gold-bright" />
-                      <span>ابدأ {weekQuiz.titleAr} الآن ({weekQuiz.totalItems} سؤال)</span>
-                    </button>
+                    <div className="space-y-2 pt-1">
+                      {weekQuizState.isPending && (
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl bg-status-pendingBg px-2.5 py-1.5 text-[11px] font-bold text-status-pending">
+                          <span>
+                            قيد اعتماد الأدمن • الأعلى: {weekQuizState.bestPoints ?? 0}/{weekQuiz.maxPoints}
+                          </span>
+                          <span>
+                            المحاولات: {weekQuizState.attemptsUsed}/{MAX_QUIZ_ATTEMPTS}
+                          </span>
+                        </div>
+                      )}
+                      {weekQuizState.canAttempt ? (
+                        <button
+                          type="button"
+                          disabled={isAfterEnd}
+                          onClick={() => setActiveAutoQuizWeek(week.weekNumber)}
+                          className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-burgundy px-3 text-xs font-bold text-white shadow-xs transition hover:opacity-95 disabled:opacity-50"
+                        >
+                          <PlayCircle className="h-4 w-4 text-gold-bright" />
+                          <span>
+                            {weekQuizState.attemptsUsed > 0
+                              ? `محاولة إضافية (متبقي ${weekQuizState.remainingAttempts} من ${MAX_QUIZ_ATTEMPTS})`
+                              : `ابدأ ${weekQuiz.titleAr} (45 دقيقة • ${MAX_QUIZ_ATTEMPTS} محاولات)`}
+                          </span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setActiveAutoQuizWeek(week.weekNumber)}
+                          className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-midnight/25 bg-white px-3 text-xs font-bold text-midnight hover:bg-midnight hover:text-white"
+                        >
+                          <Eye className="h-4 w-4" />
+                          <span>مراجعة الإجابات (استُخدمت الـ {MAX_QUIZ_ATTEMPTS} محاولات)</span>
+                        </button>
+                      )}
+                    </div>
                   ) : (
                     <div className="flex items-center gap-1.5 text-[11px] font-semibold text-ink-muted">
                       <Lock className="h-3.5 w-3.5 text-gold-warm" />

@@ -256,11 +256,22 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
         correctCount: Int,
         totalItems: Int,
         earnedPoints: Int,
+        attemptNumber: Int = 1,
+        timedOut: Boolean = false,
         preferredTaskId: String = "task_weekly_exam_incarnation",
         onComplete: (Boolean) -> Unit = {}
     ) {
         val user = uiState.value.activeUser ?: return
         val quiz = AutoContentBank.getAutoWeeklyQuiz(appContext, weekNumber)
+        val today = FastDate.today()
+        val updatedAttempt = AutoContentBank.recordAttemptScore(
+            context = appContext,
+            userId = user.id,
+            weekNumber = weekNumber,
+            earnedPoints = earnedPoints,
+            attemptNumber = attemptNumber,
+            today = today
+        )
         viewModelScope.launch {
             val result = repository.submitAutoQuizResult(
                 user = user,
@@ -270,8 +281,11 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
                 totalItems = totalItems,
                 earnedPoints = earnedPoints,
                 maxPoints = quiz.maxPoints,
+                attemptNumber = attemptNumber,
+                timedOut = timedOut,
+                localScores = updatedAttempt.scores,
                 preferredTaskId = preferredTaskId,
-                date = FastDate.today()
+                date = today
             )
             result.onSuccess { msg ->
                 AutoContentBank.clearDraft(appContext, user.id, weekNumber)

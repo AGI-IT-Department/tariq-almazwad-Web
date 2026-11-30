@@ -7,6 +7,9 @@ import quizWeek5Raw from '../data/quiz_week_5.json';
 import type { AppConfig, FastDate, TaskSubmission } from '../types';
 import { compareFastDate, daysBetween, FastCalendar, todayFastDate } from './fastCalendar';
 
+export const QUIZ_DURATION_SECONDS = 45 * 60;
+export const MAX_QUIZ_ATTEMPTS = 3;
+
 export interface DailyDevotion {
   dayNumber: number;
   chapterLabel: string;
@@ -55,7 +58,6 @@ export interface AutoWeeklyQuiz {
 export interface AutoQuizDraft {
   mcqAnswers: Record<string, number>;
   tfAnswers: Record<string, boolean>;
-  /** Keyed as `${groupId}:${leftIdx}` -> matched rightIdx (index into original group.pairs) */
   matchAnswers: Record<string, number>;
   updatedAt: number;
 }
@@ -73,6 +75,25 @@ export interface AutoQuizGradeResult {
   earnedPoints: number;
   maxPoints: number;
   percent: number;
+}
+
+export interface AutoQuizAttemptRecord {
+  attemptsUsed: number;
+  scores: number[];
+  bestPoints: number;
+  lastSubmittedAt?: number;
+}
+
+export interface UserAutoQuizState {
+  submission: TaskSubmission | undefined;
+  attemptsUsed: number;
+  remainingAttempts: number;
+  bestPoints: number | null;
+  scores: number[];
+  isApproved: boolean;
+  isPending: boolean;
+  canAttempt: boolean;
+  canReviewAnswers: boolean;
 }
 
 export const DEFAULT_ENABLED_QUIZ_WEEKS: number[] = [1];
@@ -94,8 +115,6 @@ function utcEpochDay(date: FastDate): number {
 /**
  * Returns today's automatic Bible verse (from the official daily syllabus) +
  * Coptic Orthodox Church Father quote aligned with Nativity Fast & the Incarnation.
- * Works immediately every day: exact syllabus day 1..37 during Nov 30 – Jan 5,
- * and deterministic daily rotation before/after so today's verse refreshes daily right now.
  */
 export function getTodayAutoDevotion(today: FastDate = todayFastDate()): DailyDevotion {
   const count = DAILY_DEVOTIONS.length;
@@ -169,6 +188,10 @@ export function autoQuizPeriodKey(weekNumber: number, today: FastDate = todayFas
   return FastCalendar.isTrialMode(today) ? `TRIAL_QUIZ_WEEK_${safe}` : `QUIZ_WEEK_${safe}`;
 }
 
+/**
+ * Finds the participant's active quiz submission for a given week (approved or pending).
+ * Prefers an approved record if multiple exist.
+ */
 export function findUserAutoQuizSubmission(
   submissions: TaskSubmission[],
   userId: string,
@@ -176,38 +199,181 @@ export function findUserAutoQuizSubmission(
   today: FastDate = todayFastDate()
 ): TaskSubmission | undefined {
   const key = autoQuizPeriodKey(weekNumber, today);
-  return submissions.find(
+  const matching = submissions.filter(
     (s) =>
       s.userId === userId &&
       s.periodKey === key &&
-      s.status === 'approved'
+      (s.status === 'approved' || s.status === 'pending')
   );
+  return matching.find((s) => s.status === 'approved') ?? matching[0];
+}
+
+export function parseQuizAttemptsFromNote(note?: string): { attemptsUsed: number; scores: number[] } {
+  if (!note) return { attemptsUsed: 0, scores: [] };
+  let attemptsUsed = 0;
+  const scores: number[] = [];
+
+  const attemptMatch = note.match(/المحاولة\s*(\d+)\s*\/\s*\d+/);
+  if (attemptMatch) {
+    attemptsUsed = Math.min(MAX_QUIZ_ATTEMPTS, Math.max(0, Number(attemptMatch[1]) || 0));
+  }
+
+  const scoresMatch = note.match(/المحاولات\s*:\s*\[([^\]]+)\]/);
+  if (scoresMatch) {
+    const parts = scoresMatch[1]
+      .split(/[،,]/)
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isFinite(n) && n >= 0);
+    scores.push(...parts);
+  }
+
+  return {
+    attemptsUsed: Math.max(attemptsUsed, scores.length),
+    scores,
+  };
+}
+
+function attemptsStorageKey(userId: string, weekNumber: number, today: FastDate = todayFastDate()): string {
+  return `tariq_auto_quiz_attempts_v2_${userId}_${autoQuizPeriodKey(weekNumber, today)}`;
+}
+
+export function loadAutoQuizAttempts(
+  userId: string,
+  weekNumber: number,
+  today: FastDate = todayFastDate()
+): AutoQuizAttemptRecord {
+  try {
+    const raw = localStorage.getItem(attemptsStorageKey(userId, weekNumber, today));
+    if (!raw) return { attemptsUsed: 0, scores: [], bestPoints: 0 };
+    const parsed = JSON.parse(raw) as Partial<AutoQuizAttemptRecord>;
+    const scores = Array.isArray(parsed.scores)
+      ? parsed.scores.filter((n): n is number => typeof n === 'number' && Number.isFinite(n))
+      : [];
+    const attemptsUsed = Math.min(
+      MAX_QUIZ_ATTEMPTS,
+      Math.max(typeof parsed.attemptsUsed === 'number' ? parsed.attemptsUsed : 0, scores.length)
+    );
+    const bestPoints =
+      typeof parsed.bestPoints === 'number' && Number.isFinite(parsed.bestPoints)
+        ? parsed.bestPoints
+        : scores.length > 0
+          ? Math.max(...scores)
+          : 0;
+    return {
+      attemptsUsed,
+      scores,
+      bestPoints,
+      lastSubmittedAt: parsed.lastSubmittedAt,
+    };
+  } catch {
+    return { attemptsUsed: 0, scores: [], bestPoints: 0 };
+  }
+}
+
+function saveAutoQuizAttempts(
+  userId: string,
+  weekNumber: number,
+  record: AutoQuizAttemptRecord,
+  today: FastDate = todayFastDate()
+): void {
+  try {
+    localStorage.setItem(attemptsStorageKey(userId, weekNumber, today), JSON.stringify(record));
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 /**
- * Deterministic shuffle of indices 0..length-1 seeded by group id,
- * so the right column of matching questions is scrambled consistently across renders.
+ * Increments attemptsUsed immediately when the participant starts an attempt,
+ * ensuring refreshes or early exits still count against the 3-attempt cap.
  */
-export function getShuffledRightIndices(groupId: string, length: number): number[] {
-  const indices = Array.from({ length }, (_, i) => i);
-  let seed = 2166136261;
-  for (let i = 0; i < groupId.length; i++) {
-    seed ^= groupId.charCodeAt(i);
-    seed = Math.imul(seed, 16777619);
-  }
-  const nextRand = () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 4294967296;
+export function recordAutoQuizAttemptStart(
+  userId: string,
+  weekNumber: number,
+  today: FastDate = todayFastDate()
+): AutoQuizAttemptRecord {
+  const current = loadAutoQuizAttempts(userId, weekNumber, today);
+  const next: AutoQuizAttemptRecord = {
+    ...current,
+    attemptsUsed: Math.min(MAX_QUIZ_ATTEMPTS, current.attemptsUsed + 1),
   };
-  for (let i = indices.length - 1; i > 0; i--) {
-    const j = Math.floor(nextRand() * (i + 1));
-    [indices[i], indices[j]] = [indices[j], indices[i]];
-  }
-  // Ensure it's not identical to identity order when length >= 2
-  if (length >= 2 && indices.every((v, idx) => v === idx)) {
-    [indices[0], indices[1]] = [indices[1], indices[0]];
-  }
-  return indices;
+  saveAutoQuizAttempts(userId, weekNumber, next, today);
+  return next;
+}
+
+export function recordAutoQuizAttemptScore(
+  userId: string,
+  weekNumber: number,
+  earnedPoints: number,
+  attemptNumber?: number,
+  today: FastDate = todayFastDate()
+): AutoQuizAttemptRecord {
+  const current = loadAutoQuizAttempts(userId, weekNumber, today);
+  const nextScores = [...current.scores, earnedPoints].slice(0, MAX_QUIZ_ATTEMPTS);
+  const nextAttemptsUsed = Math.min(
+    MAX_QUIZ_ATTEMPTS,
+    Math.max(current.attemptsUsed, attemptNumber ?? 0, nextScores.length)
+  );
+  const nextBest = Math.max(current.bestPoints, earnedPoints, ...(nextScores.length ? nextScores : [0]));
+  const next: AutoQuizAttemptRecord = {
+    attemptsUsed: nextAttemptsUsed,
+    scores: nextScores,
+    bestPoints: nextBest,
+    lastSubmittedAt: Date.now(),
+  };
+  saveAutoQuizAttempts(userId, weekNumber, next, today);
+  return next;
+}
+
+export function getUserAutoQuizState(
+  submissions: TaskSubmission[],
+  userId: string,
+  weekNumber: number,
+  today: FastDate = todayFastDate()
+): UserAutoQuizState {
+  const submission = findUserAutoQuizSubmission(submissions, userId, weekNumber, today);
+  const local = loadAutoQuizAttempts(userId, weekNumber, today);
+  const noteParsed = parseQuizAttemptsFromNote(submission?.note);
+
+  const attemptsUsed = Math.min(
+    MAX_QUIZ_ATTEMPTS,
+    Math.max(local.attemptsUsed, noteParsed.attemptsUsed, submission ? 1 : 0)
+  );
+
+  const mergedScores =
+    noteParsed.scores.length >= local.scores.length ? noteParsed.scores : local.scores;
+
+  const isApproved = submission?.status === 'approved';
+  const isPending = submission?.status === 'pending';
+  const remainingAttempts = isApproved ? 0 : Math.max(0, MAX_QUIZ_ATTEMPTS - attemptsUsed);
+
+  const bestPoints = submission
+    ? Math.max(submission.points, local.bestPoints)
+    : local.scores.length > 0
+      ? local.bestPoints
+      : null;
+
+  const canAttempt = !isApproved && remainingAttempts > 0;
+  const canReviewAnswers = isApproved || (attemptsUsed >= MAX_QUIZ_ATTEMPTS && Boolean(submission));
+
+  return {
+    submission,
+    attemptsUsed,
+    remainingAttempts,
+    bestPoints,
+    scores: mergedScores,
+    isApproved,
+    isPending,
+    canAttempt,
+    canReviewAnswers,
+  };
+}
+
+export function formatQuizCountdown(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 export function gradeAutoQuiz(quiz: AutoWeeklyQuiz, draft: AutoQuizDraft): AutoQuizGradeResult {
@@ -230,22 +396,8 @@ export function gradeAutoQuiz(quiz: AutoWeeklyQuiz, draft: AutoQuizDraft): AutoQ
     }
   }
 
-  let matchCorrect = 0;
-  let matchTotal = 0;
-  for (const group of quiz.match) {
-    group.pairs.forEach((_, leftIdx) => {
-      matchTotal++;
-      const key = `${group.id}:${leftIdx}`;
-      const pickedRightIdx = draft.matchAnswers[key];
-      if (typeof pickedRightIdx === 'number') {
-        answeredCount++;
-        if (pickedRightIdx === leftIdx) matchCorrect++;
-      }
-    });
-  }
-
-  const totalItems = quiz.mcq.length + quiz.tf.length + matchTotal;
-  const correctCount = mcqCorrect + tfCorrect + matchCorrect;
+  const totalItems = quiz.mcq.length + quiz.tf.length;
+  const correctCount = mcqCorrect + tfCorrect;
   const earnedPoints = correctCount * quiz.pointsPerItem;
   const maxPoints = totalItems * quiz.pointsPerItem;
   const percent = totalItems > 0 ? Math.round((correctCount / totalItems) * 100) : 0;
@@ -255,8 +407,8 @@ export function gradeAutoQuiz(quiz: AutoWeeklyQuiz, draft: AutoQuizDraft): AutoQ
     mcqTotal: quiz.mcq.length,
     tfCorrect,
     tfTotal: quiz.tf.length,
-    matchCorrect,
-    matchTotal,
+    matchCorrect: 0,
+    matchTotal: 0,
     correctCount,
     totalItems,
     answeredCount,
@@ -276,7 +428,7 @@ export function emptyAutoQuizDraft(): AutoQuizDraft {
 }
 
 function draftStorageKey(userId: string, weekNumber: number): string {
-  return `tariq_auto_quiz_draft_v1_${userId}_w${weekNumber}`;
+  return `tariq_auto_quiz_draft_v2_${userId}_w${weekNumber}`;
 }
 
 export function loadAutoQuizDraft(userId: string, weekNumber: number): AutoQuizDraft {
@@ -287,8 +439,7 @@ export function loadAutoQuizDraft(userId: string, weekNumber: number): AutoQuizD
     return {
       mcqAnswers: parsed.mcqAnswers && typeof parsed.mcqAnswers === 'object' ? parsed.mcqAnswers : {},
       tfAnswers: parsed.tfAnswers && typeof parsed.tfAnswers === 'object' ? parsed.tfAnswers : {},
-      matchAnswers:
-        parsed.matchAnswers && typeof parsed.matchAnswers === 'object' ? parsed.matchAnswers : {},
+      matchAnswers: {},
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
     };
   } catch {

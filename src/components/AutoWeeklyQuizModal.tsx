@@ -1,13 +1,21 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Award,
+  BookOpen,
   Check,
   CheckCircle2,
+  Clock,
   Eye,
   Filter,
   HelpCircle,
-  Link2,
+  Hourglass,
+  Laptop,
+  Play,
+  RefreshCw,
+  ShieldCheck,
   Sparkles,
+  Trophy,
   X,
   XCircle,
 } from 'lucide-react';
@@ -15,25 +23,31 @@ import {
   type AutoQuizDraft,
   type AutoQuizGradeResult,
   type AutoWeeklyQuiz,
+  type UserAutoQuizState,
   emptyAutoQuizDraft,
-  getShuffledRightIndices,
+  formatQuizCountdown,
   gradeAutoQuiz,
-  loadAutoQuizDraft,
+  MAX_QUIZ_ATTEMPTS,
+  QUIZ_DURATION_SECONDS,
+  recordAutoQuizAttemptStart,
   saveAutoQuizDraft,
 } from '../lib/autoContent';
 
-type QuizSectionTab = 'mcq' | 'tf' | 'match';
+type QuizSectionTab = 'mcq' | 'tf';
+type QuizPhase = 'briefing' | 'active' | 'submitted' | 'review';
 
 interface AutoWeeklyQuizModalProps {
   quiz: AutoWeeklyQuiz;
   userId: string;
   adminPreview?: boolean;
+  quizState?: UserAutoQuizState | null;
   completedPoints?: number | null;
   onSubmitResult?: (
     weekNumber: number,
     correctCount: number,
     totalItems: number,
-    earnedPoints: number
+    earnedPoints: number,
+    options?: { attemptNumber?: number; timedOut?: boolean }
   ) => Promise<boolean>;
   onClose: () => void;
 }
@@ -44,68 +58,140 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
   quiz,
   userId,
   adminPreview = false,
+  quizState = null,
   completedPoints = null,
   onSubmitResult,
   onClose,
 }) => {
-  const isReadOnly = adminPreview || completedPoints !== null;
+  const isApproved = Boolean(quizState?.isApproved || (!quizState && completedPoints !== null));
+  const initialAttemptsUsed = quizState?.attemptsUsed ?? (completedPoints !== null ? MAX_QUIZ_ATTEMPTS : 0);
+  const initialCanAttempt = !adminPreview && !isApproved && initialAttemptsUsed < MAX_QUIZ_ATTEMPTS;
+
+  const [phase, setPhase] = useState<QuizPhase>(() => {
+    if (adminPreview || !initialCanAttempt) return 'review';
+    return 'briefing';
+  });
+  const [acknowledgedRules, setAcknowledgedRules] = useState(false);
   const [section, setSection] = useState<QuizSectionTab>('mcq');
   const [onlyUnanswered, setOnlyUnanswered] = useState(false);
-  const [draft, setDraft] = useState<AutoQuizDraft>(() =>
-    isReadOnly ? emptyAutoQuizDraft() : loadAutoQuizDraft(userId, quiz.weekNumber)
-  );
-  const [activeMatchLeft, setActiveMatchLeft] = useState<Record<string, number | null>>({});
+  const [draft, setDraft] = useState<AutoQuizDraft>(() => emptyAutoQuizDraft());
+  const [currentAttemptNumber, setCurrentAttemptNumber] = useState<number>(initialAttemptsUsed);
+  const [endsAtMs, setEndsAtMs] = useState<number | null>(null);
+  const [remainingSeconds, setRemainingSeconds] = useState<number>(QUIZ_DURATION_SECONDS);
   const [submittedResult, setSubmittedResult] = useState<AutoQuizGradeResult | null>(null);
+  const [wasTimedOut, setWasTimedOut] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [confirmIncomplete, setConfirmIncomplete] = useState(false);
+  const [confirmEarlyExit, setConfirmEarlyExit] = useState(false);
 
-  const showAnswers = isReadOnly || submittedResult !== null;
+  const autoSubmitFiredRef = useRef(false);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
 
-  // Persist draft automatically as user answers
-  useEffect(() => {
-    if (!isReadOnly && submittedResult === null && userId) {
-      saveAutoQuizDraft(userId, quiz.weekNumber, draft);
-    }
-  }, [draft, isReadOnly, submittedResult, userId, quiz.weekNumber]);
+  const attemptsUsedAfterRun = Math.max(initialAttemptsUsed, currentAttemptNumber);
+  const remainingAfterRun = isApproved ? 0 : Math.max(0, MAX_QUIZ_ATTEMPTS - attemptsUsedAfterRun);
+  const canShowAnswers =
+    adminPreview ||
+    phase === 'review' ||
+    (phase === 'submitted' && (isApproved || remainingAfterRun === 0));
 
   const progress = useMemo(() => {
     const mcqAnswered = quiz.mcq.filter((q) => typeof draft.mcqAnswers[q.id] === 'number').length;
     const tfAnswered = quiz.tf.filter((q) => typeof draft.tfAnswers[q.id] === 'boolean').length;
-    let matchAnswered = 0;
-    let matchTotal = 0;
-    for (const g of quiz.match) {
-      g.pairs.forEach((_, idx) => {
-        matchTotal++;
-        if (typeof draft.matchAnswers[`${g.id}:${idx}`] === 'number') {
-          matchAnswered++;
-        }
-      });
-    }
-    const total = quiz.mcq.length + quiz.tf.length + matchTotal;
-    const answered = mcqAnswered + tfAnswered + matchAnswered;
+    const total = quiz.mcq.length + quiz.tf.length;
+    const answered = mcqAnswered + tfAnswered;
     return {
       mcqAnswered,
       mcqTotal: quiz.mcq.length,
       tfAnswered,
       tfTotal: quiz.tf.length,
-      matchAnswered,
-      matchTotal,
       answered,
       total,
       percent: total > 0 ? Math.round((answered / total) * 100) : 0,
     };
   }, [quiz, draft]);
 
-  const shuffledByGroup = useMemo(() => {
-    const map: Record<string, number[]> = {};
-    for (const g of quiz.match) {
-      map[g.id] = getShuffledRightIndices(g.id, g.pairs.length);
+  const finalizeSubmit = useCallback(
+    async (timedOut: boolean) => {
+      if (isSubmitting || !onSubmitResult) return;
+      setIsSubmitting(true);
+      setConfirmIncomplete(false);
+      setConfirmEarlyExit(false);
+      const result = gradeAutoQuiz(quiz, draftRef.current);
+      const ok = await onSubmitResult(
+        quiz.weekNumber,
+        result.correctCount,
+        result.totalItems,
+        result.earnedPoints,
+        { attemptNumber: currentAttemptNumber || 1, timedOut }
+      );
+      setIsSubmitting(false);
+      if (ok) {
+        setWasTimedOut(timedOut);
+        setSubmittedResult(result);
+        setPhase('submitted');
+        setEndsAtMs(null);
+      } else {
+        autoSubmitFiredRef.current = false;
+      }
+    },
+    [isSubmitting, onSubmitResult, quiz, currentAttemptNumber]
+  );
+
+  // Persist draft while active
+  useEffect(() => {
+    if (phase === 'active' && userId) {
+      saveAutoQuizDraft(userId, quiz.weekNumber, draft);
     }
-    return map;
-  }, [quiz]);
+  }, [draft, phase, userId, quiz.weekNumber]);
+
+  // Prevent accidental page refresh / tab close while exam timer is running
+  useEffect(() => {
+    if (phase !== 'active') return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue =
+        'تحذير: المسابقة قيد التشغيل الآن! تحديث الصفحة سيؤدي لإغلاق الامتحان واحتساب المحاولة.';
+      return e.returnValue;
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [phase]);
+
+  // 45-minute countdown timer based on real wall-clock deadline (resists background throttling)
+  useEffect(() => {
+    if (phase !== 'active' || !endsAtMs) return;
+    const tick = () => {
+      const secsLeft = Math.max(0, Math.ceil((endsAtMs - Date.now()) / 1000));
+      setRemainingSeconds(secsLeft);
+      if (secsLeft <= 0 && !autoSubmitFiredRef.current) {
+        autoSubmitFiredRef.current = true;
+        void finalizeSubmit(true);
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [phase, endsAtMs, finalizeSubmit]);
+
+  const handleStartExam = () => {
+    if (!acknowledgedRules) return;
+    const rec = recordAutoQuizAttemptStart(userId, quiz.weekNumber);
+    const nextAttempt = Math.min(MAX_QUIZ_ATTEMPTS, Math.max(rec.attemptsUsed, attemptsUsedAfterRun + 1));
+    autoSubmitFiredRef.current = false;
+    setCurrentAttemptNumber(nextAttempt);
+    setDraft(emptyAutoQuizDraft());
+    setSubmittedResult(null);
+    setWasTimedOut(false);
+    setSection('mcq');
+    setOnlyUnanswered(false);
+    setRemainingSeconds(QUIZ_DURATION_SECONDS);
+    setEndsAtMs(Date.now() + QUIZ_DURATION_SECONDS * 1000);
+    setPhase('active');
+  };
 
   const handleSelectMcq = (questionId: string, optionIdx: number) => {
-    if (showAnswers) return;
+    if (phase !== 'active') return;
     setDraft((prev) => ({
       ...prev,
       mcqAnswers: { ...prev.mcqAnswers, [questionId]: optionIdx },
@@ -114,7 +200,7 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
   };
 
   const handleSelectTf = (questionId: string, value: boolean) => {
-    if (showAnswers) return;
+    if (phase !== 'active') return;
     setDraft((prev) => ({
       ...prev,
       tfAnswers: { ...prev.tfAnswers, [questionId]: value },
@@ -122,80 +208,11 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
     }));
   };
 
-  const handleTapLeftMatch = (groupId: string, leftIdx: number) => {
-    if (showAnswers) return;
-    setActiveMatchLeft((prev) => ({
-      ...prev,
-      [groupId]: prev[groupId] === leftIdx ? null : leftIdx,
-    }));
-  };
-
-  const handleTapRightMatch = (groupId: string, originalRightIdx: number) => {
-    if (showAnswers) return;
-    const activeLeft = activeMatchLeft[groupId];
-    if (activeLeft === null || activeLeft === undefined) {
-      // Auto-select the first unmatched left item in this group
-      const group = quiz.match.find((g) => g.id === groupId);
-      if (!group) return;
-      const firstUnmatched = group.pairs.findIndex(
-        (_, idx) => typeof draft.matchAnswers[`${groupId}:${idx}`] !== 'number'
-      );
-      if (firstUnmatched < 0) return;
-      assignMatchPair(groupId, firstUnmatched, originalRightIdx);
-      return;
-    }
-    assignMatchPair(groupId, activeLeft, originalRightIdx);
-  };
-
-  const assignMatchPair = (groupId: string, leftIdx: number, originalRightIdx: number) => {
-    setDraft((prev) => {
-      const nextMatch = { ...prev.matchAnswers };
-      // Ensure 1-to-1 matching within the same group
-      for (const [k, v] of Object.entries(nextMatch)) {
-        if (k.startsWith(`${groupId}:`) && v === originalRightIdx) {
-          delete nextMatch[k];
-        }
-      }
-      nextMatch[`${groupId}:${leftIdx}`] = originalRightIdx;
-      return { ...prev, matchAnswers: nextMatch, updatedAt: Date.now() };
-    });
-
-    // Auto-advance active left item to next unmatched item in this group
-    const group = quiz.match.find((g) => g.id === groupId);
-    if (group) {
-      const nextUnmatched = group.pairs.findIndex(
-        (_, idx) => idx !== leftIdx && typeof draft.matchAnswers[`${groupId}:${idx}`] !== 'number'
-      );
-      setActiveMatchLeft((prev) => ({
-        ...prev,
-        [groupId]: nextUnmatched >= 0 ? nextUnmatched : null,
-      }));
-    }
-  };
-
-  const clearMatchLeft = (groupId: string, leftIdx: number) => {
-    if (showAnswers) return;
-    setDraft((prev) => {
-      const nextMatch = { ...prev.matchAnswers };
-      delete nextMatch[`${groupId}:${leftIdx}`];
-      return { ...prev, matchAnswers: nextMatch, updatedAt: Date.now() };
-    });
-  };
-
-  const finalizeSubmit = async () => {
-    if (isSubmitting || !onSubmitResult) return;
-    setIsSubmitting(true);
-    setConfirmIncomplete(false);
-    const result = gradeAutoQuiz(quiz, draft);
-    const ok = await onSubmitResult(
-      quiz.weekNumber,
-      result.correctCount,
-      result.totalItems,
-      result.earnedPoints
-    );
-    setIsSubmitting(false);
-    if (ok) {
-      setSubmittedResult(result);
+  const handleRequestClose = () => {
+    if (phase === 'active') {
+      setConfirmEarlyExit(true);
+    } else {
+      onClose();
     }
   };
 
@@ -203,25 +220,37 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
     if (progress.answered < progress.total) {
       setConfirmIncomplete(true);
     } else {
-      void finalizeSubmit();
+      void finalizeSubmit(false);
     }
   };
 
   const filteredMcq = useMemo(
     () =>
-      onlyUnanswered && !showAnswers
+      onlyUnanswered && phase === 'active'
         ? quiz.mcq.filter((q) => typeof draft.mcqAnswers[q.id] !== 'number')
         : quiz.mcq,
-    [quiz.mcq, onlyUnanswered, showAnswers, draft.mcqAnswers]
+    [quiz.mcq, onlyUnanswered, phase, draft.mcqAnswers]
   );
 
   const filteredTf = useMemo(
     () =>
-      onlyUnanswered && !showAnswers
+      onlyUnanswered && phase === 'active'
         ? quiz.tf.filter((q) => typeof draft.tfAnswers[q.id] !== 'boolean')
         : quiz.tf,
-    [quiz.tf, onlyUnanswered, showAnswers, draft.tfAnswers]
+    [quiz.tf, onlyUnanswered, phase, draft.tfAnswers]
   );
+
+  const bestScoreDisplay = useMemo(() => {
+    const prevBest = quizState?.bestPoints ?? completedPoints ?? 0;
+    return submittedResult ? Math.max(prevBest, submittedResult.earnedPoints) : prevBest;
+  }, [quizState?.bestPoints, completedPoints, submittedResult]);
+
+  const timerToneClass =
+    remainingSeconds <= 300
+      ? 'bg-rose-600 text-white border-rose-300 animate-pulse'
+      : remainingSeconds <= 600
+        ? 'bg-amber-500 text-[#10323F] border-amber-200'
+        : 'bg-[#C99B3B] text-[#10323F] border-[#F3DA9E]';
 
   return (
     <div
@@ -238,7 +267,7 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
               <div className="flex flex-wrap items-center gap-2 mb-1">
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#C99B3B]/25 border border-[#C99B3B]/45 px-2.5 py-0.5 text-[11px] font-bold text-[#F3DA9E]">
                   <Sparkles className="w-3 h-3" />
-                  {quiz.totalItems} سؤال • {quiz.maxPoints} نقطة ({quiz.pointsPerItem} نقطة/سؤال)
+                  50 اختيار + 50 صح وخطأ • {quiz.maxPoints} نقطة
                 </span>
                 {adminPreview && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-bold text-white">
@@ -246,138 +275,320 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
                     معاينة الخدام (الإجابات الصحيحة ظاهرة)
                   </span>
                 )}
-                {completedPoints !== null && !adminPreview && (
+                {phase === 'active' && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-bold text-white">
+                    المحاولة {currentAttemptNumber} من {MAX_QUIZ_ATTEMPTS}
+                  </span>
+                )}
+                {!adminPreview && phase === 'review' && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/25 border border-emerald-400/50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-100">
-                    <CheckCircle2 className="w-3 h-3" />
-                    نتيجتك المسجلة: {completedPoints} / {quiz.maxPoints} نقطة
+                    {isApproved ? <CheckCircle2 className="w-3 h-3" /> : <Hourglass className="w-3 h-3" />}
+                    {isApproved
+                      ? `معتمد: ${bestScoreDisplay} / ${quiz.maxPoints} نقطة`
+                      : `بانتظار اعتماد الأدمن • الأعلى: ${bestScoreDisplay} / ${quiz.maxPoints}`}
                   </span>
                 )}
               </div>
               <h2 className="text-lg font-extrabold text-white leading-snug">{quiz.titleAr}</h2>
               <p className="text-xs text-[#D3E5EC] mt-0.5 leading-relaxed">{quiz.subtitleAr}</p>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="إغلاق المسابقة"
-              className="w-10 h-10 rounded-2xl bg-white/15 hover:bg-white/25 flex items-center justify-center text-white shrink-0"
-            >
-              <X className="w-5 h-5" />
-            </button>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {phase === 'active' && (
+                <div
+                  data-testid="quiz_timer_badge"
+                  className={`flex items-center gap-1.5 rounded-2xl border px-3 py-2 font-mono text-sm font-black shadow-sm ${timerToneClass}`}
+                >
+                  <Clock className="w-4 h-4 shrink-0" />
+                  <span>{formatQuizCountdown(remainingSeconds)}</span>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={handleRequestClose}
+                aria-label="إغلاق المسابقة"
+                data-testid="quiz_close_button"
+                className="w-10 h-10 rounded-2xl bg-white/15 hover:bg-white/25 flex items-center justify-center text-white shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
           </div>
 
-          {/* Progress bar when active */}
-          {!isReadOnly && submittedResult === null && (
-            <div className="mt-3">
-              <div className="flex items-center justify-between text-xs text-[#E4F0F4] mb-1">
+          {/* Active exam anti-refresh warning + progress bar */}
+          {phase === 'active' && (
+            <div className="mt-2.5 space-y-2">
+              <div className="flex items-center gap-2 rounded-xl bg-amber-400/20 border border-amber-300/40 px-3 py-1.5 text-[11px] font-bold text-amber-100">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-300" />
                 <span>
-                  تمت الإجابة على{' '}
-                  <strong className="text-[#F3DA9E]">
-                    {progress.answered} / {progress.total}
-                  </strong>{' '}
-                  سؤال (يُحفظ تقدمك تلقائياً)
+                  لا تقم بعمل Refresh للصفحة أو إغلاق التطبيق — يُغلق الامتحان وتُرسل إجاباتك تلقائياً عند انتهاء الـ 45 دقيقة
                 </span>
-                <span className="font-bold text-[#F3DA9E]">{progress.percent}%</span>
               </div>
-              <div className="h-2 w-full rounded-full bg-white/15 overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-gradient-to-l from-[#E8BF63] to-[#C99B3B] transition-all duration-300"
-                  style={{ width: `${progress.percent}%` }}
-                />
+              <div>
+                <div className="flex items-center justify-between text-xs text-[#E4F0F4] mb-1">
+                  <span>
+                    تمت الإجابة على{' '}
+                    <strong className="text-[#F3DA9E]">
+                      {progress.answered} / {progress.total}
+                    </strong>{' '}
+                    سؤال
+                  </span>
+                  <span className="font-bold text-[#F3DA9E]">{progress.percent}%</span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-white/15 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-l from-[#E8BF63] to-[#C99B3B] transition-all duration-300"
+                    style={{ width: `${progress.percent}%` }}
+                  />
+                </div>
               </div>
             </div>
           )}
 
-          {/* Section tabs */}
-          <div className="mt-3 grid grid-cols-3 gap-2">
-            <button
-              type="button"
-              onClick={() => setSection('mcq')}
-              className={`rounded-xl py-2 px-2 text-xs font-extrabold transition ${
-                section === 'mcq'
-                  ? 'bg-[#C99B3B] text-[#10323F] shadow-sm'
-                  : 'bg-white/10 text-white hover:bg-white/20'
-              }`}
-            >
-              اختيار من متعدد ({isReadOnly ? quiz.mcq.length : `${progress.mcqAnswered}/${progress.mcqTotal}`})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSection('tf')}
-              className={`rounded-xl py-2 px-2 text-xs font-extrabold transition ${
-                section === 'tf'
-                  ? 'bg-[#C99B3B] text-[#10323F] shadow-sm'
-                  : 'bg-white/10 text-white hover:bg-white/20'
-              }`}
-            >
-              صح وخطأ ({isReadOnly ? quiz.tf.length : `${progress.tfAnswered}/${progress.tfTotal}`})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSection('match')}
-              className={`rounded-xl py-2 px-2 text-xs font-extrabold transition ${
-                section === 'match'
-                  ? 'bg-[#C99B3B] text-[#10323F] shadow-sm'
-                  : 'bg-white/10 text-white hover:bg-white/20'
-              }`}
-            >
-              توصيل ({isReadOnly ? progress.matchTotal : `${progress.matchAnswered}/${progress.matchTotal}`})
-            </button>
-          </div>
+          {/* 2 Section Tabs (MCQ + True/False ONLY) */}
+          {(phase === 'active' || canShowAnswers) && (
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setSection('mcq')}
+                data-testid="quiz_tab_mcq"
+                className={`rounded-xl py-2.5 px-3 text-xs font-extrabold transition min-h-[44px] ${
+                  section === 'mcq'
+                    ? 'bg-[#C99B3B] text-[#10323F] shadow-sm'
+                    : 'bg-white/10 text-white hover:bg-white/20'
+                }`}
+              >
+                اختيار من متعدد ({phase === 'active' ? `${progress.mcqAnswered}/${progress.mcqTotal}` : `${quiz.mcq.length} سؤال`})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSection('tf')}
+                data-testid="quiz_tab_tf"
+                className={`rounded-xl py-2.5 px-3 text-xs font-extrabold transition min-h-[44px] ${
+                  section === 'tf'
+                    ? 'bg-[#C99B3B] text-[#10323F] shadow-sm'
+                    : 'bg-white/10 text-white hover:bg-white/20'
+                }`}
+              >
+                صح وخطأ ({phase === 'active' ? `${progress.tfAnswered}/${progress.tfTotal}` : `${quiz.tf.length} سؤال`})
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
       {/* Scrollable Body */}
       <div className="flex-1 overflow-y-auto px-4 py-4">
         <div className="max-w-3xl mx-auto space-y-4 pb-24">
-          {/* Score Result Card right after auto-grading */}
-          {submittedResult && (
-            <div className="rounded-3xl bg-gradient-to-l from-[#10323F] to-[#1A4B5C] p-5 text-white shadow-lg border border-[#C99B3B]/40">
-              <div className="flex items-center gap-3 mb-3">
-                <div className="w-12 h-12 rounded-2xl bg-[#C99B3B]/25 border border-[#C99B3B] flex items-center justify-center text-[#F3DA9E] shrink-0">
-                  <Award className="w-7 h-7" />
+          {/* PHASE 1: PRE-EXAM BRIEFING & RULES */}
+          {phase === 'briefing' && (
+            <div className="space-y-4">
+              {/* Attempts & Best Score Status */}
+              <div className="rounded-3xl bg-gradient-to-l from-[#10323F] to-[#1A4B5C] p-5 text-white shadow-lg border border-[#C99B3B]/40">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div className="flex items-center gap-2">
+                    <Trophy className="w-5 h-5 text-[#F3DA9E]" />
+                    <h3 className="text-base font-extrabold">تعليمات هامة قبل بدء المسابقة</h3>
+                  </div>
+                  <span className="rounded-full bg-[#C99B3B] px-3 py-1 text-xs font-black text-[#10323F]">
+                    المحاولة القادمة: {attemptsUsedAfterRun + 1} من {MAX_QUIZ_ATTEMPTS}
+                  </span>
                 </div>
-                <div>
-                  <div className="text-xs font-bold text-[#F3DA9E]">
-                    تم التصحيح التلقائي وإضافة النقاط مباشرة لرصيدك ✅
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-2xl bg-white/10 p-2.5">
+                    <div className="text-[11px] text-[#D3E5EC]">عدد الأسئلة</div>
+                    <div className="text-sm font-black text-[#F3DA9E]">50 اختيار + 50 ص/خ</div>
                   </div>
-                  <div className="text-2xl font-black text-white">
-                    {submittedResult.earnedPoints} / {submittedResult.maxPoints} نقطة
+                  <div className="rounded-2xl bg-white/10 p-2.5">
+                    <div className="text-[11px] text-[#D3E5EC]">مدة المسابقة</div>
+                    <div className="text-sm font-black text-[#F3DA9E]">45 دقيقة فقط</div>
                   </div>
-                  <div className="text-xs text-[#D3E5EC]">
-                    {submittedResult.correctCount} إجابة صحيحة من {submittedResult.totalItems} سؤال (
-                    {submittedResult.percent}%)
+                  <div className="rounded-2xl bg-white/10 p-2.5">
+                    <div className="text-[11px] text-[#D3E5EC]">المحاولات المتبقية</div>
+                    <div className="text-sm font-black text-[#F3DA9E]">
+                      {remainingAfterRun} من {MAX_QUIZ_ATTEMPTS}
+                    </div>
                   </div>
                 </div>
+                {quizState?.bestPoints !== null && quizState?.bestPoints !== undefined && (
+                  <div className="mt-3 rounded-2xl bg-white/10 border border-[#F3DA9E]/35 px-3.5 py-2 text-xs font-bold text-[#F3DA9E] flex items-center justify-between gap-2">
+                    <span>أعلى درجة حققتها حتى الآن (بانتظار اعتماد الأدمن):</span>
+                    <span className="text-sm font-black text-white">
+                      {quizState.bestPoints} / {quiz.maxPoints} نقطة
+                    </span>
+                  </div>
+                )}
               </div>
-              <div className="grid grid-cols-3 gap-2 text-center">
-                <div className="rounded-xl bg-white/10 p-2">
-                  <div className="text-[11px] text-[#D3E5EC]">اختيار من متعدد</div>
-                  <div className="text-sm font-extrabold text-[#F3DA9E]">
-                    {submittedResult.mcqCorrect} / {submittedResult.mcqTotal}
+
+              {/* Detailed Warning Cards */}
+              <div className="rounded-3xl bg-white border border-[#E5DEC9] p-4 shadow-sm space-y-3">
+                <div className="flex items-start gap-3 rounded-2xl bg-rose-50 border border-rose-200 p-3.5">
+                  <RefreshCw className="w-5 h-5 text-rose-700 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-extrabold text-rose-900">
+                      تحذير مهم جداً: ممنوع عمل Refresh (تحديث للصفحة) أو إغلاق التطبيق
+                    </p>
+                    <p className="text-xs text-rose-800 leading-relaxed">
+                      أثناء حل المسابقة لا تقم بتحديث الصفحة أو الخروج من التطبيق حتى لا يُغلق الامتحان وتُحتسب المحاولة وتضطر للبدء من الأول.
+                    </p>
                   </div>
                 </div>
-                <div className="rounded-xl bg-white/10 p-2">
-                  <div className="text-[11px] text-[#D3E5EC]">صح وخطأ</div>
-                  <div className="text-sm font-extrabold text-[#F3DA9E]">
-                    {submittedResult.tfCorrect} / {submittedResult.tfTotal}
+
+                <div className="flex items-start gap-3 rounded-2xl bg-amber-50 border border-amber-200 p-3.5">
+                  <Clock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-extrabold text-amber-950">
+                      تايمر 45 دقيقة فقط من لحظة الضغط على «ابدأ»
+                    </p>
+                    <p className="text-xs text-amber-900 leading-relaxed">
+                      يبدأ العداد التنازلي فور ضغطك على زر البدء. لو لم تنتهِ خلال 45 دقيقة يُغلق الرابط وتُرسل إجاباتك التي أكملتها تلقائياً. حاول ضبط عامل السرعة والوقت جيداً!
+                    </p>
                   </div>
                 </div>
-                <div className="rounded-xl bg-white/10 p-2">
-                  <div className="text-[11px] text-[#D3E5EC]">التوصيل</div>
-                  <div className="text-sm font-extrabold text-[#F3DA9E]">
-                    {submittedResult.matchCorrect} / {submittedResult.matchTotal}
+
+                <div className="flex items-start gap-3 rounded-2xl bg-sky-50 border border-sky-200 p-3.5">
+                  <Laptop className="w-5 h-5 text-sky-800 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-extrabold text-sky-950">
+                      يُفضّل فتح المسابقة من رابط الويب على لابتوب أو كمبيوتر
+                    </p>
+                    <p className="text-xs text-sky-900 leading-relaxed">
+                      لضمان ثبات الاتصال وعدم فصل التطبيق أو إعادة تحميله تلقائياً أثناء الامتحان، يُنصح بفتح الرابط على لابتوب أو كمبيوتر.
+                    </p>
                   </div>
                 </div>
+
+                <div className="flex items-start gap-3 rounded-2xl bg-emerald-50 border border-emerald-200 p-3.5">
+                  <BookOpen className="w-5 h-5 text-emerald-800 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-extrabold text-emerald-950">
+                      امتحان كتاب مفتوح (Open Book) — من خارج الجهاز!
+                    </p>
+                    <p className="text-xs text-emerald-900 leading-relaxed">
+                      مسموح بالاستعانة بالكتاب المقدس وكتاب «في تجسد الكلمة» لكن <strong>من خارج الجهاز الذي تمتحن عليه</strong> (نسخة ورقية أو جهاز آخر) حتى لا يفصل الامتحان، مع الانتباه لسرعة الإجابة قبل انتهاء الـ 45 دقيقة.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-3 rounded-2xl bg-[#FAF6EC] border border-[#E5CF97] p-3.5">
+                  <ShieldCheck className="w-5 h-5 text-[#8A6114] shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-extrabold text-[#10323F]">
+                      حتى 3 محاولات — وتُحتسب أعلى درجة بعد اعتماد الأدمن
+                    </p>
+                    <p className="text-xs text-[#4A575E] leading-relaxed">
+                      متاح لكل مشارك المحاولة الأولى + محاولتان إضافيتان لمن دخل ولم يكمل أو فصل منه الجهاز. يتم تلقائياً حفظ <strong>أكبر عدد نقاط</strong> بين محاولاتك وتُضاف لرصيدك بعد اعتمادها من الأدمن.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Acknowledgment checkbox */}
+                <label className="flex items-start gap-3 rounded-2xl border-2 border-[#10323F]/20 bg-[#F9F6F0] p-3.5 cursor-pointer select-none min-h-[52px]">
+                  <input
+                    type="checkbox"
+                    checked={acknowledgedRules}
+                    onChange={(e) => setAcknowledgedRules(e.target.checked)}
+                    data-testid="quiz_rules_ack_checkbox"
+                    className="mt-0.5 h-5 w-5 accent-[#10323F] rounded shrink-0"
+                  />
+                  <span className="text-xs font-extrabold text-[#10323F] leading-relaxed">
+                    قرأت جميع التعليمات وأتعهد بعدم عمل Refresh أثناء الحل، وجاهز الآن لبدء عدّاد الـ 45 دقيقة.
+                  </span>
+                </label>
+
+                <button
+                  type="button"
+                  disabled={!acknowledgedRules}
+                  onClick={handleStartExam}
+                  data-testid="quiz_start_button"
+                  className="w-full rounded-2xl bg-gradient-to-l from-[#7A1E2C] to-[#9B2739] hover:opacity-95 disabled:opacity-45 text-white py-3.5 px-4 text-sm font-black shadow-md flex items-center justify-center gap-2 min-h-[52px] transition"
+                >
+                  <Play className="w-5 h-5 text-[#F3DA9E]" />
+                  <span>
+                    ابدأ {quiz.titleAr} الآن (تايمر 45 دقيقة • المحاولة {attemptsUsedAfterRun + 1} من {MAX_QUIZ_ATTEMPTS})
+                  </span>
+                </button>
               </div>
-              <p className="text-xs text-[#E4F0F4] mt-3">
-                يمكنك الآن مراجعة جميع إجاباتك والإجابات الصحيحة أدناه عبر التبويبات.
-              </p>
             </div>
           )}
 
-          {/* Unanswered filter toggle */}
-          {!showAnswers && section !== 'match' && (
+          {/* PHASE 3: SCORE RESULT CARD AFTER SUBMISSION */}
+          {phase === 'submitted' && submittedResult && (
+            <div className="space-y-4">
+              <div className="rounded-3xl bg-gradient-to-l from-[#10323F] to-[#1A4B5C] p-5 text-white shadow-lg border border-[#C99B3B]/40">
+                {wasTimedOut && (
+                  <div className="mb-3 rounded-2xl bg-amber-400/20 border border-amber-300/50 px-3.5 py-2 text-xs font-bold text-amber-100 flex items-center gap-2">
+                    <Clock className="w-4 h-4 shrink-0 text-amber-300" />
+                    <span>انتهى وقت الـ 45 دقيقة — تم إغلاق الامتحان وإرسال إجاباتك تلقائياً.</span>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-3 mb-3">
+                  <div className="w-12 h-12 rounded-2xl bg-[#C99B3B]/25 border border-[#C99B3B] flex items-center justify-center text-[#F3DA9E] shrink-0">
+                    <Award className="w-7 h-7" />
+                  </div>
+                  <div>
+                    <div className="inline-flex items-center gap-1 rounded-full bg-amber-400/25 px-2.5 py-0.5 text-[11px] font-bold text-[#F3DA9E] mb-1">
+                      <Hourglass className="w-3 h-3" />
+                      <span>تم إرسال النتيجة — بانتظار اعتماد الأدمن</span>
+                    </div>
+                    <div className="text-2xl font-black text-white">
+                      {submittedResult.earnedPoints} / {submittedResult.maxPoints} نقطة
+                    </div>
+                    <div className="text-xs text-[#D3E5EC]">
+                      {submittedResult.correctCount} إجابة صحيحة من {submittedResult.totalItems} سؤال ({submittedResult.percent}%) • المحاولة {attemptsUsedAfterRun} من {MAX_QUIZ_ATTEMPTS}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-xl bg-white/10 p-2.5">
+                    <div className="text-[11px] text-[#D3E5EC]">اختيار من متعدد</div>
+                    <div className="text-sm font-extrabold text-[#F3DA9E]">
+                      {submittedResult.mcqCorrect} / {submittedResult.mcqTotal}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-white/10 p-2.5">
+                    <div className="text-[11px] text-[#D3E5EC]">صح وخطأ</div>
+                    <div className="text-sm font-extrabold text-[#F3DA9E]">
+                      {submittedResult.tfCorrect} / {submittedResult.tfTotal}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#C99B3B]/25 border border-[#C99B3B]/50 p-2.5">
+                    <div className="text-[11px] text-[#F3DA9E]">أعلى نتيجة مسجلة</div>
+                    <div className="text-sm font-black text-white">
+                      {bestScoreDisplay} / {quiz.maxPoints}
+                    </div>
+                  </div>
+                </div>
+
+                <p className="text-xs text-[#E4F0F4] mt-3 leading-relaxed">
+                  {remainingAfterRun > 0
+                    ? `تُحتسب أعلى محاولة تلقائياً وتُضاف لرصيدك بعد اعتماد الأدمن. متبقي لك ${remainingAfterRun} محاولة إضافية إن أردت تحسين درجتك (تظهر الإجابات الصحيحة بعد استنفاد المحاولات أو بعد اعتماد الأدمن).`
+                    : 'استنفدت جميع المحاولات (3/3) وتم حفظ أعلى نتيجة لك بانتظار اعتماد الأدمن. يمكنك الآن مراجعة الإجابات الصحيحة أدناه.'}
+                </p>
+
+                {remainingAfterRun > 0 && !isApproved && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAcknowledgedRules(false);
+                      setPhase('briefing');
+                    }}
+                    className="mt-3 w-full rounded-2xl bg-[#C99B3B] hover:opacity-95 text-[#10323F] py-3 px-4 text-xs font-black min-h-[48px] flex items-center justify-center gap-2"
+                  >
+                    <Play className="w-4 h-4" />
+                    <span>
+                      بدء محاولة إضافية لتحسين الدرجة (المتبقي {remainingAfterRun} من {MAX_QUIZ_ATTEMPTS})
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Unanswered filter toggle during active quiz */}
+          {phase === 'active' && (
             <div className="flex items-center justify-between rounded-2xl bg-white border border-[#E5DEC9] px-3.5 py-2.5">
               <div className="flex items-center gap-2 text-xs font-bold text-[#10323F]">
                 <Filter className="w-4 h-4 text-[#C99B3B]" />
@@ -386,7 +597,7 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
               <button
                 type="button"
                 onClick={() => setOnlyUnanswered((v) => !v)}
-                className={`px-3 py-1 rounded-xl text-xs font-bold transition ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition min-h-[36px] ${
                   onlyUnanswered
                     ? 'bg-[#10323F] text-white'
                     : 'bg-[#F4EFE4] text-[#5C6B73]'
@@ -397,337 +608,167 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
             </div>
           )}
 
-          {/* SECTION 1: MCQ (40) */}
-          {section === 'mcq' && (
-            <div className="space-y-3">
-              {filteredMcq.length === 0 ? (
-                <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-6 text-center text-sm font-bold text-emerald-800">
-                  أحسنت! أجبت على جميع أسئلة الاختيار من متعدد ({quiz.mcq.length}/{quiz.mcq.length}) ✅
-                </div>
-              ) : (
-                filteredMcq.map((item) => {
-                  const originalNum = quiz.mcq.findIndex((q) => q.id === item.id) + 1;
-                  const picked = draft.mcqAnswers[item.id];
-                  return (
-                    <div
-                      key={item.id}
-                      className="rounded-2xl bg-white border border-[#E5DEC9] p-4 shadow-sm"
-                    >
-                      <div className="flex items-start gap-2.5 mb-3">
-                        <span className="w-7 h-7 rounded-xl bg-[#10323F] text-[#F3DA9E] text-xs font-black flex items-center justify-center shrink-0">
-                          {originalNum}
-                        </span>
-                        <div className="flex-1">
-                          <p className="text-sm font-extrabold text-[#10323F] leading-relaxed">
-                            {item.q}
-                          </p>
-                          <span className="text-[11px] font-bold text-[#A57A20]">
-                            ({quiz.pointsPerItem} نقطتان)
-                          </span>
-                        </div>
-                      </div>
-                      <div className="space-y-2">
-                        {item.o.map((opt, optIdx) => {
-                          const isPicked = picked === optIdx;
-                          const isCorrect = item.a === optIdx;
-                          let style =
-                            'bg-[#FAF8F4] border-[#E6DFCE] text-[#1D2D35] hover:border-[#C99B3B]';
-                          if (showAnswers) {
-                            if (isCorrect) {
-                              style =
-                                'bg-emerald-50 border-emerald-500 text-emerald-900 font-bold';
-                            } else if (isPicked && !isCorrect) {
-                              style = 'bg-rose-50 border-rose-400 text-rose-900 font-bold';
-                            }
-                          } else if (isPicked) {
-                            style = 'bg-[#10323F] border-[#10323F] text-white font-bold shadow-sm';
-                          }
-                          return (
-                            <button
-                              key={optIdx}
-                              type="button"
-                              disabled={showAnswers}
-                              onClick={() => handleSelectMcq(item.id, optIdx)}
-                              className={`w-full text-right rounded-xl border px-3.5 py-2.5 text-sm transition flex items-center justify-between gap-2 min-h-[46px] ${style}`}
-                            >
-                              <div className="flex items-center gap-2.5">
-                                <span
-                                  className={`w-6 h-6 rounded-lg text-xs font-extrabold flex items-center justify-center shrink-0 ${
-                                    isPicked && !showAnswers
-                                      ? 'bg-[#C99B3B] text-[#10323F]'
-                                      : showAnswers && isCorrect
-                                        ? 'bg-emerald-600 text-white'
-                                        : 'bg-[#ECE6D6] text-[#10323F]'
-                                  }`}
-                                >
-                                  {ARABIC_OPTION_LETTERS[optIdx] ?? optIdx + 1}
-                                </span>
-                                <span className="leading-snug">{opt}</span>
-                              </div>
-                              {showAnswers && isCorrect && (
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                              )}
-                              {showAnswers && isPicked && !isCorrect && (
-                                <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
+          {/* QUESTIONS LIST (Active OR Allowed Review) */}
+          {(phase === 'active' || canShowAnswers) && (
+            <>
+              {/* SECTION 1: MCQ (50) */}
+              {section === 'mcq' && (
+                <div className="space-y-3">
+                  {filteredMcq.length === 0 ? (
+                    <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-6 text-center text-sm font-bold text-emerald-800">
+                      أحسنت! أجبت على جميع أسئلة الاختيار من متعدد ({quiz.mcq.length}/{quiz.mcq.length}) ✅
                     </div>
-                  );
-                })
-              )}
-            </div>
-          )}
-
-          {/* SECTION 2: TRUE / FALSE (40) */}
-          {section === 'tf' && (
-            <div className="space-y-3">
-              {filteredTf.length === 0 ? (
-                <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-6 text-center text-sm font-bold text-emerald-800">
-                  أحسنت! أجبت على جميع أسئلة الصح والخطأ ({quiz.tf.length}/{quiz.tf.length}) ✅
-                </div>
-              ) : (
-                filteredTf.map((item) => {
-                  const originalNum = quiz.mcq.length + quiz.tf.findIndex((q) => q.id === item.id) + 1;
-                  const picked = draft.tfAnswers[item.id];
-                  return (
-                    <div
-                      key={item.id}
-                      className="rounded-2xl bg-white border border-[#E5DEC9] p-4 shadow-sm"
-                    >
-                      <div className="flex items-start gap-2.5 mb-3">
-                        <span className="w-7 h-7 rounded-xl bg-[#7A1E2C] text-white text-xs font-black flex items-center justify-center shrink-0">
-                          {originalNum}
-                        </span>
-                        <div className="flex-1">
-                          <p className="text-sm font-extrabold text-[#10323F] leading-relaxed">
-                            {item.q}
-                          </p>
-                          <span className="text-[11px] font-bold text-[#A57A20]">
-                            ({quiz.pointsPerItem} نقطتان)
-                          </span>
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2.5">
-                        {[
-                          { label: 'صح ✓', value: true },
-                          { label: 'خطأ ✗', value: false },
-                        ].map((choice) => {
-                          const isPicked = picked === choice.value;
-                          const isCorrect = item.a === choice.value;
-                          let style =
-                            'bg-[#FAF8F4] border-[#E6DFCE] text-[#1D2D35] hover:border-[#C99B3B]';
-                          if (showAnswers) {
-                            if (isCorrect) {
-                              style = 'bg-emerald-50 border-emerald-500 text-emerald-900 font-extrabold';
-                            } else if (isPicked && !isCorrect) {
-                              style = 'bg-rose-50 border-rose-400 text-rose-900 font-extrabold';
-                            }
-                          } else if (isPicked) {
-                            style = 'bg-[#10323F] border-[#10323F] text-white font-extrabold shadow-sm';
-                          }
-                          return (
-                            <button
-                              key={String(choice.value)}
-                              type="button"
-                              disabled={showAnswers}
-                              onClick={() => handleSelectTf(item.id, choice.value)}
-                              className={`rounded-xl border py-3 px-3 text-sm transition flex items-center justify-center gap-1.5 min-h-[48px] ${style}`}
-                            >
-                              <span>{choice.label}</span>
-                              {showAnswers && isCorrect && (
-                                <Check className="w-4 h-4 text-emerald-600" />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          )}
-
-          {/* SECTION 3: MATCHING (5 groups x 4 pairs = 20 items) */}
-          {section === 'match' && (
-            <div className="space-y-4">
-              {!showAnswers && (
-                <div className="rounded-2xl bg-[#FFF9EC] border border-[#E5CF97] px-4 py-3 text-xs text-[#6B4E14] font-semibold flex items-center gap-2">
-                  <Link2 className="w-4 h-4 text-[#B78722] shrink-0" />
-                  <span>
-                    طريقة الحل: اضغط على العبارة من العمود (أ) ثم اضغط على الإجابة المناسبة لها من
-                    القائمة (ب) ليتم التوصيل تلقائياً (كل زوج صحيح = نقطتان).
-                  </span>
-                </div>
-              )}
-
-              {quiz.match.map((group, groupIdx) => {
-                const shuffledRight = shuffledByGroup[group.id] ?? group.pairs.map((_, i) => i);
-                const activeLeft = activeMatchLeft[group.id] ?? null;
-                const usedRightToLeft = new Map<number, number>();
-                group.pairs.forEach((_, leftIdx) => {
-                  const chosenRight = draft.matchAnswers[`${group.id}:${leftIdx}`];
-                  if (typeof chosenRight === 'number') {
-                    usedRightToLeft.set(chosenRight, leftIdx);
-                  }
-                });
-
-                return (
-                  <div
-                    key={group.id}
-                    className="rounded-3xl bg-white border border-[#E5DEC9] p-4 shadow-sm space-y-3"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="px-2.5 py-1 rounded-xl bg-[#10323F] text-[#F3DA9E] text-xs font-extrabold">
-                          مجموعة {groupIdx + 1}
-                        </span>
-                        <h3 className="text-sm font-extrabold text-[#10323F]">{group.title}</h3>
-                      </div>
-                      <span className="text-[11px] font-bold text-[#A57A20] shrink-0">
-                        {group.pairs.length * quiz.pointsPerItem} نقاط
-                      </span>
-                    </div>
-
-                    {/* Left items (column A) */}
-                    <div className="space-y-2">
-                      <div className="text-xs font-bold text-[#5C6B73]">العمود (أ) — اختر العنصر:</div>
-                      {group.pairs.map((pair, leftIdx) => {
-                        const chosenRightIdx = draft.matchAnswers[`${group.id}:${leftIdx}`];
-                        const isMatched = typeof chosenRightIdx === 'number';
-                        const isSelected = activeLeft === leftIdx;
-                        const matchedShuffledPos = isMatched
-                          ? shuffledRight.indexOf(chosenRightIdx)
-                          : -1;
-                        const isRightAnswer = isMatched && chosenRightIdx === leftIdx;
-
-                        let cardCls =
-                          'bg-[#FAF8F4] border-[#E6DFCE] text-[#10323F] hover:border-[#C99B3B]';
-                        if (showAnswers) {
-                          if (adminPreview || completedPoints !== null) {
-                            cardCls = 'bg-emerald-50/70 border-emerald-300 text-[#10323F]';
-                          } else {
-                            cardCls = isRightAnswer
-                              ? 'bg-emerald-50 border-emerald-500 text-emerald-950'
-                              : 'bg-rose-50 border-rose-400 text-rose-950';
-                          }
-                        } else if (isSelected) {
-                          cardCls = 'bg-[#10323F] border-[#10323F] text-white shadow-md';
-                        } else if (isMatched) {
-                          cardCls = 'bg-[#FDF6E3] border-[#C99B3B] text-[#10323F]';
-                        }
-
-                        return (
-                          <div
-                            key={leftIdx}
-                            onClick={() => handleTapLeftMatch(group.id, leftIdx)}
-                            className={`rounded-xl border p-3 transition cursor-pointer ${cardCls}`}
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="flex items-start gap-2 flex-1">
-                                <span
-                                  className={`w-6 h-6 rounded-lg text-xs font-black flex items-center justify-center shrink-0 ${
-                                    isSelected && !showAnswers
-                                      ? 'bg-[#C99B3B] text-[#10323F]'
-                                      : 'bg-[#10323F]/10 text-[#10323F]'
-                                  }`}
-                                >
-                                  {leftIdx + 1}
-                                </span>
-                                <span className="text-sm font-bold leading-snug">{pair.l}</span>
-                              </div>
-                              {!showAnswers && isMatched && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    clearMatchLeft(group.id, leftIdx);
-                                  }}
-                                  className="inline-flex items-center gap-1 rounded-lg bg-[#C99B3B] text-[#10323F] px-2 py-0.5 text-[11px] font-extrabold shrink-0"
-                                >
-                                  <span>← {ARABIC_OPTION_LETTERS[matchedShuffledPos] ?? ''}</span>
-                                  <X className="w-3 h-3" />
-                                </button>
-                              )}
+                  ) : (
+                    filteredMcq.map((item) => {
+                      const originalNum = quiz.mcq.findIndex((q) => q.id === item.id) + 1;
+                      const picked = draft.mcqAnswers[item.id];
+                      return (
+                        <div
+                          key={item.id}
+                          className="rounded-2xl bg-white border border-[#E5DEC9] p-4 shadow-sm"
+                        >
+                          <div className="flex items-start gap-2.5 mb-3">
+                            <span className="w-7 h-7 rounded-xl bg-[#10323F] text-[#F3DA9E] text-xs font-black flex items-center justify-center shrink-0">
+                              {originalNum}
+                            </span>
+                            <div className="flex-1">
+                              <p className="text-sm font-extrabold text-[#10323F] leading-relaxed">
+                                {item.q}
+                              </p>
+                              <span className="text-[11px] font-bold text-[#A57A20]">
+                                ({quiz.pointsPerItem} نقطتان)
+                              </span>
                             </div>
-
-                            {!showAnswers && isMatched && (
-                              <div
-                                className={`mt-1.5 text-xs pr-8 ${
-                                  isSelected ? 'text-[#F3DA9E]' : 'text-[#7A5B18] font-semibold'
-                                }`}
-                              >
-                                تم توصيله بـ: {group.pairs[chosenRightIdx]?.r}
-                              </div>
-                            )}
-
-                            {showAnswers && (
-                              <div className="mt-2 pr-8 space-y-1 text-xs">
-                                {submittedResult && isMatched && !isRightAnswer && (
-                                  <div className="text-rose-700 font-bold">
-                                    ✗ إجابتك: {group.pairs[chosenRightIdx]?.r}
-                                  </div>
-                                )}
-                                <div className="text-emerald-800 font-extrabold">
-                                  ✓ الإجابة الصحيحة: {pair.r}
-                                </div>
-                              </div>
-                            )}
                           </div>
-                        );
-                      })}
-                    </div>
+                          <div className="space-y-2">
+                            {item.o.map((opt, optIdx) => {
+                              const isPicked = picked === optIdx;
+                              const isCorrect = item.a === optIdx;
+                              let style =
+                                'bg-[#FAF8F4] border-[#E6DFCE] text-[#1D2D35] hover:border-[#C99B3B]';
+                              if (canShowAnswers) {
+                                if (isCorrect) {
+                                  style =
+                                    'bg-emerald-50 border-emerald-500 text-emerald-900 font-bold';
+                                } else if (isPicked && !isCorrect) {
+                                  style = 'bg-rose-50 border-rose-400 text-rose-900 font-bold';
+                                }
+                              } else if (isPicked) {
+                                style = 'bg-[#10323F] border-[#10323F] text-white font-bold shadow-sm';
+                              }
+                              return (
+                                <button
+                                  key={optIdx}
+                                  type="button"
+                                  disabled={phase !== 'active'}
+                                  onClick={() => handleSelectMcq(item.id, optIdx)}
+                                  className={`w-full text-right rounded-xl border px-3.5 py-2.5 text-sm transition flex items-center justify-between gap-2 min-h-[48px] ${style}`}
+                                >
+                                  <div className="flex items-center gap-2.5">
+                                    <span
+                                      className={`w-6 h-6 rounded-lg text-xs font-extrabold flex items-center justify-center shrink-0 ${
+                                        isPicked && !canShowAnswers
+                                          ? 'bg-[#C99B3B] text-[#10323F]'
+                                          : canShowAnswers && isCorrect
+                                            ? 'bg-emerald-600 text-white'
+                                            : 'bg-[#ECE6D6] text-[#10323F]'
+                                      }`}
+                                    >
+                                      {ARABIC_OPTION_LETTERS[optIdx] ?? optIdx + 1}
+                                    </span>
+                                    <span className="leading-snug">{opt}</span>
+                                  </div>
+                                  {canShowAnswers && isCorrect && (
+                                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                                  )}
+                                  {canShowAnswers && isPicked && !isCorrect && (
+                                    <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
 
-                    {/* Right options (column B) - interactive when solving */}
-                    {!showAnswers && (
-                      <div className="space-y-2 pt-2 border-t border-[#EFE8D6]">
-                        <div className="text-xs font-bold text-[#5C6B73]">
-                          العمود (ب) — اضغط على الإجابة المناسبة
-                          {activeLeft !== null
-                            ? ` للعنصر رقم (${activeLeft + 1}):`
-                            : ' (أو اختر عنصراً من الأعلى أولاً):'}
+              {/* SECTION 2: TRUE / FALSE (50) */}
+              {section === 'tf' && (
+                <div className="space-y-3">
+                  {filteredTf.length === 0 ? (
+                    <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-6 text-center text-sm font-bold text-emerald-800">
+                      أحسنت! أجبت على جميع أسئلة الصح والخطأ ({quiz.tf.length}/{quiz.tf.length}) ✅
+                    </div>
+                  ) : (
+                    filteredTf.map((item) => {
+                      const originalNum =
+                        quiz.mcq.length + quiz.tf.findIndex((q) => q.id === item.id) + 1;
+                      const picked = draft.tfAnswers[item.id];
+                      return (
+                        <div
+                          key={item.id}
+                          className="rounded-2xl bg-white border border-[#E5DEC9] p-4 shadow-sm"
+                        >
+                          <div className="flex items-start gap-2.5 mb-3">
+                            <span className="w-7 h-7 rounded-xl bg-[#7A1E2C] text-white text-xs font-black flex items-center justify-center shrink-0">
+                              {originalNum}
+                            </span>
+                            <div className="flex-1">
+                              <p className="text-sm font-extrabold text-[#10323F] leading-relaxed">
+                                {item.q}
+                              </p>
+                              <span className="text-[11px] font-bold text-[#A57A20]">
+                                ({quiz.pointsPerItem} نقطتان)
+                              </span>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2.5">
+                            {[
+                              { label: 'صح ✓', value: true },
+                              { label: 'خطأ ✗', value: false },
+                            ].map((choice) => {
+                              const isPicked = picked === choice.value;
+                              const isCorrect = item.a === choice.value;
+                              let style =
+                                'bg-[#FAF8F4] border-[#E6DFCE] text-[#1D2D35] hover:border-[#C99B3B]';
+                              if (canShowAnswers) {
+                                if (isCorrect) {
+                                  style =
+                                    'bg-emerald-50 border-emerald-500 text-emerald-900 font-extrabold';
+                                } else if (isPicked && !isCorrect) {
+                                  style =
+                                    'bg-rose-50 border-rose-400 text-rose-900 font-extrabold';
+                                }
+                              } else if (isPicked) {
+                                style =
+                                  'bg-[#10323F] border-[#10323F] text-white font-extrabold shadow-sm';
+                              }
+                              return (
+                                <button
+                                  key={String(choice.value)}
+                                  type="button"
+                                  disabled={phase !== 'active'}
+                                  onClick={() => handleSelectTf(item.id, choice.value)}
+                                  className={`rounded-xl border py-3 px-3 text-sm transition flex items-center justify-center gap-1.5 min-h-[48px] ${style}`}
+                                >
+                                  <span>{choice.label}</span>
+                                  {canShowAnswers && isCorrect && (
+                                    <Check className="w-4 h-4 text-emerald-600" />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
-                        <div className="grid grid-cols-1 gap-2">
-                          {shuffledRight.map((origIdx, displayIdx) => {
-                            const pairedWithLeft = usedRightToLeft.get(origIdx);
-                            const isUsed = pairedWithLeft !== undefined;
-                            return (
-                              <button
-                                key={origIdx}
-                                type="button"
-                                onClick={() => handleTapRightMatch(group.id, origIdx)}
-                                className={`w-full text-right rounded-xl border px-3 py-2.5 text-sm transition flex items-center justify-between gap-2 min-h-[46px] ${
-                                  isUsed
-                                    ? 'bg-[#F4EFE2] border-[#C99B3B]/60 text-[#5C533D]'
-                                    : activeLeft !== null
-                                      ? 'bg-[#FFFDF8] border-[#C99B3B] text-[#10323F] font-semibold hover:bg-[#FDF6E3]'
-                                      : 'bg-[#FAF8F4] border-[#E6DFCE] text-[#1D2D35] hover:border-[#C99B3B]'
-                                }`}
-                              >
-                                <div className="flex items-start gap-2">
-                                  <span className="w-6 h-6 rounded-lg bg-[#ECE6D6] text-[#10323F] text-xs font-extrabold flex items-center justify-center shrink-0">
-                                    {ARABIC_OPTION_LETTERS[displayIdx] ?? displayIdx + 1}
-                                  </span>
-                                  <span className="leading-snug">{group.pairs[origIdx]?.r}</span>
-                                </div>
-                                {isUsed && (
-                                  <span className="rounded-lg bg-[#10323F] text-[#F3DA9E] px-2 py-0.5 text-[11px] font-extrabold shrink-0">
-                                    مربوط بـ {pairedWithLeft + 1}
-                                  </span>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -735,22 +776,23 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
       {/* Bottom Sticky Action Bar */}
       <div className="bg-white border-t border-[#E5DEC9] px-4 py-3 shadow-lg shrink-0">
         <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
-          {!isReadOnly && submittedResult === null ? (
+          {phase === 'active' ? (
             <>
               <div className="text-xs text-[#5C6B73]">
                 <div className="font-extrabold text-[#10323F]">
                   أجبت على {progress.answered} / {progress.total}
                 </div>
-                <div>التصحيح والإضافة للرصيد فوريين</div>
+                <div>المتبقي: {formatQuizCountdown(remainingSeconds)} • يُعتمد من الأدمن</div>
               </div>
               <button
                 type="button"
                 disabled={isSubmitting || progress.answered === 0}
                 onClick={handleRequestSubmit}
+                data-testid="quiz_submit_button"
                 className="rounded-2xl bg-gradient-to-l from-[#10323F] to-[#1A4B5C] hover:opacity-95 disabled:opacity-50 text-white px-5 py-3 text-sm font-extrabold shadow-md flex items-center gap-2 min-h-[48px]"
               >
                 <CheckCircle2 className="w-4 h-4 text-[#F3DA9E]" />
-                <span>{isSubmitting ? 'جارٍ التصحيح والحفظ...' : 'إنهاء وتصحيح المسابقة'}</span>
+                <span>{isSubmitting ? 'جارٍ الإرسال...' : 'إنهاء وإرسال للاعتماد'}</span>
               </button>
             </>
           ) : (
@@ -771,29 +813,73 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
           <div className="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl space-y-4">
             <div className="flex items-center gap-2.5 text-[#10323F]">
               <HelpCircle className="w-6 h-6 text-[#C99B3B] shrink-0" />
-              <h3 className="text-base font-extrabold">تأكيد تسليم المسابقة</h3>
+              <h3 className="text-base font-extrabold">تأكيد إرسال المسابقة</h3>
             </div>
             <p className="text-sm text-[#3F4E56] leading-relaxed">
-              لقد أجبت على <strong>{progress.answered}</strong> سؤالاً من أصل{' '}
+              أجبت على <strong>{progress.answered}</strong> سؤالاً من أصل{' '}
               <strong>{progress.total}</strong>، ومتبقي{' '}
               <strong className="text-rose-700">{progress.total - progress.answered}</strong> سؤال
-              بدون إجابة. بعد التسليم يتم التصحيح التلقائي وإضافة النقاط مباشرة لرصيدك ولا يمكن
-              إعادة المسابقة لنفس الأسبوع.
+              بدون إجابة. ستُرسل نتيجتك للمراجعة والاعتماد من الأدمن (ويتم الاحتفاظ دائماً بأعلى درجة بين محاولاتك الـ 3).
             </p>
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => setConfirmIncomplete(false)}
-                className="flex-1 rounded-2xl bg-[#F4EFE4] text-[#10323F] py-3 text-sm font-extrabold"
+                className="flex-1 rounded-2xl bg-[#F4EFE4] text-[#10323F] py-3 text-sm font-extrabold min-h-[48px]"
               >
                 إكمال الأسئلة أولاً
               </button>
               <button
                 type="button"
-                onClick={() => void finalizeSubmit()}
-                className="flex-1 rounded-2xl bg-[#10323F] text-white py-3 text-sm font-extrabold"
+                onClick={() => void finalizeSubmit(false)}
+                className="flex-1 rounded-2xl bg-[#10323F] text-white py-3 text-sm font-extrabold min-h-[48px]"
               >
-                تسليم وتصحيح الآن
+                إرسال النتيجة الآن
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Early Exit Modal while Timer is Running */}
+      {confirmEarlyExit && (
+        <div className="fixed inset-0 z-[60] bg-black/55 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-3xl bg-white p-5 shadow-2xl space-y-4">
+            <div className="flex items-center gap-2.5 text-rose-800">
+              <AlertTriangle className="w-6 h-6 text-rose-600 shrink-0" />
+              <h3 className="text-base font-extrabold">تحذير: الخروج قبل تسليم المسابقة!</h3>
+            </div>
+            <p className="text-sm text-[#3F4E56] leading-relaxed">
+              المسابقة قيد التشغيل الآن (المحاولة {currentAttemptNumber} من {MAX_QUIZ_ATTEMPTS}).
+              إذا خرجت بدون تسليم ستُحتسب هذه المحاولة وتفقد إجاباتك الحالية. يمكنك تسليم إجاباتك
+              الحالية الآن أو متابعة الحل.
+            </p>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmEarlyExit(false)}
+                className="w-full rounded-2xl bg-[#10323F] text-white py-3 text-sm font-extrabold min-h-[48px]"
+              >
+                الاستمرار في حل المسابقة
+              </button>
+              {progress.answered > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void finalizeSubmit(false)}
+                  className="w-full rounded-2xl bg-[#C99B3B] text-[#10323F] py-3 text-sm font-extrabold min-h-[48px]"
+                >
+                  تسليم إجاباتي الحالية ({progress.answered}/{progress.total}) للاعتماد
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmEarlyExit(false);
+                  onClose();
+                }}
+                className="w-full rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 py-2.5 text-xs font-extrabold min-h-[44px]"
+              >
+                خروج بدون تسليم (تُحتسب المحاولة)
               </button>
             </div>
           </div>

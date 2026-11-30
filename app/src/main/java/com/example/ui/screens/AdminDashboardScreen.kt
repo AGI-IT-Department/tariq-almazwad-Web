@@ -2169,14 +2169,13 @@ private fun AdminTasksAndQuizTab(
                     }
 
                     Text(
-                        text = "جميع المسابقات جاهزة تلقائياً (100 سؤال لكل أسبوع: 40 اختيار من متعدد + 40 صح وخطأ + 20 توصيل × 2 نقطة = 200 نقطة). فعّل أي أسبوع ليظهر فوراً للمشاركين وتُصحّح إجاباتهم وتُضاف لرصيدهم مباشرة.",
+                        text = "جميع المسابقات جاهزة تلقائياً (100 سؤال لكل أسبوع: 50 اختيار من متعدد + 50 صح وخطأ × 2 نقطة = 200 نقطة). عند التفعيل يظهر للمشاركين تنبيه التعليمات وتايمر 45 دقيقة، ويُتاح لكل مشترك 3 محاولات بحد أقصى مع احتساب أعلى درجة وإرسالها للمراجعة والاعتماد من الأدمن.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     allQuizzes.forEach { quiz ->
                         val isEnabled = enabledWeeks.contains(quiz.weekNumber)
-                        val matchCount = quiz.match.sumOf { it.pairs.size }
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = if (isEnabled) {
@@ -2233,7 +2232,7 @@ private fun AdminTasksAndQuizTab(
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
-                                            text = "${quiz.mcq.size} اختيار • ${quiz.tf.size} صح وخطأ • $matchCount توصيل = ${quiz.totalItems} سؤال (${quiz.maxPoints} نقطة)",
+                                            text = "${quiz.mcq.size} اختيار • ${quiz.tf.size} صح وخطأ = ${quiz.totalItems} سؤال (${quiz.maxPoints} نقطة • 45 دقيقة)",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = accentBurgundy,
                                             fontWeight = FontWeight.SemiBold
@@ -2262,7 +2261,7 @@ private fun AdminTasksAndQuizTab(
                                 ) {
                                     Text(
                                         text = if (isEnabled) {
-                                            "ظاهرة للشباب • التصحيح فوري"
+                                            "ظاهرة للشباب • تايمر 45 د • 3 محاولات • اعتماد الأدمن"
                                         } else {
                                             "مخفية حتى التفعيل"
                                         },

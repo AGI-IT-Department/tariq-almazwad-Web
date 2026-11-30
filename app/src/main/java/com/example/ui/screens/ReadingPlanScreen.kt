@@ -25,6 +25,8 @@ import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PlayCircle
@@ -74,12 +76,12 @@ import com.example.ui.theme.BrightGold
 import com.example.ui.theme.MidnightTeal
 import com.example.ui.theme.MidnightTealDark
 import com.example.ui.theme.NativityBurgundy
+import com.example.ui.theme.PendingAmber
 import com.example.ui.theme.PendingAmberBg
 import com.example.ui.theme.WarmGold
 
 private data class PlanAutoQuizState(
-    val weekNumber: Int,
-    val completedPoints: Int?
+    val weekNumber: Int
 )
 
 @Composable
@@ -91,6 +93,8 @@ fun ReadingPlanScreen(
         correctCount: Int,
         totalItems: Int,
         earnedPoints: Int,
+        attemptNumber: Int,
+        timedOut: Boolean,
         preferredTaskId: String,
         onDone: (Boolean) -> Unit
     ) -> Unit,
@@ -116,9 +120,13 @@ fun ReadingPlanScreen(
         AutoContentBank.getAutoWeeklyQuiz(context, activeWeekNum)
     }
     val isActiveWeekQuizEnabled = enabledQuizWeeks.contains(activeWeekNum)
-    val activeWeekQuizSub = remember(uiState.userSubmissions, userId, activeWeekNum, today) {
-        AutoContentBank.findUserAutoQuizSubmission(uiState.userSubmissions, userId, activeWeekNum, today)
-    }
+    val activeWeekQuizState = AutoContentBank.getUserAutoQuizState(
+        context = context,
+        submissions = uiState.userSubmissions,
+        userId = userId,
+        weekNumber = activeWeekNum,
+        today = today
+    )
 
     var expandedWeek by remember(activeWeekNum) { mutableIntStateOf(activeWeekNum) }
     var selectedTaskForSheet by remember { mutableStateOf<ChallengeTask?>(null) }
@@ -156,16 +164,23 @@ fun ReadingPlanScreen(
         )
     }
 
-    activeAutoQuiz?.let { quizState ->
-        val quiz = remember(quizState.weekNumber) {
-            AutoContentBank.getAutoWeeklyQuiz(context, quizState.weekNumber)
+    activeAutoQuiz?.let { dialogState ->
+        val quiz = remember(dialogState.weekNumber) {
+            AutoContentBank.getAutoWeeklyQuiz(context, dialogState.weekNumber)
         }
+        val userQuizState = AutoContentBank.getUserAutoQuizState(
+            context = context,
+            submissions = uiState.userSubmissions,
+            userId = userId,
+            weekNumber = dialogState.weekNumber,
+            today = today
+        )
         AutoWeeklyQuizDialog(
             quiz = quiz,
             userId = userId,
-            completedPoints = quizState.completedPoints,
-            onSubmitResult = { weekNum, correct, total, points, onDone ->
-                onSubmitAutoQuiz(weekNum, correct, total, points, "task_weekly_exam_incarnation", onDone)
+            quizState = userQuizState,
+            onSubmitResult = { weekNum, correct, total, points, attemptNum, timedOut, onDone ->
+                onSubmitAutoQuiz(weekNum, correct, total, points, attemptNum, timedOut, "task_weekly_exam_incarnation", onDone)
             },
             onDismiss = { activeAutoQuiz = null }
         )
@@ -540,13 +555,29 @@ fun ReadingPlanScreen(
                                 }
 
                                 Text(
-                                    text = "${activeAutoQuizData.subtitleAr} — تصحيح تلقائي فوري وإضافة النقاط مباشرة لرصيدك (2 نقطة لكل سؤال).",
+                                    text = "${activeAutoQuizData.subtitleAr} — 50 اختيار + 50 صح وخطأ (45 دقيقة • 3 محاولات بحد أقصى • تُحسب أعلى درجة بعد اعتماد الأدمن).",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
 
+                                if (isActiveWeekQuizEnabled && !activeWeekQuizState.isApproved) {
+                                    Surface(
+                                        color = if (isDark) PendingAmber.copy(alpha = 0.16f) else PendingAmberBg,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, PendingAmber.copy(alpha = 0.5f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "⚠️ تنبيه: مدة الامتحان 45 دقيقة فقط من الضغط على «ابدأ» — لا تعمل Refresh ولا تغلق التطبيق. يُفضَّل الدخول من لابتوب أو كمبيوتر، ويمكن الاستعانة بالإنجيل وكتاب «في تجسد الكلمة» من خارج الجهاز.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                }
+
                                 when {
-                                    activeWeekQuizSub != null -> {
+                                    activeWeekQuizState.isApproved -> {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -568,7 +599,7 @@ fun ReadingPlanScreen(
                                                         modifier = Modifier.size(15.dp)
                                                     )
                                                     Text(
-                                                        text = "تم الحل: ${activeWeekQuizSub.points} / ${activeAutoQuizData.maxPoints} نقطة",
+                                                        text = "معتمدة: ${activeWeekQuizState.bestPoints ?: 0} / ${activeAutoQuizData.maxPoints} نقطة",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = ApprovedEmerald,
                                                         fontWeight = FontWeight.ExtraBold
@@ -577,10 +608,7 @@ fun ReadingPlanScreen(
                                             }
                                             OutlinedButton(
                                                 onClick = {
-                                                    activeAutoQuiz = PlanAutoQuizState(
-                                                        weekNumber = activeWeekNum,
-                                                        completedPoints = activeWeekQuizSub.points
-                                                    )
+                                                    activeAutoQuiz = PlanAutoQuizState(weekNumber = activeWeekNum)
                                                 },
                                                 shape = RoundedCornerShape(10.dp),
                                                 border = BorderStroke(1.dp, accentTeal.copy(alpha = 0.45f)),
@@ -602,19 +630,97 @@ fun ReadingPlanScreen(
                                             }
                                         }
                                     }
+                                    activeWeekQuizState.isPending -> {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Surface(
+                                                color = if (isDark) PendingAmber.copy(alpha = 0.2f) else PendingAmberBg,
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.HourglassTop,
+                                                        contentDescription = null,
+                                                        tint = if (isDark) BrightGold else PendingAmber,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                    Text(
+                                                        text = "بانتظار اعتماد الأدمن • أعلى نتيجة: ${activeWeekQuizState.bestPoints ?: 0}/${activeAutoQuizData.maxPoints} (محاولة ${activeWeekQuizState.attemptsUsed}/${AutoContentBank.MAX_QUIZ_ATTEMPTS})",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (isDark) BrightGold else PendingAmber,
+                                                        fontWeight = FontWeight.ExtraBold
+                                                    )
+                                                }
+                                            }
+                                            if (isActiveWeekQuizEnabled && activeWeekQuizState.canAttempt) {
+                                                Button(
+                                                    onClick = {
+                                                        activeAutoQuiz = PlanAutoQuizState(weekNumber = activeWeekNum)
+                                                    },
+                                                    enabled = !isAfterEnd,
+                                                    colors = ButtonDefaults.buttonColors(containerColor = NativityBurgundy),
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("plan_retry_auto_quiz_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.PlayCircle,
+                                                        contentDescription = null,
+                                                        tint = BrightGold,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = "محاولة جديدة (${activeWeekQuizState.attemptsUsed + 1}/3) لتحسين النتيجة",
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            } else if (activeWeekQuizState.canReviewAnswers) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        activeAutoQuiz = PlanAutoQuizState(weekNumber = activeWeekNum)
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    border = BorderStroke(1.dp, accentTeal.copy(alpha = 0.45f)),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 48.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Visibility,
+                                                        contentDescription = null,
+                                                        tint = accentTeal,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = "مراجعة الإجابات الصحيحة",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = accentTeal,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                     isActiveWeekQuizEnabled -> {
                                         Button(
                                             onClick = {
-                                                activeAutoQuiz = PlanAutoQuizState(
-                                                    weekNumber = activeWeekNum,
-                                                    completedPoints = null
-                                                )
+                                                activeAutoQuiz = PlanAutoQuizState(weekNumber = activeWeekNum)
                                             },
-                                            enabled = !isAfterEnd,
+                                            enabled = !isAfterEnd && activeWeekQuizState.canAttempt,
                                             colors = ButtonDefaults.buttonColors(containerColor = NativityBurgundy),
                                             shape = RoundedCornerShape(12.dp),
                                             modifier = Modifier
                                                 .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
                                                 .testTag("plan_start_auto_quiz_button")
                                         ) {
                                             Icon(
@@ -625,10 +731,11 @@ fun ReadingPlanScreen(
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(
-                                                text = if (isAfterEnd) {
-                                                    "انتهت فترة التحدي"
-                                                } else {
-                                                    "ابدأ ${activeAutoQuizData.titleAr} (${activeAutoQuizData.totalItems} سؤال • تصحيح فوري)"
+                                                text = when {
+                                                    isAfterEnd -> "انتهت فترة التحدي"
+                                                    !activeWeekQuizState.canAttempt -> "استنفدت المحاولات (3/3)"
+                                                    activeWeekQuizState.attemptsUsed > 0 -> "ابدأ المحاولة ${activeWeekQuizState.attemptsUsed + 1}/3 (${activeAutoQuizData.titleAr} • 45 دقيقة)"
+                                                    else -> "ابدأ ${activeAutoQuizData.titleAr} (100 سؤال • 45 دقيقة)"
                                                 },
                                                 color = Color.White,
                                                 fontWeight = FontWeight.Bold
@@ -685,7 +792,8 @@ fun ReadingPlanScreen(
                     AutoContentBank.getAutoWeeklyQuiz(context, week.weekNumber)
                 }
                 val isWeekQuizEnabled = enabledQuizWeeks.contains(week.weekNumber)
-                val weekQuizSub = AutoContentBank.findUserAutoQuizSubmission(
+                val weekQuizState = AutoContentBank.getUserAutoQuizState(
+                    context = context,
                     submissions = uiState.userSubmissions,
                     userId = userId,
                     weekNumber = week.weekNumber,
@@ -747,15 +855,28 @@ fun ReadingPlanScreen(
                                             )
                                         }
                                     }
-                                    if (weekQuizSub != null) {
+                                    if (weekQuizState.isApproved) {
                                         Surface(
                                             color = if (isDark) ApprovedEmerald.copy(alpha = 0.2f) else ApprovedEmeraldBg,
                                             shape = RoundedCornerShape(50)
                                         ) {
                                             Text(
-                                                text = "${weekQuizSub.points}/200 ✓",
+                                                text = "${weekQuizState.bestPoints ?: 0}/200 ✓",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = ApprovedEmerald,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    } else if (weekQuizState.isPending) {
+                                        Surface(
+                                            color = if (isDark) PendingAmber.copy(alpha = 0.2f) else PendingAmberBg,
+                                            shape = RoundedCornerShape(50)
+                                        ) {
+                                            Text(
+                                                text = "${weekQuizState.bestPoints ?: 0}/200 ⏳",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isDark) BrightGold else PendingAmber,
                                                 fontWeight = FontWeight.Bold,
                                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                             )
@@ -846,24 +967,21 @@ fun ReadingPlanScreen(
                                 }
 
                                 when {
-                                    weekQuizSub != null -> {
+                                    weekQuizState.isApproved -> {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "نتيجتك المعتمدة: ${weekQuizSub.points} / ${weekQuiz.maxPoints} نقطة ✅",
+                                                text = "نتيجتك المعتمدة: ${weekQuizState.bestPoints ?: 0} / ${weekQuiz.maxPoints} نقطة ✅",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = ApprovedEmerald,
                                                 fontWeight = FontWeight.Bold
                                             )
                                             OutlinedButton(
                                                 onClick = {
-                                                    activeAutoQuiz = PlanAutoQuizState(
-                                                        weekNumber = week.weekNumber,
-                                                        completedPoints = weekQuizSub.points
-                                                    )
+                                                    activeAutoQuiz = PlanAutoQuizState(weekNumber = week.weekNumber)
                                                 },
                                                 shape = RoundedCornerShape(10.dp),
                                                 border = BorderStroke(1.dp, accentTeal.copy(alpha = 0.45f)),
@@ -878,18 +996,69 @@ fun ReadingPlanScreen(
                                             }
                                         }
                                     }
+                                    weekQuizState.isPending -> {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                text = "بانتظار اعتماد الأدمن • أعلى نتيجة: ${weekQuizState.bestPoints ?: 0}/${weekQuiz.maxPoints} نقطة (محاولة ${weekQuizState.attemptsUsed}/3)",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isDark) BrightGold else PendingAmber,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            if (isWeekQuizEnabled && weekQuizState.canAttempt) {
+                                                Button(
+                                                    onClick = {
+                                                        activeAutoQuiz = PlanAutoQuizState(weekNumber = week.weekNumber)
+                                                    },
+                                                    enabled = !isAfterEnd,
+                                                    colors = ButtonDefaults.buttonColors(containerColor = NativityBurgundy),
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 48.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.PlayCircle,
+                                                        contentDescription = null,
+                                                        tint = BrightGold,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = "محاولة جديدة (${weekQuizState.attemptsUsed + 1}/3) • 45 دقيقة",
+                                                        color = Color.White,
+                                                        style = MaterialTheme.typography.labelMedium
+                                                    )
+                                                }
+                                            } else if (weekQuizState.canReviewAnswers) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        activeAutoQuiz = PlanAutoQuizState(weekNumber = week.weekNumber)
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    border = BorderStroke(1.dp, accentTeal.copy(alpha = 0.45f)),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Text(
+                                                        text = "مراجعة الإجابات الصحيحة",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = accentTeal,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                     isWeekQuizEnabled -> {
                                         Button(
                                             onClick = {
-                                                activeAutoQuiz = PlanAutoQuizState(
-                                                    weekNumber = week.weekNumber,
-                                                    completedPoints = null
-                                                )
+                                                activeAutoQuiz = PlanAutoQuizState(weekNumber = week.weekNumber)
                                             },
-                                            enabled = !isAfterEnd,
+                                            enabled = !isAfterEnd && weekQuizState.canAttempt,
                                             colors = ButtonDefaults.buttonColors(containerColor = NativityBurgundy),
                                             shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier.fillMaxWidth()
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.PlayCircle,
@@ -899,7 +1068,11 @@ fun ReadingPlanScreen(
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(
-                                                text = "ابدأ ${weekQuiz.titleAr} الآن (${weekQuiz.totalItems} سؤال)",
+                                                text = if (!weekQuizState.canAttempt) {
+                                                    "استنفدت المحاولات (3/3)"
+                                                } else {
+                                                    "ابدأ ${weekQuiz.titleAr} الآن (${weekQuiz.totalItems} سؤال • 45 دقيقة)"
+                                                },
                                                 color = Color.White,
                                                 style = MaterialTheme.typography.labelMedium
                                             )

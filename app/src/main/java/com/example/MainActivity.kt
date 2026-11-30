@@ -282,12 +282,14 @@ fun TariqAlMazwadApp(
                             YouthTab.DAILY -> DailyTasksScreen(
                                 uiState = uiState,
                                 onSubmitTask = viewModel::submitTask,
-                                onSubmitAutoQuiz = { week, correct, total, points, taskId, onDone ->
+                                onSubmitAutoQuiz = { week, correct, total, points, attemptNumber, timedOut, taskId, onDone ->
                                     viewModel.submitAutoQuizResult(
                                         weekNumber = week,
                                         correctCount = correct,
                                         totalItems = total,
                                         earnedPoints = points,
+                                        attemptNumber = attemptNumber,
+                                        timedOut = timedOut,
                                         preferredTaskId = taskId,
                                         onComplete = onDone
                                     )
@@ -310,12 +312,14 @@ fun TariqAlMazwadApp(
                             YouthTab.READING_PLAN -> ReadingPlanScreen(
                                 uiState = uiState,
                                 onSubmitTask = viewModel::submitTask,
-                                onSubmitAutoQuiz = { week, correct, total, points, taskId, onDone ->
+                                onSubmitAutoQuiz = { week, correct, total, points, attemptNumber, timedOut, taskId, onDone ->
                                     viewModel.submitAutoQuizResult(
                                         weekNumber = week,
                                         correctCount = correct,
                                         totalItems = total,
                                         earnedPoints = points,
+                                        attemptNumber = attemptNumber,
+                                        timedOut = timedOut,
                                         preferredTaskId = taskId,
                                         onComplete = onDone
                                     )

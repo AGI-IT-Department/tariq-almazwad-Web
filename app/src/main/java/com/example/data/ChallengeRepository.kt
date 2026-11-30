@@ -374,6 +374,9 @@ class ChallengeRepository(
         totalItems: Int,
         earnedPoints: Int,
         maxPoints: Int,
+        attemptNumber: Int = 1,
+        timedOut: Boolean = false,
+        localScores: List<Int> = emptyList(),
         preferredTaskId: String = "task_weekly_exam_incarnation",
         date: FastDate = FastDate.today()
     ): Result<String> {
@@ -384,14 +387,10 @@ class ChallengeRepository(
         }
         val periodKey = AutoContentBank.autoQuizPeriodKey(weekNumber, date)
         val allSubs = submissionDao.observeAllSubmissions().first()
-        val existing = allSubs.firstOrNull {
-            it.userId == user.id &&
-                it.periodKey == periodKey &&
-                it.status == SubmissionStatus.APPROVED.key
-        }
-        if (existing != null) {
+        val existing = AutoContentBank.findUserAutoQuizSubmission(allSubs, user.id, weekNumber, date)
+        if (existing?.status == SubmissionStatus.APPROVED.key) {
             return Result.failure(
-                IllegalStateException("لقد أتممت هذه المسابقة بالفعل وحصلت على ${existing.points} نقطة ✅")
+                IllegalStateException("تم اعتماد نتيجتك في هذه المسابقة بالفعل (${existing.points} نقطة ✅)")
             )
         }
 
@@ -404,20 +403,47 @@ class ChallengeRepository(
         val now = System.currentTimeMillis()
         val safePoints = earnedPoints.coerceIn(0, maxPoints.coerceAtLeast(0))
 
+        val parsedPrev = AutoContentBank.parseQuizAttemptsFromNote(existing?.note)
+        val combinedFromNote = (parsedPrev.scores + safePoints).takeLast(AutoContentBank.MAX_QUIZ_ATTEMPTS)
+        val mergedScores = if (localScores.size >= combinedFromNote.size && localScores.isNotEmpty()) {
+            localScores.takeLast(AutoContentBank.MAX_QUIZ_ATTEMPTS)
+        } else {
+            combinedFromNote
+        }
+        val mergedAttemptCount = maxOf(
+            attemptNumber,
+            parsedPrev.attemptsUsed + 1,
+            mergedScores.size
+        ).coerceIn(1, AutoContentBank.MAX_QUIZ_ATTEMPTS)
+
+        val bestPoints = maxOf(
+            existing?.points ?: 0,
+            safePoints,
+            mergedScores.maxOrNull() ?: 0
+        )
+        val pointsPerItem = if (totalItems > 0 && maxPoints > 0) {
+            (maxPoints / totalItems).coerceAtLeast(1)
+        } else {
+            2
+        }
+        val bestCorrect = (bestPoints / pointsPerItem).coerceIn(0, totalItems)
+        val timeoutLabel = if (timedOut) " • انتهى وقت التايمر وأُرسلت الإجابات تلقائياً" else ""
+        val remaining = (AutoContentBank.MAX_QUIZ_ATTEMPTS - mergedAttemptCount).coerceAtLeast(0)
+
         val submission = TaskSubmission(
-            id = UUID.randomUUID().toString(),
+            id = existing?.id ?: UUID.randomUUID().toString(),
             userId = user.id,
             userName = user.fullName,
             taskId = resolvedTaskId,
-            taskTitle = "$quizTitle ($correctCount/$totalItems)",
-            points = safePoints,
+            taskTitle = "$quizTitle (أعلى نتيجة: $bestCorrect/$totalItems)",
+            points = bestPoints,
             periodKey = periodKey,
             submissionDate = date.toIsoString(),
-            note = "تصحيح تلقائي فوري: $correctCount إجابة صحيحة من $totalItems (+$safePoints نقطة)",
-            status = SubmissionStatus.APPROVED.key,
-            adminNote = "تصحيح واعتماد تلقائي فوري من نظام المسابقات",
+            note = "المحاولة $mergedAttemptCount/${AutoContentBank.MAX_QUIZ_ATTEMPTS}: $correctCount/$totalItems (+$safePoints نقطة) • أعلى نتيجة: $bestPoints/$maxPoints • المحاولات: [${mergedScores.joinToString(", ")}]$timeoutLabel — بانتظار اعتماد الأدمن",
+            status = SubmissionStatus.PENDING.key,
+            adminNote = "",
             submittedAt = now,
-            reviewedAt = now
+            reviewedAt = null
         )
 
         if (supabase.isConfigured) {
@@ -425,24 +451,17 @@ class ChallengeRepository(
                 supabase.upsertTask(targetTask)
             }
             supabase.upsertSubmission(submission).onFailure {
-                return Result.failure(IllegalStateException("تعذر حفظ نتيجة المسابقة في Supabase: ${it.message}"))
+                return Result.failure(IllegalStateException("تعذر إرسال نتيجة المسابقة لـ Supabase: ${it.message}"))
             }
         }
         submissionDao.upsert(submission)
 
-        // Prevent redundant approval toast on next 15s sync poll
-        preferences.getApprovalSnapshot(user.id)?.let { snap ->
-            preferences.saveApprovalSnapshot(
-                user.id,
-                ApprovalSnapshot(snap.seenApprovedIds + submission.id, snap.lastBonusPoints)
-            )
-        }
-
+        val remText = if (remaining > 0) " • متبقي لك $remaining محاولة لتحسين نتيجتك" else ""
         return Result.success(
             if (isTrial) {
-                "مبروك! نتيجتك $safePoints/$maxPoints نقطة ($correctCount/$totalItems) وأُضيفت مباشرة لرصيدك (تجريبي 🧪)"
+                "تم إرسال المحاولة $mergedAttemptCount (${safePoints}/$maxPoints • الأعلى: $bestPoints) بانتظار اعتماد الأدمن ⏳ (تجريبي 🧪)$remText"
             } else {
-                "مبروك! نتيجتك $safePoints/$maxPoints نقطة ($correctCount/$totalItems) وأُضيفت مباشرة لرصيدك 🎉"
+                "تم إرسال المحاولة $mergedAttemptCount (${safePoints}/$maxPoints • أعلى نتيجة محفوظة: $bestPoints) بانتظار اعتماد الأدمن ⏳$remText"
             }
         )
     }

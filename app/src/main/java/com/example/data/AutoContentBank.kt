@@ -4,6 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
+import java.util.Locale
 import java.util.TimeZone
 
 data class DailyDevotion(
@@ -48,13 +49,13 @@ data class AutoWeeklyQuiz(
     val maxPoints: Int,
     val mcq: List<AutoMcqQuestion>,
     val tf: List<AutoTfQuestion>,
-    val match: List<AutoMatchGroup>
+    val match: List<AutoMatchGroup> = emptyList()
 )
 
 data class AutoQuizDraft(
     val mcqAnswers: Map<String, Int> = emptyMap(),
     val tfAnswers: Map<String, Boolean> = emptyMap(),
-    /** Keyed as "${groupId}:${leftIdx}" -> original rightIdx */
+    /** Kept for backward compatibility; matching section is no longer used. */
     val matchAnswers: Map<String, Int> = emptyMap()
 )
 
@@ -73,9 +74,31 @@ data class AutoQuizGradeResult(
     val percent: Int
 )
 
+data class AutoQuizAttemptRecord(
+    val attemptsUsed: Int = 0,
+    val scores: List<Int> = emptyList(),
+    val bestPoints: Int = 0
+)
+
+data class UserAutoQuizState(
+    val submission: TaskSubmission?,
+    val attemptsUsed: Int,
+    val remainingAttempts: Int,
+    val bestPoints: Int?,
+    val scores: List<Int>,
+    val isApproved: Boolean,
+    val isPending: Boolean,
+    val canAttempt: Boolean,
+    val canReviewAnswers: Boolean
+)
+
 object AutoContentBank {
     val DEFAULT_ENABLED_QUIZ_WEEKS: List<Int> = listOf(1)
+    const val QUIZ_DURATION_SECONDS: Int = 45 * 60
+    const val MAX_QUIZ_ATTEMPTS: Int = 3
+
     private const val PREFS_DRAFTS = "tariq_auto_quiz_drafts_v1"
+    private const val PREFS_ATTEMPTS = "tariq_auto_quiz_attempts_v2"
 
     @Volatile
     private var cachedDevotions: List<DailyDevotion>? = null
@@ -170,24 +193,7 @@ object AutoContentBank {
                     correctAnswer = item.optBoolean("a", true)
                 )
             }
-            val matchArr = obj.optJSONArray("match") ?: JSONArray()
-            val matchList = List(matchArr.length()) { i ->
-                val g = matchArr.getJSONObject(i)
-                val pairsArr = g.optJSONArray("pairs") ?: JSONArray()
-                val pairs = List(pairsArr.length()) { j ->
-                    val p = pairsArr.getJSONObject(j)
-                    AutoMatchPair(
-                        left = p.optString("l", ""),
-                        right = p.optString("r", "")
-                    )
-                }
-                AutoMatchGroup(
-                    id = g.optString("id", "w${safeWeek}_g${i + 1}"),
-                    title = g.optString("title", ""),
-                    pairs = pairs
-                )
-            }
-            val totalItems = mcqList.size + tfList.size + matchList.sumOf { it.pairs.size }
+            val totalItems = mcqList.size + tfList.size
             val ptsPerItem = obj.optInt("pointsPerItem", 2)
             AutoWeeklyQuiz(
                 weekNumber = obj.optInt("weekNumber", safeWeek),
@@ -198,7 +204,7 @@ object AutoContentBank {
                 maxPoints = totalItems * ptsPerItem,
                 mcq = mcqList,
                 tf = tfList,
-                match = matchList
+                match = emptyList()
             )
         }.getOrElse {
             AutoWeeklyQuiz(
@@ -234,36 +240,173 @@ object AutoContentBank {
         today: FastDate = FastDate.today()
     ): TaskSubmission? {
         val key = autoQuizPeriodKey(weekNumber, today)
-        return submissions.firstOrNull {
+        val matching = submissions.filter {
             it.userId == userId &&
                 it.periodKey == key &&
-                it.status == SubmissionStatus.APPROVED.key
+                (it.status == SubmissionStatus.APPROVED.key || it.status == SubmissionStatus.PENDING.key)
+        }
+        if (matching.isEmpty()) return null
+        return matching.firstOrNull { it.status == SubmissionStatus.APPROVED.key }
+            ?: matching.maxByOrNull { it.points }
+    }
+
+    fun parseQuizAttemptsFromNote(note: String?): AutoQuizAttemptRecord {
+        if (note.isNullOrBlank()) return AutoQuizAttemptRecord()
+        val attemptMatch = Regex("""المحاولة\s+(\d+)\s*/\s*(\d+)""").find(note)
+        val parsedAttempts = attemptMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+
+        val scoresMatch = Regex("""المحاولات:\s*\[([^\]]*)\]""").find(note)
+        val scores = scoresMatch?.groupValues?.getOrNull(1)
+            ?.split(",")
+            ?.mapNotNull { it.trim().toIntOrNull() }
+            ?: emptyList()
+
+        val bestFromScores = scores.maxOrNull() ?: 0
+        val count = maxOf(parsedAttempts, scores.size)
+        return AutoQuizAttemptRecord(
+            attemptsUsed = count,
+            scores = scores,
+            bestPoints = bestFromScores
+        )
+    }
+
+    private fun attemptKey(userId: String, weekNumber: Int, today: FastDate): String =
+        "att_${userId}_${autoQuizPeriodKey(weekNumber, today)}"
+
+    fun loadAttempts(
+        context: Context,
+        userId: String,
+        weekNumber: Int,
+        today: FastDate = FastDate.today()
+    ): AutoQuizAttemptRecord {
+        if (userId.isBlank()) return AutoQuizAttemptRecord()
+        val raw = context.getSharedPreferences(PREFS_ATTEMPTS, Context.MODE_PRIVATE)
+            .getString(attemptKey(userId, weekNumber, today), null)
+            ?: return AutoQuizAttemptRecord()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val used = obj.optInt("attemptsUsed", 0).coerceIn(0, MAX_QUIZ_ATTEMPTS)
+            val arr = obj.optJSONArray("scores") ?: JSONArray()
+            val scores = List(arr.length()) { idx -> arr.optInt(idx, 0) }
+            val best = maxOf(obj.optInt("bestPoints", 0), scores.maxOrNull() ?: 0)
+            AutoQuizAttemptRecord(
+                attemptsUsed = maxOf(used, scores.size).coerceAtMost(MAX_QUIZ_ATTEMPTS),
+                scores = scores,
+                bestPoints = best
+            )
+        }.getOrDefault(AutoQuizAttemptRecord())
+    }
+
+    private fun saveAttempts(
+        context: Context,
+        userId: String,
+        weekNumber: Int,
+        record: AutoQuizAttemptRecord,
+        today: FastDate = FastDate.today()
+    ) {
+        if (userId.isBlank()) return
+        runCatching {
+            val obj = JSONObject().apply {
+                put("attemptsUsed", record.attemptsUsed.coerceIn(0, MAX_QUIZ_ATTEMPTS))
+                put("scores", JSONArray().apply { record.scores.forEach { put(it) } })
+                put("bestPoints", record.bestPoints)
+            }
+            context.getSharedPreferences(PREFS_ATTEMPTS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(attemptKey(userId, weekNumber, today), obj.toString())
+                .apply()
         }
     }
 
-    fun getShuffledRightIndices(groupId: String, length: Int): List<Int> {
-        val indices = MutableList(length) { it }
-        var seed: Long = 2166136261L
-        for (ch in groupId) {
-            seed = seed xor ch.code.toLong()
-            seed = (seed * 16777619L) and 0xFFFFFFFFL
+    fun recordAttemptStart(
+        context: Context,
+        userId: String,
+        weekNumber: Int,
+        knownRemoteAttempts: Int = 0,
+        today: FastDate = FastDate.today()
+    ): AutoQuizAttemptRecord {
+        val current = loadAttempts(context, userId, weekNumber, today)
+        val base = maxOf(current.attemptsUsed, knownRemoteAttempts)
+        val nextCount = (base + 1).coerceAtMost(MAX_QUIZ_ATTEMPTS)
+        val updated = current.copy(attemptsUsed = nextCount)
+        saveAttempts(context, userId, weekNumber, updated, today)
+        return updated
+    }
+
+    fun recordAttemptScore(
+        context: Context,
+        userId: String,
+        weekNumber: Int,
+        earnedPoints: Int,
+        attemptNumber: Int,
+        today: FastDate = FastDate.today()
+    ): AutoQuizAttemptRecord {
+        val current = loadAttempts(context, userId, weekNumber, today)
+        val nextScores = (current.scores + earnedPoints).takeLast(MAX_QUIZ_ATTEMPTS)
+        val nextBest = maxOf(current.bestPoints, earnedPoints, nextScores.maxOrNull() ?: 0)
+        val nextUsed = maxOf(current.attemptsUsed, attemptNumber, nextScores.size)
+            .coerceIn(1, MAX_QUIZ_ATTEMPTS)
+        val updated = AutoQuizAttemptRecord(
+            attemptsUsed = nextUsed,
+            scores = nextScores,
+            bestPoints = nextBest
+        )
+        saveAttempts(context, userId, weekNumber, updated, today)
+        return updated
+    }
+
+    fun getUserAutoQuizState(
+        context: Context,
+        submissions: List<TaskSubmission>,
+        userId: String,
+        weekNumber: Int,
+        today: FastDate = FastDate.today()
+    ): UserAutoQuizState {
+        val sub = findUserAutoQuizSubmission(submissions, userId, weekNumber, today)
+        val local = loadAttempts(context, userId, weekNumber, today)
+        val fromNote = parseQuizAttemptsFromNote(sub?.note)
+
+        val isApproved = sub?.status == SubmissionStatus.APPROVED.key
+        val isPending = sub?.status == SubmissionStatus.PENDING.key
+
+        val subAttempts = if (sub != null) maxOf(1, fromNote.attemptsUsed) else 0
+        val attemptsUsed = maxOf(local.attemptsUsed, subAttempts).coerceIn(0, MAX_QUIZ_ATTEMPTS)
+        val remainingAttempts = if (isApproved) 0 else (MAX_QUIZ_ATTEMPTS - attemptsUsed).coerceAtLeast(0)
+
+        val scores = when {
+            fromNote.scores.size >= local.scores.size && fromNote.scores.isNotEmpty() -> fromNote.scores
+            local.scores.isNotEmpty() -> local.scores
+            sub != null -> listOf(sub.points)
+            else -> emptyList()
         }
-        fun nextRand(): Double {
-            seed = ((seed * 1664525L) + 1013904223L) and 0xFFFFFFFFL
-            return seed.toDouble() / 4294967296.0
+
+        val bestPoints: Int? = when {
+            sub != null -> maxOf(sub.points, local.bestPoints, scores.maxOrNull() ?: 0)
+            scores.isNotEmpty() -> maxOf(local.bestPoints, scores.maxOrNull() ?: 0)
+            else -> null
         }
-        for (i in indices.lastIndex downTo 1) {
-            val j = (nextRand() * (i + 1)).toInt().coerceIn(0, i)
-            val tmp = indices[i]
-            indices[i] = indices[j]
-            indices[j] = tmp
-        }
-        if (length >= 2 && indices.indices.all { indices[it] == it }) {
-            val tmp = indices[0]
-            indices[0] = indices[1]
-            indices[1] = tmp
-        }
-        return indices
+
+        val canAttempt = !isApproved && remainingAttempts > 0
+        val canReviewAnswers = isApproved || (sub != null && remainingAttempts == 0)
+
+        return UserAutoQuizState(
+            submission = sub,
+            attemptsUsed = attemptsUsed,
+            remainingAttempts = remainingAttempts,
+            bestPoints = bestPoints,
+            scores = scores,
+            isApproved = isApproved,
+            isPending = isPending,
+            canAttempt = canAttempt,
+            canReviewAnswers = canReviewAnswers
+        )
+    }
+
+    fun formatCountdown(totalSeconds: Int): String {
+        val clamped = totalSeconds.coerceAtLeast(0)
+        val mins = clamped / 60
+        val secs = clamped % 60
+        return String.format(Locale.US, "%02d:%02d", mins, secs)
     }
 
     fun gradeAutoQuiz(quiz: AutoWeeklyQuiz, draft: AutoQuizDraft): AutoQuizGradeResult {
@@ -284,20 +427,8 @@ object AutoContentBank {
                 if (picked == item.correctAnswer) tfCorrect++
             }
         }
-        var matchCorrect = 0
-        var matchTotal = 0
-        for (group in quiz.match) {
-            group.pairs.indices.forEach { leftIdx ->
-                matchTotal++
-                val picked = draft.matchAnswers["${group.id}:$leftIdx"]
-                if (picked != null) {
-                    answeredCount++
-                    if (picked == leftIdx) matchCorrect++
-                }
-            }
-        }
-        val totalItems = quiz.mcq.size + quiz.tf.size + matchTotal
-        val correctCount = mcqCorrect + tfCorrect + matchCorrect
+        val totalItems = quiz.mcq.size + quiz.tf.size
+        val correctCount = mcqCorrect + tfCorrect
         val earnedPoints = correctCount * quiz.pointsPerItem
         val maxPoints = totalItems * quiz.pointsPerItem
         val percent = if (totalItems > 0) ((correctCount * 100.0) / totalItems).toInt() else 0
@@ -306,8 +437,8 @@ object AutoContentBank {
             mcqTotal = quiz.mcq.size,
             tfCorrect = tfCorrect,
             tfTotal = quiz.tf.size,
-            matchCorrect = matchCorrect,
-            matchTotal = matchTotal,
+            matchCorrect = 0,
+            matchTotal = 0,
             correctCount = correctCount,
             totalItems = totalItems,
             answeredCount = answeredCount,
@@ -340,15 +471,7 @@ object AutoContentBank {
                     tfMap[k] = o.optBoolean(k, false)
                 }
             }
-            val matchMap = mutableMapOf<String, Int>()
-            root.optJSONObject("match")?.let { o ->
-                val keys = o.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next()
-                    matchMap[k] = o.optInt(k, 0)
-                }
-            }
-            AutoQuizDraft(mcqMap, tfMap, matchMap)
+            AutoQuizDraft(mcqMap, tfMap)
         }.getOrDefault(AutoQuizDraft())
     }
 
@@ -360,9 +483,6 @@ object AutoContentBank {
                 })
                 put("tf", JSONObject().apply {
                     draft.tfAnswers.forEach { (k, v) -> put(k, v) }
-                })
-                put("match", JSONObject().apply {
-                    draft.matchAnswers.forEach { (k, v) -> put(k, v) }
                 })
             }
             context.getSharedPreferences(PREFS_DRAFTS, Context.MODE_PRIVATE)

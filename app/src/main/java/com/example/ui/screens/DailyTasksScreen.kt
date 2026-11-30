@@ -120,6 +120,7 @@ import com.example.ui.theme.BrightGold
 import com.example.ui.theme.MidnightTeal
 import com.example.ui.theme.MidnightTealDark
 import com.example.ui.theme.NativityBurgundy
+import com.example.ui.theme.PendingAmber
 import com.example.ui.theme.PendingAmberBg
 import com.example.ui.theme.WarmGold
 
@@ -132,7 +133,6 @@ private data class TaskGroupSection(
 
 private data class ActiveAutoQuizDialogState(
     val weekNumber: Int,
-    val completedPoints: Int?,
     val taskId: String
 )
 
@@ -145,6 +145,8 @@ fun DailyTasksScreen(
         correctCount: Int,
         totalItems: Int,
         earnedPoints: Int,
+        attemptNumber: Int,
+        timedOut: Boolean,
         preferredTaskId: String,
         onDone: (Boolean) -> Unit
     ) -> Unit,
@@ -250,16 +252,23 @@ fun DailyTasksScreen(
         )
     }
 
-    activeAutoQuiz?.let { quizState ->
-        val quiz = remember(quizState.weekNumber) {
-            AutoContentBank.getAutoWeeklyQuiz(context, quizState.weekNumber)
+    activeAutoQuiz?.let { dialogState ->
+        val quiz = remember(dialogState.weekNumber) {
+            AutoContentBank.getAutoWeeklyQuiz(context, dialogState.weekNumber)
         }
+        val userQuizState = AutoContentBank.getUserAutoQuizState(
+            context = context,
+            submissions = uiState.userSubmissions,
+            userId = user.id,
+            weekNumber = dialogState.weekNumber,
+            today = today
+        )
         AutoWeeklyQuizDialog(
             quiz = quiz,
             userId = user.id,
-            completedPoints = quizState.completedPoints,
-            onSubmitResult = { weekNum, correct, total, points, onDone ->
-                onSubmitAutoQuiz(weekNum, correct, total, points, quizState.taskId, onDone)
+            quizState = userQuizState,
+            onSubmitResult = { weekNum, correct, total, points, attemptNum, timedOut, onDone ->
+                onSubmitAutoQuiz(weekNum, correct, total, points, attemptNum, timedOut, dialogState.taskId, onDone)
             },
             onDismiss = { activeAutoQuiz = null }
         )
@@ -936,10 +945,9 @@ fun DailyTasksScreen(
                         onOpenBibleReader = { showBibleReader = true },
                         onOpenReminders = onOpenReminders,
                         onOpenBookReader = { showBookReader = true },
-                        onOpenAutoQuiz = { weekNum, completedPts ->
+                        onOpenAutoQuiz = { weekNum ->
                             activeAutoQuiz = ActiveAutoQuizDialogState(
                                 weekNumber = weekNum,
-                                completedPoints = completedPts,
                                 taskId = task.id
                             )
                         },
@@ -999,7 +1007,7 @@ private fun InteractiveTaskCard(
     onOpenBibleReader: () -> Unit,
     onOpenReminders: () -> Unit,
     onOpenBookReader: () -> Unit,
-    onOpenAutoQuiz: (weekNumber: Int, completedPoints: Int?) -> Unit,
+    onOpenAutoQuiz: (weekNumber: Int) -> Unit,
     onSubmitClick: () -> Unit,
     onLockedClick: (String) -> Unit
 ) {
@@ -1018,12 +1026,20 @@ private fun InteractiveTaskCard(
     val isWeeklyExamTask =
         task.id == "task_weekly_exam_incarnation" || task.id == "task_weekly_quiz"
 
-    val anyAutoQuizSolved = remember(isWeeklyExamTask, enabledQuizWeeks, userSubmissions, userId, today) {
-        isWeeklyExamTask && enabledQuizWeeks.any { w ->
-            AutoContentBank.findUserAutoQuizSubmission(userSubmissions, userId, w, today) != null
+    val autoQuizEffectiveStatus = remember(isWeeklyExamTask, enabledQuizWeeks, userSubmissions, userId, today) {
+        if (!isWeeklyExamTask) null
+        else {
+            val subs = enabledQuizWeeks.mapNotNull { w ->
+                AutoContentBank.findUserAutoQuizSubmission(userSubmissions, userId, w, today)
+            }
+            when {
+                subs.any { it.status == SubmissionStatus.APPROVED.key } -> SubmissionStatus.APPROVED
+                subs.any { it.status == SubmissionStatus.PENDING.key } -> SubmissionStatus.PENDING
+                else -> null
+            }
         }
     }
-    val effectiveStatus = if (anyAutoQuizSolved) SubmissionStatus.APPROVED else status
+    val effectiveStatus = autoQuizEffectiveStatus ?: status
 
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val accentTeal = if (isDark) BrightGold else MidnightTeal
@@ -1122,7 +1138,7 @@ private fun InteractiveTaskCard(
                     modifier = Modifier.weight(1f)
                 )
 
-                if (isWeeklyExamTask && enabledQuizWeeks.isNotEmpty() && !anyAutoQuizSolved) {
+                if (isWeeklyExamTask && enabledQuizWeeks.isNotEmpty() && autoQuizEffectiveStatus == null) {
                     Surface(
                         color = NativityBurgundy,
                         shape = RoundedCornerShape(50)
@@ -1457,11 +1473,37 @@ private fun InteractiveTaskCard(
                                             }
                                         }
                                     } else {
+                                        // Activated Quiz Rules Notice Banner
+                                        Surface(
+                                            color = if (isDark) PendingAmber.copy(alpha = 0.16f) else PendingAmberBg,
+                                            shape = RoundedCornerShape(14.dp),
+                                            border = BorderStroke(1.dp, PendingAmber.copy(alpha = 0.5f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "⚠️ تنبيه هام للمسابقة المفعّلة:",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = if (isDark) BrightGold else PendingAmber,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                                Text(
+                                                    text = "• 50 سؤال اختيار + 50 صح وخطأ (45 دقيقة فقط من بدء الامتحان، وتُرسل الإجابات تلقائياً عند انتهاء الوقت).\n• ممنوع عمل Refresh أو إغلاق التطبيق أثناء الحل — ويُفضَّل الدخول من لينك الويب على لابتوب أو كمبيوتر.\n• امتحان مفتوح (الإنجيل وكتاب «في تجسد الكلمة» من خارج الجهاز) • 3 محاولات بحد أقصى مع احتساب أعلى درجة بعد اعتماد الأدمن.",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+
                                         enabledQuizWeeks.forEach { weekNum ->
                                             val quiz = remember(weekNum) {
                                                 AutoContentBank.getAutoWeeklyQuiz(context, weekNum)
                                             }
-                                            val solvedSub = AutoContentBank.findUserAutoQuizSubmission(
+                                            val qState = AutoContentBank.getUserAutoQuizState(
+                                                context = context,
                                                 submissions = userSubmissions,
                                                 userId = userId,
                                                 weekNumber = weekNum,
@@ -1494,7 +1536,7 @@ private fun InteractiveTaskCard(
                                                             shape = RoundedCornerShape(50)
                                                         ) {
                                                             Text(
-                                                                text = "${quiz.totalItems} سؤال • ${quiz.maxPoints} نقطة",
+                                                                text = "${quiz.totalItems} سؤال • 45 دقيقة",
                                                                 style = MaterialTheme.typography.labelSmall,
                                                                 color = accentTeal,
                                                                 fontWeight = FontWeight.Bold,
@@ -1507,84 +1549,167 @@ private fun InteractiveTaskCard(
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
-                                                    if (solvedSub != null) {
-                                                        Row(
-                                                            modifier = Modifier.fillMaxWidth(),
-                                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            Surface(
-                                                                color = if (isDark) ApprovedEmerald.copy(alpha = 0.2f) else ApprovedEmeraldBg,
-                                                                shape = RoundedCornerShape(50)
+                                                    when {
+                                                        qState.isApproved -> {
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                                verticalAlignment = Alignment.CenterVertically
                                                             ) {
-                                                                Row(
-                                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                                    verticalAlignment = Alignment.CenterVertically,
-                                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                Surface(
+                                                                    color = if (isDark) ApprovedEmerald.copy(alpha = 0.2f) else ApprovedEmeraldBg,
+                                                                    shape = RoundedCornerShape(50)
+                                                                ) {
+                                                                    Row(
+                                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                    ) {
+                                                                        Icon(
+                                                                            imageVector = Icons.Filled.CheckCircle,
+                                                                            contentDescription = null,
+                                                                            tint = ApprovedEmerald,
+                                                                            modifier = Modifier.size(14.dp)
+                                                                        )
+                                                                        Text(
+                                                                            text = "معتمدة: ${qState.bestPoints ?: 0}/${quiz.maxPoints} نقطة",
+                                                                            style = MaterialTheme.typography.labelSmall,
+                                                                            color = ApprovedEmerald,
+                                                                            fontWeight = FontWeight.ExtraBold
+                                                                        )
+                                                                    }
+                                                                }
+                                                                OutlinedButton(
+                                                                    onClick = { onOpenAutoQuiz(weekNum) },
+                                                                    shape = RoundedCornerShape(10.dp),
+                                                                    border = BorderStroke(1.dp, accentTeal.copy(alpha = 0.45f)),
+                                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                                    modifier = Modifier.testTag("review_auto_quiz_w$weekNum")
                                                                 ) {
                                                                     Icon(
-                                                                        imageVector = Icons.Filled.CheckCircle,
+                                                                        imageVector = Icons.Filled.Visibility,
                                                                         contentDescription = null,
-                                                                        tint = ApprovedEmerald,
+                                                                        tint = accentTeal,
                                                                         modifier = Modifier.size(14.dp)
                                                                     )
+                                                                    Spacer(modifier = Modifier.width(4.dp))
                                                                     Text(
-                                                                        text = "تم الحل: ${solvedSub.points} / ${quiz.maxPoints} نقطة",
+                                                                        text = "مراجعة الإجابات",
                                                                         style = MaterialTheme.typography.labelSmall,
-                                                                        color = ApprovedEmerald,
-                                                                        fontWeight = FontWeight.ExtraBold
+                                                                        color = accentTeal,
+                                                                        fontWeight = FontWeight.Bold
                                                                     )
                                                                 }
                                                             }
-                                                            OutlinedButton(
-                                                                onClick = { onOpenAutoQuiz(weekNum, solvedSub.points) },
-                                                                shape = RoundedCornerShape(10.dp),
-                                                                border = BorderStroke(1.dp, accentTeal.copy(alpha = 0.45f)),
-                                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                                                modifier = Modifier.testTag("review_auto_quiz_w$weekNum")
-                                                            ) {
-                                                                Icon(
-                                                                    imageVector = Icons.Filled.Visibility,
-                                                                    contentDescription = null,
-                                                                    tint = accentTeal,
-                                                                    modifier = Modifier.size(14.dp)
-                                                                )
-                                                                Spacer(modifier = Modifier.width(4.dp))
-                                                                Text(
-                                                                    text = "مراجعة الإجابات",
-                                                                    style = MaterialTheme.typography.labelSmall,
-                                                                    color = accentTeal,
-                                                                    fontWeight = FontWeight.Bold
-                                                                )
+                                                        }
+                                                        qState.isPending -> {
+                                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                                Surface(
+                                                                    color = if (isDark) PendingAmber.copy(alpha = 0.2f) else PendingAmberBg,
+                                                                    shape = RoundedCornerShape(10.dp),
+                                                                    modifier = Modifier.fillMaxWidth()
+                                                                ) {
+                                                                    Row(
+                                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                                    ) {
+                                                                        Icon(
+                                                                            imageVector = Icons.Filled.HourglassTop,
+                                                                            contentDescription = null,
+                                                                            tint = if (isDark) BrightGold else PendingAmber,
+                                                                            modifier = Modifier.size(15.dp)
+                                                                        )
+                                                                        Text(
+                                                                            text = "بانتظار اعتماد الأدمن • أعلى نتيجة: ${qState.bestPoints ?: 0}/${quiz.maxPoints} (محاولة ${qState.attemptsUsed}/${AutoContentBank.MAX_QUIZ_ATTEMPTS})",
+                                                                            style = MaterialTheme.typography.labelSmall,
+                                                                            color = if (isDark) BrightGold else PendingAmber,
+                                                                            fontWeight = FontWeight.ExtraBold
+                                                                        )
+                                                                    }
+                                                                }
+                                                                if (qState.canAttempt) {
+                                                                    Button(
+                                                                        onClick = { onOpenAutoQuiz(weekNum) },
+                                                                        enabled = !isAfterEnd,
+                                                                        shape = RoundedCornerShape(12.dp),
+                                                                        colors = ButtonDefaults.buttonColors(containerColor = NativityBurgundy),
+                                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                                                        modifier = Modifier
+                                                                            .fillMaxWidth()
+                                                                            .heightIn(min = 48.dp)
+                                                                            .testTag("retry_auto_quiz_w$weekNum")
+                                                                    ) {
+                                                                        Icon(
+                                                                            imageVector = Icons.Filled.Quiz,
+                                                                            contentDescription = null,
+                                                                            tint = BrightGold,
+                                                                            modifier = Modifier.size(16.dp)
+                                                                        )
+                                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                                        Text(
+                                                                            text = "محاولة جديدة (${qState.attemptsUsed + 1}/3) لتحسين النتيجة • متبقي ${qState.remainingAttempts}",
+                                                                            style = MaterialTheme.typography.labelMedium,
+                                                                            color = Color.White
+                                                                        )
+                                                                    }
+                                                                } else {
+                                                                    OutlinedButton(
+                                                                        onClick = { onOpenAutoQuiz(weekNum) },
+                                                                        shape = RoundedCornerShape(10.dp),
+                                                                        border = BorderStroke(1.dp, accentTeal.copy(alpha = 0.45f)),
+                                                                        modifier = Modifier
+                                                                            .fillMaxWidth()
+                                                                            .heightIn(min = 48.dp)
+                                                                            .testTag("review_auto_quiz_w$weekNum")
+                                                                    ) {
+                                                                        Icon(
+                                                                            imageVector = Icons.Filled.Visibility,
+                                                                            contentDescription = null,
+                                                                            tint = accentTeal,
+                                                                            modifier = Modifier.size(15.dp)
+                                                                        )
+                                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                                        Text(
+                                                                            text = "مراجعة الإجابات الصحيحة",
+                                                                            style = MaterialTheme.typography.labelSmall,
+                                                                            color = accentTeal,
+                                                                            fontWeight = FontWeight.Bold
+                                                                        )
+                                                                    }
+                                                                }
                                                             }
                                                         }
-                                                    } else {
-                                                        Button(
-                                                            onClick = { onOpenAutoQuiz(weekNum, null) },
-                                                            enabled = !isAfterEnd,
-                                                            shape = RoundedCornerShape(12.dp),
-                                                            colors = ButtonDefaults.buttonColors(containerColor = NativityBurgundy),
-                                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                                            modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .testTag("start_auto_quiz_w$weekNum")
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.Filled.Quiz,
-                                                                contentDescription = null,
-                                                                tint = BrightGold,
-                                                                modifier = Modifier.size(16.dp)
-                                                            )
-                                                            Spacer(modifier = Modifier.width(6.dp))
-                                                            Text(
-                                                                text = if (isAfterEnd) {
-                                                                    "انتهت فترة التحدي"
-                                                                } else {
-                                                                    "ابدأ ${quiz.titleAr} (${quiz.totalItems} سؤال • تصحيح فوري)"
-                                                                },
-                                                                style = MaterialTheme.typography.labelMedium,
-                                                                color = Color.White
-                                                            )
+                                                        else -> {
+                                                            Button(
+                                                                onClick = { onOpenAutoQuiz(weekNum) },
+                                                                enabled = !isAfterEnd && qState.canAttempt,
+                                                                shape = RoundedCornerShape(12.dp),
+                                                                colors = ButtonDefaults.buttonColors(containerColor = NativityBurgundy),
+                                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .heightIn(min = 48.dp)
+                                                                    .testTag("start_auto_quiz_w$weekNum")
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Filled.Quiz,
+                                                                    contentDescription = null,
+                                                                    tint = BrightGold,
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                                Spacer(modifier = Modifier.width(6.dp))
+                                                                Text(
+                                                                    text = when {
+                                                                        isAfterEnd -> "انتهت فترة التحدي"
+                                                                        !qState.canAttempt -> "استنفدت المحاولات (3/3)"
+                                                                        qState.attemptsUsed > 0 -> "ابدأ المحاولة ${qState.attemptsUsed + 1}/3 (${quiz.titleAr} • 45 دقيقة)"
+                                                                        else -> "ابدأ ${quiz.titleAr} (100 سؤال • 45 دقيقة)"
+                                                                    },
+                                                                    style = MaterialTheme.typography.labelMedium,
+                                                                    color = Color.White
+                                                                )
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -1622,7 +1747,7 @@ private fun InteractiveTaskCard(
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Text(
-                                        text = "تصحيح وإضافة النقاط تلقائياً لرصيدك فور إنهاء المسابقة",
+                                        text = "تُحفظ أعلى درجة من 3 محاولات وتُضاف لرصيدك بعد اعتماد الأدمن",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = accentTeal,
                                         fontWeight = FontWeight.Bold
