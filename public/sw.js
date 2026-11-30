@@ -1,12 +1,10 @@
-const CACHE_NAME = 'tariq-almazwad-pwa-v25';
+const CACHE_NAME = 'tariq-almazwad-pwa-v26';
 const REMINDER_CACHE = 'tariq-reminder-schedule-v1';
 const REMINDER_SCHEDULE_KEY = '/__reminder_schedule__';
 const REMINDER_FIRED_KEY = '/__reminder_fired__';
 const REMINDER_CATCHUP_WINDOW_MINUTES = 120;
 
 const PRECACHE_ASSETS = [
-  '/',
-  '/index.html',
   '/manifest.json',
   '/icon-192.png',
   '/icon-512.png',
@@ -52,7 +50,7 @@ self.addEventListener('fetch', (event) => {
   // Network-first for HTML navigation requests with offline fallback to cached shell
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-store' })
         .then((response) => {
           if (response && response.ok) {
             const copy = response.clone();
@@ -65,8 +63,29 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-while-revalidate for same-origin static assets & fonts
+  // Network-first for JS/CSS/JSON so new deployments take effect immediately; cache-first for static media/fonts
   if (url.origin === self.location.origin) {
+    const isCodeAsset =
+      url.pathname.endsWith('.js') ||
+      url.pathname.endsWith('.css') ||
+      url.pathname.endsWith('.json') ||
+      url.pathname.endsWith('.html');
+
+    if (isCodeAsset) {
+      event.respondWith(
+        fetch(request)
+          .then((response) => {
+            if (response && response.ok && response.type === 'basic') {
+              const copy = response.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            }
+            return response;
+          })
+          .catch(() => caches.match(request))
+      );
+      return;
+    }
+
     event.respondWith(
       caches.match(request).then((cached) => {
         const networkFetch = fetch(request)

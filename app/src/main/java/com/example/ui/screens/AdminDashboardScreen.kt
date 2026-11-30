@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -84,8 +85,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -93,6 +96,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.AppConfigEntity
 import com.example.data.AutoContentBank
 import com.example.data.AutoWeeklyQuiz
@@ -474,97 +478,145 @@ fun AdminDashboardScreen(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
     ) {
-        // Admin Header
+        // Admin Header — unified proportions & visual rhythm with NativityAppHeader
         Surface(color = MidnightTeal, shadowElevation = 4.dp) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
-                        onClick = onClose,
-                        modifier = Modifier.testTag("admin_back_button")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "رجوع",
-                            tint = Color.White
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = "لوحة تحكم خدام التحدي",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = BrightGold,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "لوحة الأبطال الحصرية وإدارة الشباب والموافقات",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        IconButton(
+                            onClick = onClose,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("admin_back_button")
                         ) {
                             Icon(
-                                imageVector = if (uiState.isSupabaseLive) Icons.Filled.CloudDone else Icons.Filled.CloudOff,
-                                contentDescription = null,
-                                tint = if (uiState.isSupabaseLive) ApprovedEmeraldBg else BrightGold.copy(alpha = 0.85f),
-                                modifier = Modifier.size(12.dp)
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "رجوع",
+                                tint = Color.White,
+                                modifier = Modifier.size(21.dp)
                             )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, WarmGold.copy(alpha = 0.5f)),
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.logo_challenge_emblem),
+                                contentDescription = "شعار تحدي طريق المزود",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
                             Text(
-                                text = if (uiState.isSupabaseLive) "متصل بقاعدة البيانات الحية" else "وضع محلي",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.78f)
+                                text = "لوحة خدام التحدي",
+                                fontSize = 16.sp,
+                                lineHeight = 20.sp,
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.isSupabaseLive) Icons.Filled.CloudDone else Icons.Filled.CloudOff,
+                                    contentDescription = null,
+                                    tint = if (uiState.isSupabaseLive) ApprovedEmeraldBg else BrightGold.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = if (uiState.isSupabaseLive) "متصل بالقاعدة الحية • إدارة التحدي" else "وضع محلي • إدارة التحدي",
+                                    fontSize = 11.sp,
+                                    lineHeight = 14.sp,
+                                    color = BrightGold,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Button(
+                            onClick = { showReminderDialog = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = WarmGold),
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .height(36.dp)
+                                .testTag("admin_open_reminder_header_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.NotificationsActive,
+                                contentDescription = "تذكير المتأخرين",
+                                tint = MidnightTealDark,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "تذكير",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MidnightTealDark,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                        IconButton(
+                            onClick = onLock,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("admin_lock_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = "قفل لوحة التحكم",
+                                tint = BrightGold,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Button(
-                        onClick = { showReminderDialog = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = WarmGold),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .height(36.dp)
-                            .testTag("admin_open_reminder_header_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.NotificationsActive,
-                            contentDescription = "تذكير المتأخرين",
-                            tint = MidnightTealDark,
-                            modifier = Modifier.size(15.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    WarmGold.copy(alpha = 0.45f),
+                                    Color.Transparent
+                                )
+                            )
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "تذكير",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MidnightTealDark,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
-                    TextButton(
-                        onClick = onLock,
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
-                    ) {
-                        Icon(Icons.Filled.Lock, contentDescription = null, tint = BrightGold, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text("قفل", color = Color.White, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
+                )
             }
         }
 

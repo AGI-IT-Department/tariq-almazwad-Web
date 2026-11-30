@@ -48,6 +48,7 @@ import {
 import { AutoWeeklyQuizModal } from '../components/AutoWeeklyQuizModal';
 import { AdminAnalyticsTab } from '../components/AdminAnalyticsTab';
 import { AdminReminderModal } from '../components/AdminReminderModal';
+import { APP_ASSETS } from '../lib/assets';
 
 interface AdminDashboardScreenProps {
   isUnlocked: boolean;
@@ -143,55 +144,69 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
 
   return (
     <div className="min-h-[100dvh] bg-parchment pb-28">
-      {/* Admin Header */}
+      {/* Admin Header — unified proportions & order with Youth AppHeader */}
       <header className="sticky top-0 z-30 bg-midnight text-white shadow-md safe-pt">
-        <div className="mx-auto flex max-w-[640px] items-center justify-between gap-2 px-3 pb-3">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="رجوع"
-              className="flex h-10 w-10 items-center justify-center rounded-full text-white transition hover:bg-white/10"
-            >
-              <ArrowRight className="h-5 w-5" />
-            </button>
-            <div>
-              <h1 className="text-base font-bold text-gold-bright">لوحة تحكم خدام التحدي</h1>
-              <p className="text-[11px] text-white/85">
-                لوحة الأبطال الحصرية وإدارة الشباب والموافقات
-              </p>
-              <div className="mt-0.5 flex items-center gap-1 text-[10px] text-white/75">
-                {isSupabaseLive ? (
-                  <Cloud className="h-3 w-3 text-status-approvedBg" />
-                ) : (
-                  <CloudOff className="h-3 w-3 text-gold-bright/85" />
-                )}
-                <span>
-                  {isSupabaseLive ? 'متصل بقاعدة البيانات الحية' : 'وضع محلي'}
-                </span>
+        <div className="mx-auto max-w-[640px] px-3 pb-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="رجوع"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white/95 transition hover:bg-white/10 active:scale-95"
+              >
+                <ArrowRight className="h-5 w-5" />
+              </button>
+              <img
+                src={APP_ASSETS.challengeLogo}
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = APP_ASSETS.challengeLogoFallback;
+                }}
+                alt="شعار تحدي طريق المزود"
+                className="h-10 w-10 shrink-0 rounded-full object-contain ring-1 ring-gold-warm/45"
+              />
+              <div className="min-w-0 flex-1">
+                <h1 className="truncate text-base font-bold leading-tight text-white">
+                  لوحة خدام التحدي
+                </h1>
+                <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] font-medium text-gold-bright">
+                  {isSupabaseLive ? (
+                    <Cloud className="h-3 w-3 shrink-0 text-status-approvedBg" />
+                  ) : (
+                    <CloudOff className="h-3 w-3 shrink-0 text-gold-bright/85" />
+                  )}
+                  <span className="truncate">
+                    {isSupabaseLive ? 'متصل بالقاعدة الحية • إدارة التحدي' : 'وضع محلي • إدارة التحدي'}
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setShowReminderModal(true)}
-              data-testid="admin_open_reminder_header_button"
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-gold-warm px-2.5 text-xs font-extrabold text-midnight-dark shadow-xs transition hover:bg-gold-bright active:scale-95"
-            >
-              <BellRing className="h-3.5 w-3.5" />
-              <span>تذكير</span>
-            </button>
-            <button
-              type="button"
-              onClick={onLock}
-              className="inline-flex h-10 items-center gap-1 rounded-xl px-2.5 text-xs font-bold text-white transition hover:bg-white/10"
-            >
-              <Lock className="h-4 w-4 text-gold-bright" />
-              <span>قفل</span>
-            </button>
+
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setShowReminderModal(true)}
+                data-testid="admin_open_reminder_header_button"
+                aria-label="إرسال تذكير للمتأخرين"
+                className="inline-flex h-9 items-center gap-1 rounded-full bg-gold-warm px-3 text-xs font-extrabold text-midnight-dark shadow-xs transition hover:bg-gold-bright active:scale-95"
+              >
+                <BellRing className="h-3.5 w-3.5 shrink-0" />
+                <span>تذكير</span>
+              </button>
+              <button
+                type="button"
+                onClick={onLock}
+                aria-label="قفل لوحة التحكم"
+                title="قفل لوحة التحكم"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-gold-bright transition hover:bg-white/10 active:scale-95"
+              >
+                <Lock className="h-5 w-5" />
+              </button>
+            </div>
           </div>
         </div>
+        <div className="h-[1px] w-full bg-gradient-to-l from-transparent via-gold-warm/45 to-transparent" />
 
         {/* 4 Scrollable Admin Tabs */}
         <div className="bg-white text-midnight border-b border-parchment-border">

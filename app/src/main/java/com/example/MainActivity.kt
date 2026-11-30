@@ -193,7 +193,7 @@ fun TariqAlMazwadApp(
                     onFeedback = { msg ->
                         coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
                     },
-                    modifier = Modifier.padding(innerPadding)
+                    modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding())
                 )
             }
         }
