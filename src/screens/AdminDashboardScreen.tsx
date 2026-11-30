@@ -1518,20 +1518,21 @@ const ExportAndSetupTab: React.FC<{
     <div className="space-y-3.5">
       <div className="space-y-3 rounded-[20px] border border-gold-warm/60 bg-white p-4 shadow-xs">
         <h3 className="text-base font-bold text-midnight">
-          تصدير التقرير النهائي لجوائز عيد الميلاد 🎁
+          تصدير التقرير الشامل للوحة الإدارة 🎁
         </h3>
         <p className="text-xs leading-relaxed text-ink-muted">
           عدد المشاركين: {usersCount} • المهام المعتمدة: {approvedCount}.
           <br />
-          يُصدّر ملف Excel (.xlsx) منسّق بالألوان والفلاتر ومؤشر النقاط جاهز للفتح في Microsoft Excel باللغة العربية.
+          يُصدّر ملف Excel (.xlsx) منسّق بالألوان والفلاتر ومؤشرات التقدم يضم <strong>8 صفحات كاملة</strong>: الملخص والمؤشرات، لوحة الأبطال، طلبات الاعتماد المعلقة، تطور الالتزام اليومي، مقارنة الأسابيع، الالتزام بكل مهمة، المتأخرون والتذكير، وسجل المشاركات الكامل.
         </p>
         <button
           type="button"
           onClick={onExportCsv}
+          data-testid="admin_export_excel_button"
           className="flex h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-burgundy text-sm font-bold text-white shadow transition hover:opacity-95"
         >
           <Download className="h-5 w-5" />
-          <span>تصدير لوحة الأبطال والنقاط (Excel منسّق)</span>
+          <span>تصدير التقرير الشامل للإدارة (Excel — 8 صفحات)</span>
         </button>
       </div>
 

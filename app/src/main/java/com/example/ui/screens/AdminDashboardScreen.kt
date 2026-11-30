@@ -2496,13 +2496,13 @@ private fun AdminExportAndSetupTab(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "تصدير التقرير النهائي لجوائز عيد الميلاد 🎁",
+                        text = "تصدير التقرير الشامل للوحة الإدارة 🎁",
                         style = MaterialTheme.typography.titleMedium,
                         color = MidnightTeal,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "عدد المشاركين: $usersCount • المهام المعتمدة: $approvedCount.\nيُصدّر ملف Excel (.xlsx) منسّق بالألوان والفلاتر ومؤشر النقاط جاهز للفتح في Microsoft Excel باللغة العربية.",
+                        text = "عدد المشاركين: $usersCount • المهام المعتمدة: $approvedCount.\nيُصدّر ملف Excel (.xlsx) منسّق بالألوان والفلاتر ومؤشرات التقدم يضم 8 صفحات كاملة: الملخص والمؤشرات، لوحة الأبطال، طلبات الاعتماد المعلقة، تطور الالتزام اليومي، مقارنة الأسابيع، الالتزام بكل مهمة، المتأخرون والتذكير، وسجل المشاركات الكامل.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2517,7 +2517,7 @@ private fun AdminExportAndSetupTab(
                     ) {
                         Icon(Icons.Filled.Download, contentDescription = null, tint = Color.White)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("تصدير لوحة الأبطال والنقاط (Excel منسّق)", color = Color.White)
+                        Text("تصدير التقرير الشامل للإدارة (Excel — 8 صفحات)", color = Color.White)
                     }
                 }
             }

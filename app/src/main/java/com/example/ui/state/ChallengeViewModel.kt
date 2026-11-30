@@ -473,12 +473,22 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun exportLeaderboardCsv() {
-        val entries = uiState.value.leaderboard
-        if (entries.isEmpty()) {
+        val state = uiState.value
+        if (state.leaderboard.isEmpty() && state.allSubmissions.isEmpty()) {
             emitMessage("لا يوجد مشاركون لتصدير التقرير بعد")
             return
         }
-        val result = ExcelExporter.exportAndShareExcel(appContext, entries)
+        val result = ExcelExporter.exportAndShareFullAdminExcel(
+            context = appContext,
+            input = com.example.data.AdminExcelReportInput(
+                leaderboard = state.leaderboard,
+                users = state.allUsers,
+                tasks = state.allTasks,
+                submissions = state.allSubmissions,
+                appConfig = state.appConfig,
+                lastReminder = state.activeAdminReminder
+            )
+        )
         result.onSuccess { emitMessage(it) }
             .onFailure { emitMessage("تعذر تصدير ملف التقرير: ${it.message}") }
     }

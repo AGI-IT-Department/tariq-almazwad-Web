@@ -1151,17 +1151,23 @@ export function useChallengeApp() {
   );
 
   const exportLeaderboardCsv = useCallback(() => {
-    if (leaderboard.length === 0) {
+    if (leaderboard.length === 0 && submissions.length === 0) {
       showToast('لا يوجد مشاركون لتصدير التقرير بعد');
       return;
     }
     try {
-      const msg = ExcelExporter.downloadLeaderboardExcel(leaderboard);
+      const msg = ExcelExporter.downloadFullAdminExcel({
+        leaderboard,
+        users,
+        tasks,
+        submissions,
+        appConfig,
+      });
       showToast(msg);
     } catch {
       showToast('تعذر تصدير ملف التقرير');
     }
-  }, [leaderboard, showToast]);
+  }, [leaderboard, users, tasks, submissions, appConfig, showToast]);
 
   const updateReminders = useCallback(
     (nextSettings: ReminderSettings) => {
