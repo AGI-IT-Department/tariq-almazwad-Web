@@ -30,6 +30,7 @@ import {
   detectNewApprovedPoints,
   requestBrowserNotificationPermission,
   showLocalOrSwNotification,
+  syncRemindersToServiceWorker,
 } from '../lib/notifications';
 import {
   autoQuizPeriodKey,
@@ -283,6 +284,7 @@ export function useChallengeApp() {
       );
     };
 
+    void syncRemindersToServiceWorker(reminderSettingsRef.current, activeUserIdRef.current);
     runCheck();
     const timer = window.setInterval(runCheck, 30000);
     const onVisible = () => {
@@ -1122,29 +1124,76 @@ export function useChallengeApp() {
         normalized.bibleStartDateIso = todayIso;
       }
 
-      // If user moves a reminder to a future time today, allow it to fire at the newly chosen time
-      if (
-        normalized.bibleReadingHour !== prev.bibleReadingHour ||
-        normalized.bibleReadingMinute !== prev.bibleReadingMinute
-      ) {
-        const target = normalized.bibleReadingHour * 60 + normalized.bibleReadingMinute;
-        if (target > nowMinutes) {
-          localStore.clearFiredReminderToday(todayIso, 'bible_chapter');
+      // If user moves any reminder to a future time today, allow it to fire at the newly chosen time
+      const clearIfMovedAhead = (
+        key: string,
+        prevH: number,
+        prevM: number,
+        nextH: number,
+        nextM: number
+      ) => {
+        if (nextH !== prevH || nextM !== prevM) {
+          const target = nextH * 60 + nextM;
+          if (target > nowMinutes) {
+            localStore.clearFiredReminderToday(todayIso, key);
+          }
         }
-      }
-      if (
-        normalized.dailyTasksReminderHour !== prev.dailyTasksReminderHour ||
-        normalized.dailyTasksReminderMinute !== prev.dailyTasksReminderMinute
-      ) {
-        const target = normalized.dailyTasksReminderHour * 60 + normalized.dailyTasksReminderMinute;
-        if (target > nowMinutes) {
-          localStore.clearFiredReminderToday(todayIso, 'daily_tasks');
-        }
-      }
+      };
+
+      clearIfMovedAhead(
+        'bible_chapter',
+        prev.bibleReadingHour,
+        prev.bibleReadingMinute,
+        normalized.bibleReadingHour,
+        normalized.bibleReadingMinute
+      );
+      clearIfMovedAhead(
+        'daily_tasks',
+        prev.dailyTasksReminderHour,
+        prev.dailyTasksReminderMinute,
+        normalized.dailyTasksReminderHour,
+        normalized.dailyTasksReminderMinute
+      );
+      clearIfMovedAhead(
+        'morning_prayer',
+        prev.morningPrayerHour,
+        prev.morningPrayerMinute,
+        normalized.morningPrayerHour,
+        normalized.morningPrayerMinute
+      );
+      clearIfMovedAhead(
+        'night_prayer',
+        prev.nightPrayerHour,
+        prev.nightPrayerMinute,
+        normalized.nightPrayerHour,
+        normalized.nightPrayerMinute
+      );
+      clearIfMovedAhead(
+        'daily_encouragement',
+        prev.dailyEncouragementHour,
+        prev.dailyEncouragementMinute,
+        normalized.dailyEncouragementHour,
+        normalized.dailyEncouragementMinute
+      );
+      clearIfMovedAhead(
+        'liturgy',
+        prev.liturgyHour,
+        prev.liturgyMinute,
+        normalized.liturgyHour,
+        normalized.liturgyMinute
+      );
+      clearIfMovedAhead(
+        'meeting',
+        prev.meetingHour,
+        prev.meetingMinute,
+        normalized.meetingHour,
+        normalized.meetingMinute
+      );
 
       setReminderSettings(normalized);
       reminderSettingsRef.current = normalized;
       localStore.saveReminderSettings(normalized);
+      void syncRemindersToServiceWorker(normalized, activeUserIdRef.current);
       showToast('تم حفظ مواعيد الإشعارات وورد الكتاب المقدس ✅');
     },
     [showToast]

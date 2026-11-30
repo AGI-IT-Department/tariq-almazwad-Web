@@ -166,9 +166,290 @@ export interface ScheduledReminderFired {
   tag: string;
 }
 
+const REMINDER_CATCHUP_WINDOW_MINUTES = 120;
+
+export interface SwReminderItem {
+  key: string;
+  title: string;
+  body: string;
+  hour: number;
+  minute: number;
+  /** Optional weekday matching Java Calendar.DAY_OF_WEEK (1=Sun .. 7=Sat) */
+  dayOfWeek?: number;
+}
+
+function buildScheduledReminderEntries(
+  settings: ReminderSettings,
+  today = todayFastDate()
+): SwReminderItem[] {
+  const items: SwReminderItem[] = [];
+  const { activeWeek } = getActiveSyllabusWeek(today);
+  const fastingMetanias = formatFastingAndMetaniasReminderAr(activeWeek.weekNumber);
+
+  if (settings.bibleReadingReminderEnabled) {
+    const reading = getTodayBibleReading(
+      settings.bibleBookId,
+      settings.bibleStartDateIso,
+      today
+    );
+    const { title, body } = formatBibleReminderNotification(reading);
+    items.push({
+      key: 'bible_chapter',
+      title,
+      body,
+      hour: settings.bibleReadingHour,
+      minute: settings.bibleReadingMinute,
+    });
+  }
+
+  if (settings.dailyTasksReminderEnabled) {
+    items.push({
+      key: 'daily_tasks',
+      title: 'تذكير بإنجازاتك اليومية ✨',
+      body: `تذكير ${activeWeek.titleAr}: ${fastingMetanias} — سجّل إنجازاتك اليومية ونقاطك في تحدي طريق المزود.`,
+      hour: settings.dailyTasksReminderHour,
+      minute: settings.dailyTasksReminderMinute,
+    });
+  }
+
+  if (settings.morningPrayerEnabled) {
+    items.push({
+      key: 'morning_prayer',
+      title: 'صباح الخير • صلاة باكر والصوم الانقطاعي ☀️',
+      body: `ابدأ يومك في صوم الميلاد بصلاة باكر — تذكير ${activeWeek.titleAr}: ${fastingMetanias}.`,
+      hour: settings.morningPrayerHour,
+      minute: settings.morningPrayerMinute,
+    });
+  }
+
+  if (settings.nightPrayerEnabled) {
+    items.push({
+      key: 'night_prayer',
+      title: 'تذكير صلاة النوم والأجبية 🌙',
+      body: 'قبل ما تنام، اختم يومك بصلاة النوم وسجّل إنجازاتك اليومية للمراجعة.',
+      hour: settings.nightPrayerHour,
+      minute: settings.nightPrayerMinute,
+    });
+  }
+
+  if (settings.dailyEncouragementEnabled) {
+    const devotion = getTodayAutoDevotion(today);
+    items.push({
+      key: 'daily_encouragement',
+      title: `آية اليوم • ${devotion.verseRef} ✨`,
+      body: `${devotion.verseText} — ${devotion.fatherQuote} (${devotion.fatherName})`,
+      hour: settings.dailyEncouragementHour,
+      minute: settings.dailyEncouragementMinute,
+    });
+  }
+
+  if (settings.liturgyEnabled) {
+    items.push({
+      key: 'liturgy',
+      title: 'تذكير القداس الإلهي والتناول ⛪',
+      body: 'لا تنسَ حضور القداس والتناول الأسبوعي وتوثيق حضورك في تحدي طريق المزود.',
+      hour: settings.liturgyHour,
+      minute: settings.liturgyMinute,
+      dayOfWeek: settings.liturgyDayOfWeek,
+    });
+  }
+
+  if (settings.meetingEnabled) {
+    items.push({
+      key: 'meeting',
+      title: 'تذكير اجتماع الخريجين والتسبحة ✨',
+      body: 'موعد اجتماع الخريجين والتسبحة اليوم — ننتظرك لتسجيل حضورك ومشاركتك!',
+      hour: settings.meetingHour,
+      minute: settings.meetingMinute,
+      dayOfWeek: settings.meetingDayOfWeek,
+    });
+  }
+
+  return items;
+}
+
+async function notifyServiceWorkerReminderFired(todayIso: string, key: string): Promise<void> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    reg.active?.postMessage({
+      type: 'MARK_REMINDER_FIRED',
+      todayIso,
+      key,
+    });
+  } catch {
+    // Ignore SW messaging failures
+  }
+}
+
 /**
- * Checks if any user-scheduled daily reminders (Bible chapter, daily achievements, prayers)
- * have reached their chosen local time today and have not yet fired today.
+ * Syncs enabled reminder schedules into the Service Worker cache and registers
+ * Periodic Background Sync (where supported on installed PWAs) so reminders
+ * can fire in the background even when the tab is closed.
+ */
+export async function syncRemindersToServiceWorker(
+  settings: ReminderSettings,
+  activeUserId: string | null
+): Promise<void> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const items = activeUserId ? buildScheduledReminderEntries(settings) : [];
+    const payload = {
+      type: 'SYNC_REMINDERS',
+      enabled: Boolean(activeUserId) && items.length > 0,
+      items,
+    };
+    reg.active?.postMessage(payload);
+    if (navigator.serviceWorker.controller && navigator.serviceWorker.controller !== reg.active) {
+      navigator.serviceWorker.controller.postMessage(payload);
+    }
+
+    const periodicSync = (
+      reg as ServiceWorkerRegistration & {
+        periodicSync?: {
+          register: (tag: string, options?: { minInterval?: number }) => Promise<void>;
+          unregister: (tag: string) => Promise<void>;
+        };
+      }
+    ).periodicSync;
+
+    if (periodicSync) {
+      if (payload.enabled) {
+        await periodicSync
+          .register('tariq-reminder-check', { minInterval: 15 * 60 * 1000 })
+          .catch(() => {});
+      } else {
+        await periodicSync.unregister('tariq-reminder-check').catch(() => {});
+      }
+    }
+  } catch {
+    // Periodic Background Sync is optional and not supported on all browsers
+  }
+}
+
+function escapeIcsText(value: string): string {
+  return value
+    .replace(/\\/g, '\\\\')
+    .replace(/\r?\n/g, '\\n')
+    .replace(/,/g, '\\,')
+    .replace(/;/g, '\\;');
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function formatIcsLocalDateTime(date: Date, hour: number, minute: number): string {
+  return (
+    `${date.getFullYear()}${pad2(date.getMonth() + 1)}${pad2(date.getDate())}` +
+    `T${pad2(hour)}${pad2(minute)}00`
+  );
+}
+
+const ICS_WEEKDAYS: Record<number, string> = {
+  1: 'SU',
+  2: 'MO',
+  3: 'TU',
+  4: 'WE',
+  5: 'TH',
+  6: 'FR',
+  7: 'SA',
+};
+
+/**
+ * Generates and downloads an RFC-5545 .ics calendar file containing recurring
+ * VALARM alerts for every enabled reminder. Works natively on iOS & Android
+ * even when the browser/PWA is completely closed.
+ */
+export function downloadRemindersCalendarIcs(settings: ReminderSettings): number {
+  const entries = buildScheduledReminderEntries(settings);
+  if (entries.length === 0) return 0;
+
+  const now = new Date();
+  const fastEnd = new Date(2027, 0, 5, 23, 59, 59);
+  const untilDate = now.getTime() <= fastEnd.getTime()
+    ? fastEnd
+    : new Date(now.getTime() + 40 * 24 * 60 * 60 * 1000);
+  const untilStr =
+    `${untilDate.getFullYear()}${pad2(untilDate.getMonth() + 1)}${pad2(untilDate.getDate())}T235959`;
+  const stamp = formatIcsLocalDateTime(now, now.getHours(), now.getMinutes());
+
+  const lines: string[] = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Tariq Al-Mazwad//Nativity Fast Challenge Reminders//AR',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'X-WR-CALNAME:تنبيهات تحدي طريق المزود',
+  ];
+
+  for (const item of entries) {
+    const startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    let rrule = `FREQ=DAILY;UNTIL=${untilStr}`;
+
+    if (item.dayOfWeek && item.dayOfWeek >= 1 && item.dayOfWeek <= 7) {
+      const targetJsDay = item.dayOfWeek - 1; // 0=Sun..6=Sat
+      const diffDays = (targetJsDay - startDate.getDay() + 7) % 7;
+      startDate.setDate(startDate.getDate() + diffDays);
+      const byDay = ICS_WEEKDAYS[item.dayOfWeek] ?? 'FR';
+      rrule = `FREQ=WEEKLY;BYDAY=${byDay};UNTIL=${untilStr}`;
+    }
+
+    const dtStart = formatIcsLocalDateTime(startDate, item.hour, item.minute);
+    const endTotalMinutes = item.hour * 60 + item.minute + 15;
+    const endDate = new Date(startDate.getTime());
+    if (endTotalMinutes >= 24 * 60) {
+      endDate.setDate(endDate.getDate() + 1);
+    }
+    const dtEnd = formatIcsLocalDateTime(
+      endDate,
+      Math.floor((endTotalMinutes % (24 * 60)) / 60),
+      endTotalMinutes % 60
+    );
+
+    const summary = escapeIcsText(item.title);
+    const description = escapeIcsText(item.body);
+
+    lines.push(
+      'BEGIN:VEVENT',
+      `UID:tariq-almazwad-${item.key}@nativity-fast-challenge`,
+      `DTSTAMP:${stamp}`,
+      `DTSTART:${dtStart}`,
+      `DTEND:${dtEnd}`,
+      `RRULE:${rrule}`,
+      `SUMMARY:${summary}`,
+      `DESCRIPTION:${description}`,
+      'BEGIN:VALARM',
+      'ACTION:DISPLAY',
+      `DESCRIPTION:${summary}`,
+      'TRIGGER:PT0M',
+      'END:VALARM',
+      'END:VEVENT'
+    );
+  }
+
+  lines.push('END:VCALENDAR');
+
+  const blob = new Blob([lines.join('\r\n') + '\r\n'], {
+    type: 'text/calendar;charset=utf-8',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'tariq-almazwad-reminders.ics';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+
+  return entries.length;
+}
+
+/**
+ * Checks if any user-scheduled daily/weekly reminders (Bible chapter, daily achievements,
+ * prayers, liturgy, youth meeting) have reached their chosen local time today (within the
+ * smart catch-up window) and have not yet fired today.
  */
 export async function checkAndFireScheduledReminders(
   settings: ReminderSettings,
@@ -181,6 +462,7 @@ export async function checkAndFireScheduledReminders(
 
   const now = new Date();
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const todayCalendarDayOfWeek = now.getDay() + 1; // Matches Calendar.DAY_OF_WEEK (1=Sun..7=Sat)
   const today = todayFastDate();
   const todayIso = toIsoString(today);
 
@@ -191,10 +473,12 @@ export async function checkAndFireScheduledReminders(
     build: () => { title: string; body: string }
   ) => {
     const targetMinutes = hour * 60 + minute;
-    if (nowMinutes < targetMinutes) return;
+    const elapsedMinutes = nowMinutes - targetMinutes;
+    if (elapsedMinutes < 0 || elapsedMinutes > REMINDER_CATCHUP_WINDOW_MINUTES) return;
     if (localStore.hasFiredReminderToday(todayIso, key)) return;
 
     localStore.markReminderFiredToday(todayIso, key);
+    void notifyServiceWorkerReminderFired(todayIso, key);
     const { title, body } = build();
     const tag = `tariq-${key}-${todayIso}`;
     await showLocalOrSwNotification(title, body, tag);
@@ -297,6 +581,32 @@ export async function checkAndFireScheduledReminders(
           body: `${devotion.verseText} — ${devotion.fatherQuote} (${devotion.fatherName})`,
         };
       }
+    );
+  }
+
+  // 6. Weekly Liturgy & Communion reminder
+  if (settings.liturgyEnabled && todayCalendarDayOfWeek === settings.liturgyDayOfWeek) {
+    await fireOnce(
+      'liturgy',
+      settings.liturgyHour,
+      settings.liturgyMinute,
+      () => ({
+        title: 'تذكير القداس الإلهي والتناول ⛪',
+        body: 'لا تنسَ حضور القداس والتناول الأسبوعي وتوثيق حضورك في تحدي طريق المزود.',
+      })
+    );
+  }
+
+  // 7. Weekly Youth Meeting & Midnight Praise reminder
+  if (settings.meetingEnabled && todayCalendarDayOfWeek === settings.meetingDayOfWeek) {
+    await fireOnce(
+      'meeting',
+      settings.meetingHour,
+      settings.meetingMinute,
+      () => ({
+        title: 'تذكير اجتماع الخريجين والتسبحة ✨',
+        body: 'موعد اجتماع الخريجين والتسبحة اليوم — ننتظرك لتسجيل حضورك ومشاركتك!',
+      })
     );
   }
 }

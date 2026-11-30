@@ -3,7 +3,10 @@ package com.example.ui.screens
 import android.Manifest
 import android.app.TimePickerDialog
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -43,6 +46,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +57,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.BibleBook
@@ -92,13 +99,37 @@ fun RemindersDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var hasPermission by remember { mutableStateOf(ReminderScheduler.hasNotificationPermission(context)) }
+    var canExactAlarm by remember { mutableStateOf(ReminderScheduler.canScheduleExactAlarms(context)) }
     var showBookPicker by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasPermission = ReminderScheduler.hasNotificationPermission(context)
+                canExactAlarm = ReminderScheduler.canScheduleExactAlarms(context)
+                ReminderScheduler.applyAllReminders(context, settings)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasPermission = granted
+        if (granted) {
+            ReminderScheduler.applyAllReminders(context, settings)
+        }
+    }
+
+    fun updateAndEnsurePermission(next: ReminderSettings) {
+        onUpdateSettings(next)
+        if (!hasPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     val selectedBook = remember(settings.bibleBookId) {
@@ -152,7 +183,7 @@ fun RemindersDialog(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "يرجى السماح بصلاحية الإشعارات لاستلام تنبيه الإنجازات اليومية وإصحاح اليوم واعتماد نقاطك الجديدة.",
+                                text = "يرجى السماح بصلاحية الإشعارات لاستلام تنبيه الإنجازات اليومية وإصحاح اليوم واعتماد نقاطك الجديدة حتى والتطبيق مغلق.",
                                 style = MaterialTheme.typography.bodySmall
                             )
                             Button(
@@ -160,6 +191,41 @@ fun RemindersDialog(
                                 colors = ButtonDefaults.buttonColors(containerColor = MidnightTeal)
                             ) {
                                 Text("تفعيل الإشعارات الآن", color = Color.White)
+                            }
+                        }
+                    }
+                }
+
+                if (!canExactAlarm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Surface(
+                        color = PendingAmberBg,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, WarmGold.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "لتصل التنبيهات في موعدها الدقيق حتى والتطبيق مغلق تماماً، اسمح بصلاحية «المنبهات والتذكيرات» (Alarms & Reminders):",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MidnightTealDark
+                            )
+                            Button(
+                                onClick = {
+                                    runCatching {
+                                        val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                            data = Uri.parse("package:${context.packageName}")
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(intent)
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = MidnightTeal),
+                                modifier = Modifier.testTag("request_exact_alarm_button")
+                            ) {
+                                Text("تفعيل دقة المواعيد في الخلفية ⏰", color = Color.White)
                             }
                         }
                     }
@@ -208,7 +274,7 @@ fun RemindersDialog(
                             Switch(
                                 checked = settings.bibleReadingReminderEnabled,
                                 onCheckedChange = {
-                                    onUpdateSettings(settings.copy(bibleReadingReminderEnabled = it))
+                                    updateAndEnsurePermission(settings.copy(bibleReadingReminderEnabled = it))
                                 }
                             )
                         }
@@ -334,7 +400,7 @@ fun RemindersDialog(
                             Switch(
                                 checked = settings.dailyTasksReminderEnabled,
                                 onCheckedChange = {
-                                    onUpdateSettings(settings.copy(dailyTasksReminderEnabled = it))
+                                    updateAndEnsurePermission(settings.copy(dailyTasksReminderEnabled = it))
                                 }
                             )
                         }
@@ -484,6 +550,27 @@ fun RemindersDialog(
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Text("تجربة إشعار تشجيعي الآن ✨")
+                }
+
+                TextButton(
+                    onClick = {
+                        runCatching {
+                            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.parse("package:${context.packageName}")
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            context.startActivity(intent)
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("open_app_battery_settings_button")
+                ) {
+                    Text(
+                        text = "لو الإشعارات بتتأخر: افتح إعدادات البطارية واجعلها «غير مقيد» 🔋",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         },

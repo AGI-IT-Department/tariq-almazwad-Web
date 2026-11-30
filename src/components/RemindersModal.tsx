@@ -1,14 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { BellRing, BookOpen, CheckCircle2, Clock, ListChecks, X } from 'lucide-react';
+import { BellRing, BookOpen, CalendarPlus, CheckCircle2, Clock, ListChecks, X } from 'lucide-react';
 import type { ReminderSettings } from '../types';
 import { formatTimeArabic } from '../lib/fastCalendar';
 import { BIBLE_BOOKS, getTodayBibleReading } from '../lib/bibleReadingPlan';
 import { getActiveSyllabusWeek } from '../lib/weeklySyllabus';
 import { formatFastingAndMetaniasReminderAr } from '../lib/spiritualGuides';
 import {
+  downloadRemindersCalendarIcs,
   getNotificationPermission,
   isNotificationSupported,
   requestBrowserNotificationPermission,
+  syncRemindersToServiceWorker,
 } from '../lib/notifications';
 
 interface RemindersModalProps {
@@ -44,6 +46,7 @@ export const RemindersModal: React.FC<RemindersModalProps> = ({
   const [permission, setPermission] = useState<NotificationPermission>(
     getNotificationPermission()
   );
+  const [calendarExportNotice, setCalendarExportNotice] = useState<string | null>(null);
 
   const ntBooks = useMemo(() => BIBLE_BOOKS.filter((b) => b.testament === 'nt'), []);
   const otBooks = useMemo(() => BIBLE_BOOKS.filter((b) => b.testament === 'ot'), []);
@@ -62,6 +65,20 @@ export const RemindersModal: React.FC<RemindersModalProps> = ({
     if (!supportsNotif) return;
     const result = await requestBrowserNotificationPermission();
     setPermission(result);
+    if (result === 'granted') {
+      void syncRemindersToServiceWorker(settings, 'active');
+    }
+  };
+
+  const handleExportToCalendar = () => {
+    const count = downloadRemindersCalendarIcs(settings);
+    if (count === 0) {
+      setCalendarExportNotice('يرجى تفعيل تنبيه واحد على الأقل أولاً قبل الإضافة للتقويم.');
+      return;
+    }
+    setCalendarExportNotice(
+      `تم تجهيز ${count} مواعيد تنبيه! افتح الملف الذي تم تحميله واضغط «إضافة للتقويم» لتصلك التنبيهات في موعدها والموبايل مقفول ✅`
+    );
   };
 
   return (
@@ -104,11 +121,39 @@ export const RemindersModal: React.FC<RemindersModalProps> = ({
         )}
 
         {supportsNotif && permission === 'granted' && (
-          <div className="mb-4 flex items-center gap-2 rounded-2xl border border-status-approved/30 bg-status-approvedBg px-3.5 py-2.5 text-xs font-semibold text-status-approved">
+          <div className="mb-3 flex items-center gap-2 rounded-2xl border border-status-approved/30 bg-status-approvedBg px-3.5 py-2.5 text-xs font-semibold text-status-approved">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             <span>الإشعارات مفعّلة حسب المواعيد التي تحددها أدناه</span>
           </div>
         )}
+
+        <div className="mb-4 rounded-2xl border border-gold-warm/50 bg-midnight/[0.04] p-3.5">
+          <div className="flex items-start gap-2.5">
+            <CalendarPlus className="mt-0.5 h-5 w-5 shrink-0 text-midnight" />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold text-ink-deep">
+                لو الإشعارات بتظهر فقط لما تفتح التطبيق 📱
+              </p>
+              <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">
+                متصفحات الموبايل توقف التنبيهات تلقائياً عند إغلاق التطبيق. أضف مواعيدك لتقويم الموبايل بضغطة واحدة لتصلك التنبيهات على الشاشة الرئيسية بدقة في موعدها يومياً.
+              </p>
+              <button
+                type="button"
+                data-testid="export_reminders_calendar_button"
+                onClick={handleExportToCalendar}
+                className="mt-2.5 inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-midnight px-3.5 py-2 text-xs font-bold text-white transition hover:bg-midnight-dark"
+              >
+                <CalendarPlus className="h-4 w-4" />
+                <span>تثبيت المواعيد في تنبيهات الموبايل (التقويم)</span>
+              </button>
+              {calendarExportNotice && (
+                <p className="mt-2 rounded-xl bg-status-approvedBg px-2.5 py-1.5 text-[11px] font-semibold leading-relaxed text-status-approved">
+                  {calendarExportNotice}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
 
         <div className="space-y-3.5">
           {/* 1. Daily Bible Book & Chapter Plan */}

@@ -21,6 +21,9 @@ import kotlinx.coroutines.launch
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val appContext = context.applicationContext
+        // Immediately re-arm tomorrow's / next week's Doze-proof alarm so reminders keep working even if the app stays closed
+        ReminderScheduler.rescheduleNextOccurrence(appContext, intent)
+
         val reminderType = intent.getStringExtra(ReminderScheduler.EXTRA_REMINDER_TYPE)
             ?: ReminderScheduler.TYPE_STATIC
         val id = intent.getIntExtra(

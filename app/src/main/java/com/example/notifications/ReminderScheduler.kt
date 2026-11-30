@@ -2,6 +2,7 @@ package com.example.notifications
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -18,13 +19,21 @@ import com.example.data.ReminderSettings
 import java.util.Calendar
 
 object ReminderScheduler {
-    const val CHANNEL_ID = "nativity_fast_reminders_channel"
+    // Fresh v2 channel ID ensures IMPORTANCE_HIGH + lockscreen heads-up alerts on all existing installs
+    const val CHANNEL_ID = "nativity_fast_reminders_channel_v2"
     const val CHANNEL_POINTS_APPROVAL = "nativity_points_approval_channel"
 
     const val EXTRA_TITLE = "extra_reminder_title"
     const val EXTRA_MESSAGE = "extra_reminder_message"
     const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
     const val EXTRA_REMINDER_TYPE = "extra_reminder_type"
+    const val EXTRA_SCHEDULE_KIND = "extra_schedule_kind"
+    const val EXTRA_HOUR = "extra_hour"
+    const val EXTRA_MINUTE = "extra_minute"
+    const val EXTRA_DAY_OF_WEEK = "extra_day_of_week"
+
+    const val SCHEDULE_DAILY = "daily"
+    const val SCHEDULE_WEEKLY = "weekly"
 
     const val TYPE_STATIC = "static"
     const val TYPE_DAILY_TASKS = "daily_tasks"
@@ -48,9 +57,12 @@ object ReminderScheduler {
             val remindersChannel = NotificationChannel(
                 CHANNEL_ID,
                 context.getString(R.string.notification_channel_name),
-                NotificationManager.IMPORTANCE_DEFAULT
+                NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = context.getString(R.string.notification_channel_desc)
+                enableVibration(true)
+                enableLights(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
             manager.createNotificationChannel(remindersChannel)
 
@@ -61,6 +73,8 @@ object ReminderScheduler {
             ).apply {
                 description = context.getString(R.string.points_approval_channel_desc)
                 enableVibration(true)
+                enableLights(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
             manager.createNotificationChannel(approvalChannel)
         }
@@ -72,6 +86,15 @@ object ReminderScheduler {
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    fun canScheduleExactAlarms(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            alarmManager.canScheduleExactAlarms()
         } else {
             true
         }
@@ -99,7 +122,7 @@ object ReminderScheduler {
                 requestCode = ID_NIGHT_PRAYER,
                 hour = settings.nightPrayerHour,
                 minute = settings.nightPrayerMinute,
-                title = "تذكير صلاة النوم",
+                title = "تذكير صلاة النوم والأجبية 🌙",
                 message = "قبل ما تنام، اختم يومك بصلاة النوم واشكر ربنا على يومك وسجلها للمراجعة."
             )
         } else {
@@ -113,7 +136,7 @@ object ReminderScheduler {
                 dayOfWeek = settings.liturgyDayOfWeek,
                 hour = settings.liturgyHour,
                 minute = settings.liturgyMinute,
-                title = "القداس الإلهي الأسبوعي",
+                title = "القداس الإلهي الأسبوعي ⛪",
                 message = "تذكير بحضور القداس الإلهي والتناول هذا الأسبوع ضمن تحدي صوم الميلاد."
             )
         } else {
@@ -127,8 +150,8 @@ object ReminderScheduler {
                 dayOfWeek = settings.meetingDayOfWeek,
                 hour = settings.meetingHour,
                 minute = settings.meetingMinute,
-                title = "اجتماع الشباب الجامعي • أبي سيفين",
-                message = "مستنيينك في اجتماع الشباب الجامعي بكنيسة أبي سيفين بالشارقة! لا تنسَ تسجيل حضورك."
+                title = "اجتماع الشباب الجامعي • أبي سيفين ✨",
+                message = "مستنيينك في اجتماع الشباب بكنيسة أبي سيفين بالشارقة! لا تنسَ تسجيل حضورك."
             )
         } else {
             cancelReminder(context, ID_YOUTH_MEETING)
@@ -140,7 +163,7 @@ object ReminderScheduler {
                 requestCode = ID_DAILY_ENCOURAGEMENT,
                 hour = settings.dailyEncouragementHour,
                 minute = settings.dailyEncouragementMinute,
-                title = "آية وتشجيع اليوم • تحدي الميلاد",
+                title = "آية وتشجيع اليوم • تحدي الميلاد ✨",
                 message = "افتح التطبيق واقرأ آية اليوم وتابع تقدمك في تحديات صوم الميلاد وسر الاعتراف."
             )
         } else {
@@ -176,6 +199,47 @@ object ReminderScheduler {
         }
     }
 
+    /**
+     * Immediately re-arms the next occurrence (tomorrow or next week) right after an alarm fires,
+     * because Doze-proof alarms (setExactAndAllowWhileIdle / setAndAllowWhileIdle) are one-shot.
+     */
+    fun rescheduleNextOccurrence(context: Context, firedIntent: Intent) {
+        val requestCode = firedIntent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
+        val kind = firedIntent.getStringExtra(EXTRA_SCHEDULE_KIND) ?: return
+        val hour = firedIntent.getIntExtra(EXTRA_HOUR, -1)
+        val minute = firedIntent.getIntExtra(EXTRA_MINUTE, -1)
+        if (requestCode <= 0 || hour !in 0..23 || minute !in 0..59) return
+
+        val title = firedIntent.getStringExtra(EXTRA_TITLE) ?: "تحدي طريق المزود ✨"
+        val message = firedIntent.getStringExtra(EXTRA_MESSAGE) ?: "تذكير بوردك اليومي في تحدي طريق المزود!"
+        val reminderType = firedIntent.getStringExtra(EXTRA_REMINDER_TYPE) ?: TYPE_STATIC
+
+        if (kind == SCHEDULE_WEEKLY) {
+            val dayOfWeek = firedIntent.getIntExtra(EXTRA_DAY_OF_WEEK, Calendar.FRIDAY)
+            scheduleWeeklyReminder(
+                context = context,
+                requestCode = requestCode,
+                dayOfWeek = dayOfWeek,
+                hour = hour,
+                minute = minute,
+                title = title,
+                message = message,
+                forceFutureOffsetMillis = 60_000L
+            )
+        } else {
+            scheduleDailyReminder(
+                context = context,
+                requestCode = requestCode,
+                hour = hour,
+                minute = minute,
+                title = title,
+                message = message,
+                reminderType = reminderType,
+                forceFutureOffsetMillis = 60_000L
+            )
+        }
+    }
+
     private fun scheduleDailyReminder(
         context: Context,
         requestCode: Int,
@@ -183,25 +247,32 @@ object ReminderScheduler {
         minute: Int,
         title: String,
         message: String,
-        reminderType: String = TYPE_STATIC
+        reminderType: String = TYPE_STATIC,
+        forceFutureOffsetMillis: Long = 0L
     ) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val minTrigger = System.currentTimeMillis() + forceFutureOffsetMillis
         val triggerCal = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, hour)
             set(Calendar.MINUTE, minute)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
-            if (timeInMillis <= System.currentTimeMillis()) {
+            while (timeInMillis <= minTrigger) {
                 add(Calendar.DAY_OF_YEAR, 1)
             }
         }
-        val pendingIntent = buildPendingIntent(context, requestCode, title, message, reminderType)
-        alarmManager.setInexactRepeating(
-            AlarmManager.RTC_WAKEUP,
-            triggerCal.timeInMillis,
-            AlarmManager.INTERVAL_DAY,
-            pendingIntent
+        val pendingIntent = buildPendingIntent(
+            context = context,
+            requestCode = requestCode,
+            title = title,
+            message = message,
+            reminderType = reminderType,
+            scheduleKind = SCHEDULE_DAILY,
+            hour = hour,
+            minute = minute,
+            dayOfWeek = -1
         )
+        scheduleDozeSafeAlarm(context, alarmManager, triggerCal.timeInMillis, pendingIntent)
     }
 
     private fun scheduleWeeklyReminder(
@@ -211,26 +282,67 @@ object ReminderScheduler {
         hour: Int,
         minute: Int,
         title: String,
-        message: String
+        message: String,
+        forceFutureOffsetMillis: Long = 0L
     ) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val minTrigger = System.currentTimeMillis() + forceFutureOffsetMillis
         val triggerCal = Calendar.getInstance().apply {
             set(Calendar.DAY_OF_WEEK, dayOfWeek)
             set(Calendar.HOUR_OF_DAY, hour)
             set(Calendar.MINUTE, minute)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
-            if (timeInMillis <= System.currentTimeMillis()) {
+            while (timeInMillis <= minTrigger) {
                 add(Calendar.WEEK_OF_YEAR, 1)
             }
         }
-        val pendingIntent = buildPendingIntent(context, requestCode, title, message)
-        alarmManager.setInexactRepeating(
-            AlarmManager.RTC_WAKEUP,
-            triggerCal.timeInMillis,
-            AlarmManager.INTERVAL_DAY * 7L,
-            pendingIntent
+        val pendingIntent = buildPendingIntent(
+            context = context,
+            requestCode = requestCode,
+            title = title,
+            message = message,
+            reminderType = TYPE_STATIC,
+            scheduleKind = SCHEDULE_WEEKLY,
+            hour = hour,
+            minute = minute,
+            dayOfWeek = dayOfWeek
         )
+        scheduleDozeSafeAlarm(context, alarmManager, triggerCal.timeInMillis, pendingIntent)
+    }
+
+    /**
+     * Fires reliably even when the phone is locked in Doze mode and the app is closed.
+     * Uses setExactAndAllowWhileIdle when exact alarms are allowed, with safe fallback to
+     * setAndAllowWhileIdle (never setInexactRepeating which Doze mode blocks indefinitely).
+     */
+    private fun scheduleDozeSafeAlarm(
+        context: Context,
+        alarmManager: AlarmManager,
+        triggerAtMillis: Long,
+        pendingIntent: PendingIntent
+    ) {
+        try {
+            if (canScheduleExactAlarms(context)) {
+                alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMillis,
+                    pendingIntent
+                )
+            } else {
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMillis,
+                    pendingIntent
+                )
+            }
+        } catch (_: SecurityException) {
+            alarmManager.setAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP,
+                triggerAtMillis,
+                pendingIntent
+            )
+        }
     }
 
     private fun cancelReminder(context: Context, requestCode: Int) {
@@ -250,13 +362,21 @@ object ReminderScheduler {
         requestCode: Int,
         title: String,
         message: String,
-        reminderType: String = TYPE_STATIC
+        reminderType: String = TYPE_STATIC,
+        scheduleKind: String = SCHEDULE_DAILY,
+        hour: Int = 8,
+        minute: Int = 0,
+        dayOfWeek: Int = -1
     ): PendingIntent {
         val intent = Intent(context, ReminderReceiver::class.java).apply {
             putExtra(EXTRA_TITLE, title)
             putExtra(EXTRA_MESSAGE, message)
             putExtra(EXTRA_NOTIFICATION_ID, requestCode)
             putExtra(EXTRA_REMINDER_TYPE, reminderType)
+            putExtra(EXTRA_SCHEDULE_KIND, scheduleKind)
+            putExtra(EXTRA_HOUR, hour)
+            putExtra(EXTRA_MINUTE, minute)
+            putExtra(EXTRA_DAY_OF_WEEK, dayOfWeek)
         }
         return PendingIntent.getBroadcast(
             context,
@@ -290,7 +410,10 @@ object ReminderScheduler {
             .setContentTitle(title)
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setContentIntent(contentPendingIntent)
             .setAutoCancel(true)
             .build()
@@ -328,6 +451,8 @@ object ReminderScheduler {
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setContentIntent(contentPendingIntent)
             .setAutoCancel(true)
