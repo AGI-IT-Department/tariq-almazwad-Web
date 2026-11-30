@@ -698,6 +698,60 @@ export function useChallengeApp() {
     [submissions, showToast]
   );
 
+  const updateSubmissionStatus = useCallback(
+    async (
+      submissionId: string,
+      newStatus: 'approved' | 'pending' | 'rejected',
+      adminNote = ''
+    ) => {
+      const existing = submissions.find((s) => s.id === submissionId);
+      if (!existing) {
+        showToast('المشاركة غير موجودة');
+        return;
+      }
+      if (existing.status === newStatus) return;
+
+      const updated: TaskSubmission = {
+        ...existing,
+        status: newStatus,
+        adminNote:
+          adminNote.trim() ||
+          (newStatus === 'approved'
+            ? 'أحسنت! ربنا يبارك تعبك'
+            : newStatus === 'pending'
+              ? 'تمت إعادة المهمة لحالة قيد المراجعة بواسطة الخادم'
+              : 'يرجى مراجعة المهمة وإعادة الإرسال'),
+        reviewedAt: newStatus === 'pending' ? null : Date.now(),
+      };
+
+      if (supabaseClient.isConfigured) {
+        try {
+          await supabaseClient.upsertSubmission(updated);
+        } catch {
+          showToast('تعذر تحديث حالة المشاركة في Supabase');
+          return;
+        }
+      }
+
+      const nextSubs = submissions.map((s) => (s.id === submissionId ? updated : s));
+      setSubmissions(nextSubs);
+      localStore.saveSubmissions(nextSubs);
+
+      if (newStatus === 'approved') {
+        showToast(`تم اعتماد «${updated.taskTitle}» (+${updated.points} نقطة) ✅`);
+      } else if (newStatus === 'pending') {
+        showToast(
+          existing.status === 'approved'
+            ? `تم إرجاع «${updated.taskTitle}» إلى معلق ⏳ (خُصم ${updated.points} نقطة من المعتمد)`
+            : `تم إرجاع «${updated.taskTitle}» إلى معلق ⏳`
+        );
+      } else {
+        showToast(`تم تغيير حالة «${updated.taskTitle}» إلى مرفوض ❌`);
+      }
+    },
+    [submissions, showToast]
+  );
+
   const approveAllPending = useCallback(async () => {
     const now = Date.now();
     if (supabaseClient.isConfigured) {
@@ -1275,6 +1329,7 @@ export function useChallengeApp() {
     unlockAdmin,
     lockAdmin,
     reviewSubmission,
+    updateSubmissionStatus,
     approveAllPending,
     approveSelectedPending,
     adjustUserBonus,

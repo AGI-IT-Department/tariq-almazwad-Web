@@ -470,6 +470,45 @@ class ChallengeRepository(
         return Result.success(if (approve) "تم الاعتماد وإضافة ${updated.points} نقطة!" else "تم رفض المشاركة")
     }
 
+    suspend fun updateSubmissionStatus(
+        submissionId: String,
+        newStatus: SubmissionStatus,
+        adminNote: String = ""
+    ): Result<String> {
+        val existing = submissionDao.findById(submissionId)
+            ?: return Result.failure(IllegalStateException("المشاركة غير موجودة"))
+        if (existing.status == newStatus.key) {
+            return Result.success("لا يوجد تغيير في حالة المهمة")
+        }
+        val updated = existing.copy(
+            status = newStatus.key,
+            adminNote = adminNote.trim().ifEmpty {
+                when (newStatus) {
+                    SubmissionStatus.APPROVED -> "أحسنت! ربنا يبارك تعبك"
+                    SubmissionStatus.PENDING -> "تمت إعادة المهمة لحالة قيد المراجعة بواسطة الخادم"
+                    SubmissionStatus.REJECTED -> "يرجى مراجعة المهمة وإعادة الإرسال"
+                }
+            },
+            reviewedAt = if (newStatus == SubmissionStatus.PENDING) null else System.currentTimeMillis()
+        )
+        if (supabase.isConfigured) {
+            supabase.upsertSubmission(updated).onFailure {
+                return Result.failure(IllegalStateException("تعذر تحديث حالة المشاركة في Supabase"))
+            }
+        }
+        submissionDao.upsert(updated)
+        val message = when (newStatus) {
+            SubmissionStatus.APPROVED -> "تم اعتماد «${updated.taskTitle}» (+${updated.points} نقطة) ✅"
+            SubmissionStatus.PENDING -> if (existing.status == SubmissionStatus.APPROVED.key) {
+                "تم إرجاع «${updated.taskTitle}» إلى معلق ⏳ (خُصم ${updated.points} نقطة من المعتمد)"
+            } else {
+                "تم إرجاع «${updated.taskTitle}» إلى معلق ⏳"
+            }
+            SubmissionStatus.REJECTED -> "تم تغيير حالة «${updated.taskTitle}» إلى مرفوض ❌"
+        }
+        return Result.success(message)
+    }
+
     suspend fun approveAllPending(): Result<String> {
         val now = System.currentTimeMillis()
         if (supabase.isConfigured) {

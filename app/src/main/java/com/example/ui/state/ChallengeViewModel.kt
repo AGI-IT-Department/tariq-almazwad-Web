@@ -326,6 +326,18 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun updateSubmissionStatus(
+        submissionId: String,
+        newStatus: SubmissionStatus,
+        note: String = ""
+    ) {
+        viewModelScope.launch {
+            val result = repository.updateSubmissionStatus(submissionId, newStatus, note)
+            result.onSuccess { emitMessage(it) }
+                .onFailure { emitMessage(it.message ?: "تعذر تعديل حالة الاعتماد") }
+        }
+    }
+
     fun approveAllPending() {
         viewModelScope.launch {
             val result = repository.approveAllPending()

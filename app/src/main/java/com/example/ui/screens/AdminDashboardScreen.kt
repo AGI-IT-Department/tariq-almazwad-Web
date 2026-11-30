@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.WorkspacePremium
@@ -91,6 +92,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.AppConfigEntity
 import com.example.data.AutoContentBank
 import com.example.data.AutoWeeklyQuiz
@@ -98,6 +100,7 @@ import com.example.data.ChallengeTask
 import com.example.data.FastCalendar
 import com.example.data.LeaderboardEntry
 import com.example.data.OfficialReadingPlan
+import com.example.data.SubmissionStatus
 import com.example.data.TaskFrequency
 import com.example.data.TaskSubmission
 import com.example.data.YouthUser
@@ -115,7 +118,10 @@ import com.example.ui.theme.MedalSilver
 import com.example.ui.theme.MidnightTeal
 import com.example.ui.theme.MidnightTealDark
 import com.example.ui.theme.NativityBurgundy
+import com.example.ui.theme.PendingAmber
+import com.example.ui.theme.PendingAmberBg
 import com.example.ui.theme.RejectedRed
+import com.example.ui.theme.RejectedRedBg
 import com.example.ui.theme.WarmGold
 import com.example.ui.theme.WhatsAppGreen
 
@@ -126,6 +132,7 @@ fun AdminDashboardScreen(
     onClose: () -> Unit,
     onLock: () -> Unit,
     onReviewSubmission: (String, Boolean, String) -> Unit,
+    onUpdateSubmissionStatus: (String, SubmissionStatus, String) -> Unit,
     onApproveAllPending: () -> Unit,
     onApproveSelectedPending: (List<String>) -> Unit,
     onAdjustBonus: (String, Int, String) -> Unit,
@@ -597,6 +604,10 @@ fun AdminDashboardScreen(
                 )
                 1 -> AdminLeaderboardAndUsersTab(
                     entries = uiState.leaderboard,
+                    allSubmissions = uiState.allSubmissions,
+                    onUpdateSubmissionStatus = { id, status ->
+                        onUpdateSubmissionStatus(id, status, "")
+                    },
                     onAddUserClick = { showAddUserDialog = true },
                     onOpenReminderClick = { showReminderDialog = true },
                     onBonusClick = { bonusTargetEntry = it },
@@ -1343,6 +1354,8 @@ private fun AdminPendingQueueTab(
 @Composable
 private fun AdminLeaderboardAndUsersTab(
     entries: List<LeaderboardEntry>,
+    allSubmissions: List<TaskSubmission>,
+    onUpdateSubmissionStatus: (String, SubmissionStatus) -> Unit,
     onAddUserClick: () -> Unit,
     onOpenReminderClick: () -> Unit,
     onBonusClick: (LeaderboardEntry) -> Unit,
@@ -1358,6 +1371,20 @@ private fun AdminLeaderboardAndUsersTab(
 
     var query by remember { mutableStateOf("") }
     var expandedUserId by remember { mutableStateOf<String?>(null) }
+    var statusFilter by remember { mutableStateOf("approved") }
+
+    val submissionsByUser = remember(allSubmissions) {
+        val isTrialNow = FastCalendar.isTrialMode()
+        val counted = if (isTrialNow) {
+            allSubmissions
+        } else {
+            allSubmissions.filter { FastCalendar.isOfficialSubmission(it) }
+        }
+        counted
+            .filterNot { it.points == 0 && it.periodKey.startsWith("BONUS_") }
+            .sortedByDescending { it.submittedAt }
+            .groupBy { it.userId }
+    }
 
     val filtered = remember(entries, query) {
         if (query.isBlank()) entries
@@ -1521,7 +1548,17 @@ private fun AdminLeaderboardAndUsersTab(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .clickable {
-                            expandedUserId = if (isExpanded) null else entry.user.id
+                            if (isExpanded) {
+                                expandedUserId = null
+                            } else {
+                                expandedUserId = entry.user.id
+                                val subs = submissionsByUser[entry.user.id].orEmpty()
+                                statusFilter = if (subs.any { it.status == SubmissionStatus.APPROVED.key }) {
+                                    "approved"
+                                } else {
+                                    "all"
+                                }
+                            }
                         }
                         .testTag("admin_user_row_${entry.user.id}")
                 ) {
@@ -1713,6 +1750,328 @@ private fun AdminLeaderboardAndUsersTab(
                                         Icon(Icons.Filled.Delete, contentDescription = null, tint = deleteAccentColor, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text("حذف", style = MaterialTheme.typography.labelMedium, color = deleteAccentColor)
+                                    }
+                                }
+
+                                // Participant Submissions Breakdown & Status Toggle
+                                val userSubs = submissionsByUser[entry.user.id].orEmpty()
+                                val approvedSubs = userSubs.filter { it.status == SubmissionStatus.APPROVED.key }
+                                val pendingSubs = userSubs.filter { it.status == SubmissionStatus.PENDING.key }
+                                val rejectedSubs = userSubs.filter { it.status == SubmissionStatus.REJECTED.key }
+                                val visibleSubs = when (statusFilter) {
+                                    "approved" -> approvedSubs
+                                    "pending" -> pendingSubs
+                                    "rejected" -> rejectedSubs
+                                    else -> userSubs
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isDark) {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                    } else {
+                                        Color(0xFFFAF6EC)
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "تفاصيل المهام والنقاط (${userSubs.size})",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (isDark) BrightGold else MidnightTeal
+                                            )
+                                            if (entry.user.bonusPoints != 0) {
+                                                Surface(
+                                                    color = WarmGold.copy(alpha = 0.22f),
+                                                    shape = RoundedCornerShape(50)
+                                                ) {
+                                                    val sign = if (entry.user.bonusPoints > 0) "+" else ""
+                                                    Text(
+                                                        text = "بونص: $sign${entry.user.bonusPoints}",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = pointsTextColor,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        // Filter chips row
+                                        val filterOptions = listOf(
+                                            "approved" to "معتمد (${approvedSubs.size})",
+                                            "pending" to "معلق (${pendingSubs.size})",
+                                            "rejected" to "مرفوض (${rejectedSubs.size})",
+                                            "all" to "الكل (${userSubs.size})"
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            filterOptions.forEach { (key, label) ->
+                                                val selected = statusFilter == key
+                                                Surface(
+                                                    color = if (selected) {
+                                                        if (isDark) WarmGold else MidnightTeal
+                                                    } else {
+                                                        MaterialTheme.colorScheme.surface
+                                                    },
+                                                    border = if (selected) null else BorderStroke(
+                                                        0.8.dp,
+                                                        MaterialTheme.colorScheme.outlineVariant
+                                                    ),
+                                                    shape = RoundedCornerShape(9.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(34.dp)
+                                                        .clip(RoundedCornerShape(9.dp))
+                                                        .clickable { statusFilter = key }
+                                                        .testTag("admin_user_subs_filter_$key")
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Text(
+                                                            text = label,
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            color = if (selected) {
+                                                                if (isDark) MidnightTealDark else Color.White
+                                                            } else {
+                                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if (visibleSubs.isEmpty()) {
+                                            Text(
+                                                text = when (statusFilter) {
+                                                    "approved" -> "لا توجد مهام معتمدة لهذا المشارك بعد."
+                                                    "pending" -> "لا توجد مهام معلقة حالياً."
+                                                    "rejected" -> "لا توجد مهام مرفوضة."
+                                                    else -> "لم يسجل هذا المشارك أي مهام بعد."
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(vertical = 8.dp)
+                                            )
+                                        } else {
+                                            Column(
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                visibleSubs.forEach { sub ->
+                                                    val isApproved = sub.status == SubmissionStatus.APPROVED.key
+                                                    val isPending = sub.status == SubmissionStatus.PENDING.key
+                                                    val isRejected = sub.status == SubmissionStatus.REJECTED.key
+
+                                                    Surface(
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        color = MaterialTheme.colorScheme.surface,
+                                                        border = BorderStroke(
+                                                            0.8.dp,
+                                                            MaterialTheme.colorScheme.outlineVariant
+                                                        ),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .testTag("admin_user_sub_${sub.id}")
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(10.dp),
+                                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = sub.taskTitle,
+                                                                style = MaterialTheme.typography.labelLarge,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = MaterialTheme.colorScheme.onSurface
+                                                            )
+
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                            ) {
+                                                                Surface(
+                                                                    color = WarmGold.copy(alpha = if (isDark) 0.22f else 0.18f),
+                                                                    shape = RoundedCornerShape(6.dp)
+                                                                ) {
+                                                                    Text(
+                                                                        text = "+${sub.points} نقطة",
+                                                                        fontSize = 10.sp,
+                                                                        fontWeight = FontWeight.ExtraBold,
+                                                                        color = pointsTextColor,
+                                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                    )
+                                                                }
+                                                                Surface(
+                                                                    color = when {
+                                                                        isApproved -> ApprovedEmeraldBg
+                                                                        isPending -> PendingAmberBg
+                                                                        else -> RejectedRedBg
+                                                                    },
+                                                                    shape = RoundedCornerShape(6.dp)
+                                                                ) {
+                                                                    Text(
+                                                                        text = when {
+                                                                            isApproved -> "معتمد ✅"
+                                                                            isPending -> "معلق ⏳"
+                                                                            else -> "مرفوض ❌"
+                                                                        },
+                                                                        fontSize = 10.sp,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        color = when {
+                                                                            isApproved -> ApprovedEmerald
+                                                                            isPending -> PendingAmber
+                                                                            else -> RejectedRed
+                                                                        },
+                                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                    )
+                                                                }
+                                                                Text(
+                                                                    text = formatTimestampArabic(sub.submittedAt),
+                                                                    fontSize = 10.sp,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                    modifier = Modifier.weight(1f)
+                                                                )
+                                                            }
+
+                                                            if (sub.note.isNotBlank()) {
+                                                                Text(
+                                                                    text = "«${sub.note.trim()}»",
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
+
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                            ) {
+                                                                if (!isApproved) {
+                                                                    Button(
+                                                                        onClick = {
+                                                                            onUpdateSubmissionStatus(
+                                                                                sub.id,
+                                                                                SubmissionStatus.APPROVED
+                                                                            )
+                                                                        },
+                                                                        colors = ButtonDefaults.buttonColors(
+                                                                            containerColor = ApprovedEmerald
+                                                                        ),
+                                                                        shape = RoundedCornerShape(9.dp),
+                                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                                        modifier = Modifier
+                                                                            .weight(1f)
+                                                                            .height(36.dp)
+                                                                            .testTag("admin_sub_approve_${sub.id}")
+                                                                    ) {
+                                                                        Icon(
+                                                                            Icons.Filled.CheckCircle,
+                                                                            contentDescription = null,
+                                                                            tint = Color.White,
+                                                                            modifier = Modifier.size(14.dp)
+                                                                        )
+                                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                                        Text(
+                                                                            text = "اعتماد (+${sub.points})",
+                                                                            fontSize = 11.sp,
+                                                                            fontWeight = FontWeight.Bold,
+                                                                            color = Color.White,
+                                                                            maxLines = 1
+                                                                        )
+                                                                    }
+                                                                }
+                                                                if (!isPending) {
+                                                                    OutlinedButton(
+                                                                        onClick = {
+                                                                            onUpdateSubmissionStatus(
+                                                                                sub.id,
+                                                                                SubmissionStatus.PENDING
+                                                                            )
+                                                                        },
+                                                                        border = BorderStroke(1.dp, PendingAmber.copy(alpha = 0.7f)),
+                                                                        colors = ButtonDefaults.outlinedButtonColors(
+                                                                            containerColor = PendingAmberBg.copy(alpha = if (isDark) 0.16f else 0.75f),
+                                                                            contentColor = if (isDark) BrightGold else PendingAmber
+                                                                        ),
+                                                                        shape = RoundedCornerShape(9.dp),
+                                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                                        modifier = Modifier
+                                                                            .weight(1f)
+                                                                            .height(36.dp)
+                                                                            .testTag("admin_sub_pending_${sub.id}")
+                                                                    ) {
+                                                                        Icon(
+                                                                            Icons.Filled.Restore,
+                                                                            contentDescription = null,
+                                                                            modifier = Modifier.size(14.dp)
+                                                                        )
+                                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                                        Text(
+                                                                            text = "إرجاع لمعلق ⏳",
+                                                                            fontSize = 11.sp,
+                                                                            fontWeight = FontWeight.Bold,
+                                                                            maxLines = 1
+                                                                        )
+                                                                    }
+                                                                }
+                                                                if (!isRejected) {
+                                                                    OutlinedButton(
+                                                                        onClick = {
+                                                                            onUpdateSubmissionStatus(
+                                                                                sub.id,
+                                                                                SubmissionStatus.REJECTED
+                                                                            )
+                                                                        },
+                                                                        border = BorderStroke(1.dp, deleteAccentColor.copy(alpha = 0.6f)),
+                                                                        shape = RoundedCornerShape(9.dp),
+                                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                                        modifier = Modifier
+                                                                            .height(36.dp)
+                                                                            .testTag("admin_sub_reject_${sub.id}")
+                                                                    ) {
+                                                                        Icon(
+                                                                            Icons.Filled.Cancel,
+                                                                            contentDescription = null,
+                                                                            tint = deleteAccentColor,
+                                                                            modifier = Modifier.size(14.dp)
+                                                                        )
+                                                                        Spacer(modifier = Modifier.width(3.dp))
+                                                                        Text(
+                                                                            text = "رفض",
+                                                                            fontSize = 11.sp,
+                                                                            fontWeight = FontWeight.Bold,
+                                                                            color = deleteAccentColor
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

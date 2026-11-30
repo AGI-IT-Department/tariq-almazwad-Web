@@ -177,6 +177,7 @@ fun TariqAlMazwadApp(
                     onClose = viewModel::closeAdmin,
                     onLock = viewModel::lockAdmin,
                     onReviewSubmission = viewModel::reviewSubmission,
+                    onUpdateSubmissionStatus = viewModel::updateSubmissionStatus,
                     onApproveAllPending = viewModel::approveAllPending,
                     onApproveSelectedPending = viewModel::approveSelectedPending,
                     onAdjustBonus = viewModel::adjustUserBonus,

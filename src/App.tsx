@@ -69,6 +69,7 @@ export const App: React.FC = () => {
           onClose={app.closeAdmin}
           onLock={app.lockAdmin}
           onReviewSubmission={app.reviewSubmission}
+          onUpdateSubmissionStatus={app.updateSubmissionStatus}
           onApproveAllPending={app.approveAllPending}
           onApproveSelectedPending={app.approveSelectedPending}
           onAdjustBonus={app.adjustUserBonus}
