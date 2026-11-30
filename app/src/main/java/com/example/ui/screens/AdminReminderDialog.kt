@@ -161,12 +161,14 @@ fun AdminReminderDialog(
     var title by remember { mutableStateOf(DEFAULT_REMINDER_TITLES[AdminReminderScope.DAILY].orEmpty()) }
     var message by remember { mutableStateOf(DEFAULT_REMINDER_MESSAGES[AdminReminderScope.DAILY].orEmpty()) }
     var hasCustomMessage by remember { mutableStateOf(false) }
-    var alsoSendWhatsApp by remember { mutableStateOf(true) }
+    var sendInApp by remember { mutableStateOf(true) }
+    var sendWhatsApp by remember { mutableStateOf(true) }
     var showRecipients by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
 
     // Post-broadcast Personal WhatsApp sequential queue state
     var waQueueTargets by remember { mutableStateOf<List<MissingYouthInfo>?>(null) }
+    var waSentToApp by remember { mutableStateOf(false) }
     var waAppOnlyCount by remember { mutableIntStateOf(0) }
     var waTotalAppSent by remember { mutableIntStateOf(0) }
     var waSnapshotMessage by remember { mutableStateOf("") }
@@ -253,6 +255,9 @@ fun AdminReminderDialog(
     val targetsAppOnly = remember(activeTargets) {
         activeTargets.filter { it.normalizedPhone == null }
     }
+    val effectiveSendInApp = sendInApp
+    val effectiveSendWhatsApp = sendWhatsApp && targetsWithPhone.isNotEmpty()
+    val hasSelectedChannel = effectiveSendInApp || effectiveSendWhatsApp
 
     fun personalizedWhatsAppText(fullName: String, bodyText: String): String =
         "سلام ونعمة يا $fullName ✨\n${bodyText.trim()}"
@@ -335,39 +340,78 @@ fun AdminReminderDialog(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
-                    Surface(
-                        color = ApprovedEmeraldBg,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, ApprovedEmerald.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                    if (waSentToApp) {
+                        Surface(
+                            color = ApprovedEmeraldBg,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, ApprovedEmerald.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.CheckCircle,
-                                    contentDescription = null,
-                                    tint = ApprovedEmerald,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "تم إرسال التذكير داخل التطبيق لـ ($waTotalAppSent) شاب بنجاح!",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ApprovedEmerald
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = null,
+                                        tint = ApprovedEmerald,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "تم إرسال التذكير داخل التطبيق لـ ($waTotalAppSent) شاب بنجاح!",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ApprovedEmerald
+                                    )
+                                }
+                                if (waAppOnlyCount > 0) {
+                                    Text(
+                                        text = "• منهم $waAppOnlyCount شاب بدون رقم مسجل — وصلهم التذكير على التطبيق فقط.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MidnightTealDark
+                                    )
+                                }
                             }
-                            if (waAppOnlyCount > 0) {
-                                Text(
-                                    text = "• منهم $waAppOnlyCount شاب بدون رقم مسجل — وصلهم التذكير على التطبيق فقط.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MidnightTealDark
-                                )
+                        }
+                    } else {
+                        Surface(
+                            color = WhatsAppGreen.copy(alpha = if (isDark) 0.14f else 0.08f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, WhatsAppGreen.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Chat,
+                                        contentDescription = null,
+                                        tint = WhatsAppGreen,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "وضع الإرسال عبر واتساب العادي فقط (بدون إشعار داخل التطبيق)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = WhatsAppGreen
+                                    )
+                                }
+                                if (waAppOnlyCount > 0) {
+                                    Text(
+                                        text = "• يوجد $waAppOnlyCount شاب بدون رقم مسجل لم يُدرجوا في قائمة واتساب.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
@@ -386,7 +430,11 @@ fun AdminReminderDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "مرسل: $sentCount • بدون واتساب: $skippedCount",
+                                    text = if (waSentToApp) {
+                                        "مرسل: $sentCount • بدون واتساب (تطبيق فقط): $skippedCount"
+                                    } else {
+                                        "مرسل: $sentCount • بدون واتساب: $skippedCount"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = accentTextColor
@@ -493,7 +541,11 @@ fun AdminReminderDialog(
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = "ليس لديه واتساب — تخطي (مكتفي بالتطبيق)",
+                                        text = if (waSentToApp) {
+                                            "ليس لديه واتساب — تخطي (مكتفي بالتطبيق)"
+                                        } else {
+                                            "ليس لديه واتساب — تخطي"
+                                        },
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -526,7 +578,11 @@ fun AdminReminderDialog(
                                     color = ApprovedEmerald
                                 )
                                 Text(
-                                    text = "أُرسل لـ $sentCount عبر واتساب العادي، ووصل التذكير بالتطبيق للجميع.",
+                                    text = if (waSentToApp) {
+                                        "أُرسل لـ $sentCount عبر واتساب العادي، ووصل التذكير بالتطبيق للجميع."
+                                    } else {
+                                        "أُرسل لـ $sentCount عبر واتساب العادي (بدون إشعار داخل التطبيق)."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MidnightTealDark,
                                     textAlign = TextAlign.Center
@@ -598,7 +654,7 @@ fun AdminReminderDialog(
                                             shape = RoundedCornerShape(50)
                                         ) {
                                             Text(
-                                                text = "تطبيق فقط 📱",
+                                                text = if (waSentToApp) "تطبيق فقط 📱" else "بدون واتساب",
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -717,7 +773,7 @@ fun AdminReminderDialog(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "يصل داخل التطبيق للجميع + متابعة سريعة عبر واتساب العادي",
+                                text = "اختر قناة الإرسال في كل مرة: داخل التطبيق، واتساب العادي، أو بالاثنين معاً",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -924,17 +980,114 @@ fun AdminReminderDialog(
                         .testTag("admin_reminder_message_input")
                 )
 
-                // 3) Personal WhatsApp Channel Toggle
+                // 3) Reminder Delivery Channels (In-App and/or Personal WhatsApp)
                 if (activeTargets.isNotEmpty()) {
+                    Text(
+                        text = "3. اختر قناة التذكير (يمكنك اختيار واحدة أو الاثنين معاً):",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = accentTextColor
+                    )
+
+                    // Channel A: In-App Notification
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = WhatsAppGreen.copy(alpha = if (isDark) 0.12f else 0.08f),
-                        border = BorderStroke(1.dp, WhatsAppGreen.copy(alpha = 0.4f)),
+                        color = if (effectiveSendInApp) {
+                            MidnightTeal.copy(alpha = if (isDark) 0.22f else 0.07f)
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (effectiveSendInApp) {
+                                MidnightTeal.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { sendInApp = !sendInApp }
+                            .testTag("admin_reminder_inapp_toggle")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Checkbox(
+                                checked = effectiveSendInApp,
+                                onCheckedChange = { sendInApp = it },
+                                colors = CheckboxDefaults.colors(checkedColor = MidnightTeal)
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(top = 6.dp, end = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PhoneAndroid,
+                                        contentDescription = null,
+                                        tint = accentTextColor,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "إرسال عبر التطبيق (إشعار مباشر)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = accentTextColor
+                                    )
+                                    Surface(
+                                        color = MidnightTeal.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(50)
+                                    ) {
+                                        Text(
+                                            text = "${activeTargets.size} شاب",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = accentTextColor,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "يظهر كإشعار وبطاقة تذكير داخل التطبيق لجميع المستهدفين فور فتحه أو في التنبيهات.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    // Channel B: Personal WhatsApp
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (effectiveSendWhatsApp) {
+                            WhatsAppGreen.copy(alpha = if (isDark) 0.14f else 0.08f)
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (effectiveSendWhatsApp) {
+                                WhatsAppGreen.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            }
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .clickable(enabled = targetsWithPhone.isNotEmpty()) {
-                                alsoSendWhatsApp = !alsoSendWhatsApp
+                                sendWhatsApp = !sendWhatsApp
                             }
                             .testTag("admin_reminder_whatsapp_toggle")
                     ) {
@@ -946,9 +1099,9 @@ fun AdminReminderDialog(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Checkbox(
-                                checked = alsoSendWhatsApp && targetsWithPhone.isNotEmpty(),
+                                checked = effectiveSendWhatsApp,
                                 enabled = targetsWithPhone.isNotEmpty(),
-                                onCheckedChange = { alsoSendWhatsApp = it },
+                                onCheckedChange = { sendWhatsApp = it },
                                 colors = CheckboxDefaults.colors(checkedColor = WhatsAppGreen)
                             )
                             Column(
@@ -961,8 +1114,14 @@ fun AdminReminderDialog(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Chat,
+                                        contentDescription = null,
+                                        tint = WhatsAppGreen,
+                                        modifier = Modifier.size(15.dp)
+                                    )
                                     Text(
-                                        text = "إرسال عبر واتساب العادي أيضاً 💬",
+                                        text = "إرسال عبر واتساب العادي (الشخصي)",
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = accentTextColor
@@ -981,15 +1140,35 @@ fun AdminReminderDialog(
                                     }
                                 }
                                 Text(
-                                    text = if (targetsAppOnly.isNotEmpty()) {
-                                        "يصل التذكير بالتطبيق للجميع (${targetsAppOnly.size} بدون رقم)، ثم يفتح لك قائمة الإرسال السريع لواتسابك الشخصي العادي فقط (بدون واتساب بيزنس)."
-                                    } else {
-                                        "يصل التذكير بالتطبيق للجميع، ثم يفتح لك قائمة الإرسال السريع لواتسابك الشخصي العادي فقط (بدون واتساب بيزنس)."
+                                    text = when {
+                                        effectiveSendInApp && effectiveSendWhatsApp ->
+                                            "يفتح قائمة الإرسال السريع لواتسابك الشخصي العادي (وليس بيزنس)، ومن ليس لديه واتساب يُكتفى بتذكيره بالتطبيق."
+                                        !effectiveSendInApp && effectiveSendWhatsApp ->
+                                            "يفتح قائمة الإرسال السريع لواتسابك الشخصي العادي فقط (وليس بيزنس) بدون إرسال إشعار داخل التطبيق."
+                                        else ->
+                                            "يفتح قائمة الإرسال السريع لواتسابك الشخصي العادي (وليس واتساب بيزنس) للأرقام المسجلة."
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                        }
+                    }
+
+                    if (!hasSelectedChannel) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "اختر قناة إرسال واحدة على الأقل (التطبيق أو واتساب العادي)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
                         }
                     }
                 }
@@ -1152,15 +1331,31 @@ fun AdminReminderDialog(
                         }
                     }
                 } else {
+                    val isWhatsAppOnly = !effectiveSendInApp && effectiveSendWhatsApp
                     Button(
-                        enabled = !sending && message.isNotBlank(),
+                        enabled = !sending && message.isNotBlank() && hasSelectedChannel,
                         onClick = {
-                            sending = true
                             val snapshotTargets = targetsWithPhone
                             val snapshotAppOnly = targetsAppOnly.size
                             val snapshotTotal = activeTargets.size
                             val snapshotMsg = message
-                            val openWaAfter = alsoSendWhatsApp && snapshotTargets.isNotEmpty()
+                            val openWaAfter = effectiveSendWhatsApp
+
+                            if (!effectiveSendInApp) {
+                                if (openWaAfter) {
+                                    waStatuses = snapshotTargets.associate {
+                                        it.user.id to WhatsAppItemStatus.PENDING
+                                    }
+                                    waSnapshotMessage = snapshotMsg
+                                    waSentToApp = false
+                                    waTotalAppSent = 0
+                                    waAppOnlyCount = snapshotAppOnly
+                                    waQueueTargets = snapshotTargets
+                                }
+                                return@Button
+                            }
+
+                            sending = true
                             onSend(
                                 scope,
                                 activeTargets.map { it.user.id },
@@ -1174,6 +1369,7 @@ fun AdminReminderDialog(
                                             it.user.id to WhatsAppItemStatus.PENDING
                                         }
                                         waSnapshotMessage = snapshotMsg
+                                        waSentToApp = true
                                         waTotalAppSent = snapshotTotal
                                         waAppOnlyCount = snapshotAppOnly
                                         waQueueTargets = snapshotTargets
@@ -1183,7 +1379,9 @@ fun AdminReminderDialog(
                                 }
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = MidnightTeal),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isWhatsAppOnly) WhatsAppGreen else MidnightTeal
+                        ),
                         shape = RoundedCornerShape(14.dp),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier
@@ -1192,18 +1390,22 @@ fun AdminReminderDialog(
                             .testTag("admin_send_reminder_confirm_button")
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            imageVector = if (isWhatsAppOnly) Icons.Filled.Chat else Icons.AutoMirrored.Filled.Send,
                             contentDescription = null,
-                            tint = BrightGold,
+                            tint = if (isWhatsAppOnly) Color.White else BrightGold,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = when {
                                 sending -> "جاري الإرسال..."
-                                alsoSendWhatsApp && targetsWithPhone.isNotEmpty() ->
+                                !hasSelectedChannel -> "اختر قناة إرسال أولاً"
+                                effectiveSendInApp && effectiveSendWhatsApp ->
                                     "إرسال للتطبيق (${activeTargets.size}) + واتساب العادي (${targetsWithPhone.size})"
-                                else -> "إرسال تذكير مباشر للتطبيق (${activeTargets.size} شاب)"
+                                effectiveSendInApp ->
+                                    "إرسال تذكير داخل التطبيق فقط (${activeTargets.size} شاب)"
+                                else ->
+                                    "بدء الإرسال عبر واتساب العادي فقط (${targetsWithPhone.size} رقم)"
                             },
                             style = MaterialTheme.typography.titleSmall,
                             color = Color.White,
