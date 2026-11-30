@@ -110,6 +110,7 @@ import com.example.ui.components.StatusBadge
 import com.example.ui.components.TaskSubmissionBottomSheet
 import com.example.ui.components.formatTimeArabic
 import com.example.ui.components.formatTimestampArabic
+import com.example.ui.components.getStoredJesusPrayerCount
 import com.example.ui.components.sharePlainText
 import com.example.ui.components.taskIconForKey
 import com.example.ui.state.AppUiState
@@ -177,7 +178,8 @@ fun DailyTasksScreen(
     val activeWeek = remember(today) { WeeklySyllabusSchedule.getActiveWeek(today).activeWeek }
     val todayOfficialBible = remember(today) { WeeklySyllabusSchedule.getTodayOfficialBiblePlan(today) }
     val todayDevotion = remember(today) { AutoContentBank.getTodayAutoDevotion(context, today) }
-    val dailyJesusPrayers = remember(today) { SpiritualGuides.getDailyJesusPrayers(today, 15) }
+    val dailyJesusPrayers = remember(today) { SpiritualGuides.getDailyJesusPrayers(today, 10) }
+    val todayKey = remember(today) { FastCalendar.periodKeyForTask(TaskFrequency.DAILY, today) }
     val enabledQuizWeeks = remember(uiState.appConfig.weeklyQuizQuestion) {
         OfficialReadingPlan.getEnabledQuizWeeks(uiState.appConfig)
     }
@@ -214,7 +216,12 @@ fun DailyTasksScreen(
         }
         task.id == "task_jesus_prayer" || task.title.contains("صلاة يسوع") -> {
             val target = SpiritualGuides.getJesusPrayerWeeklyTarget(activeWeek.weekNumber)
-            "تمت صلاة يسوع ($target مرة على الأقل — ${activeWeek.titleAr})"
+            val counted = getStoredJesusPrayerCount(context, user.id, todayKey)
+            if (counted > 0) {
+                "تمت صلاة يسوع ($counted مرة بالعداد اليوم — هدف ${activeWeek.titleAr}: $target)"
+            } else {
+                "تمت صلاة يسوع ($target مرة على الأقل — ${activeWeek.titleAr})"
+            }
         }
         task.id == "task_incarnation_book" -> "تمت قراءة ورد ${activeWeek.titleAr} من كتاب «في تجسد الكلمة»"
         task.id == "task_weekly_exam_incarnation" || task.id == "task_weekly_quiz" ->
@@ -1116,11 +1123,13 @@ private fun InteractiveTaskCard(
                             MetaniasWeeklyPanel(activeWeek = activeWeek)
                         }
 
-                        // INLINE: Progressive Weekly Jesus Prayer Goal (50 -> 75 -> 100 -> 125 -> 150) + 15 Daily Petitions
+                        // INLINE: Progressive Weekly Jesus Prayer Goal (50 -> 75 -> 100 -> 125 -> 150) + Tap Counter + 10 Daily Petitions
                         if (isJesusPrayerTask) {
                             JesusPrayerDailyPanel(
                                 activeWeek = activeWeek,
-                                dailyPrayers = dailyJesusPrayers
+                                dailyPrayers = dailyJesusPrayers,
+                                userId = userId,
+                                todayKey = FastCalendar.periodKeyForTask(TaskFrequency.DAILY, today)
                             )
                         }
 

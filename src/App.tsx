@@ -54,6 +54,7 @@ export const App: React.FC = () => {
       ) : app.isAdminOpen ? (
         <AdminDashboardScreen
           isUnlocked={app.isAdminUnlocked}
+          isSupabaseLive={app.isSupabaseLive}
           pendingSubmissions={app.pendingSubmissions}
           allSubmissions={app.allSubmissions}
           leaderboard={app.leaderboard}

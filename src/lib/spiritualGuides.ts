@@ -155,12 +155,12 @@ function computeDailySeed(today: FastDate): number {
 }
 
 /**
- * Deterministically picks 15 varied Jesus Prayer petitions for a given day
+ * Deterministically picks 10 varied Jesus Prayer petitions for a given day
  * (synchronized identically between Web and Android).
  */
 export function getDailyJesusPrayers(
   today: FastDate = todayFastDate(),
-  count = 15
+  count = 10
 ): JesusPrayerItem[] {
   const items = [...ALL_JESUS_PRAYERS];
   let seed = ((computeDailySeed(today) * 1103515245 + 12345) & 0x7fffffff) || 1;

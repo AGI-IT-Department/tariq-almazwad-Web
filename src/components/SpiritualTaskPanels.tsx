@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Anchor,
   BookOpen,
+  CheckCircle2,
   Clock,
   Crown,
   Droplets,
@@ -17,6 +18,9 @@ import {
   Hourglass,
   Leaf,
   Lightbulb,
+  Minus,
+  Plus,
+  RotateCcw,
   Scale,
   ShieldCheck,
   Smile,
@@ -233,11 +237,52 @@ export const MetaniasWeeklyPanel: React.FC<{
   );
 };
 
+export function getStoredJesusPrayerCount(userId: string, todayKey: string): number {
+  try {
+    const raw = localStorage.getItem(`tariq_jesus_prayer_counter_${userId}_${todayKey}`);
+    const parsed = raw ? Number.parseInt(raw, 10) : 0;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export const JesusPrayerDailyPanel: React.FC<{
   activeWeek: WeeklySyllabusItem;
   dailyPrayers: JesusPrayerItem[];
-}> = ({ activeWeek, dailyPrayers }) => {
+  userId: string;
+  todayKey: string;
+}> = ({ activeWeek, dailyPrayers, userId, todayKey }) => {
   const target = getJesusPrayerWeeklyTarget(activeWeek.weekNumber);
+  const storageKey = `tariq_jesus_prayer_counter_${userId}_${todayKey}`;
+
+  const [count, setCount] = useState<number>(() => getStoredJesusPrayerCount(userId, todayKey));
+
+  useEffect(() => {
+    setCount(getStoredJesusPrayerCount(userId, todayKey));
+  }, [userId, todayKey]);
+
+  const persistCount = (next: number) => {
+    const clamped = Math.max(0, Math.min(9999, next));
+    setCount(clamped);
+    try {
+      localStorage.setItem(storageKey, String(clamped));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  const handleIncrement = () => {
+    persistCount(count + 1);
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(12);
+    }
+  };
+
+  const progressRatio = Math.min(1, target > 0 ? count / target : 0);
+  const isGoalReached = count >= target;
+  const remaining = Math.max(0, target - count);
+  const formattedCount = String(count).padStart(2, '0');
 
   return (
     <div onClick={(e) => e.stopPropagation()} className="space-y-2.5">
@@ -288,7 +333,122 @@ export const JesusPrayerDailyPanel: React.FC<{
         </div>
       </div>
 
-      {/* Daily 15 Rotating Jesus Prayer Petitions with Expressive Icons */}
+      {/* Interactive Digital Tap Counter (مسبحة / عدّاد صلاة يسوع) */}
+      <div
+        data-testid="jesus_prayer_counter_card"
+        className={`space-y-2.5 rounded-2xl border-2 p-3 shadow-xs transition ${
+          isGoalReached
+            ? 'border-status-approved/65 bg-gradient-to-b from-[#F0FBF6] to-white'
+            : 'border-midnight/25 bg-gradient-to-b from-midnight to-midnight-dark text-white'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 text-xs font-extrabold ${
+              isGoalReached ? 'text-status-approved' : 'text-gold-bright'
+            }`}
+          >
+            {isGoalReached ? (
+              <CheckCircle2 className="h-4 w-4" />
+            ) : (
+              <Sparkles className="h-4 w-4" />
+            )}
+            <span>عدّاد صلاة يسوع اليومي</span>
+          </span>
+          <span
+            className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
+              isGoalReached
+                ? 'bg-status-approved text-white'
+                : 'bg-white/12 text-gold-bright'
+            }`}
+          >
+            {isGoalReached ? 'أتممت هدف اليوم! ✨' : `متبقي ${remaining} مرة`}
+          </span>
+        </div>
+
+        {/* Digital Timer-Style Readout + Controls */}
+        <div className="flex items-center justify-between gap-2.5">
+          <button
+            type="button"
+            data-testid="jesus_prayer_decrement_button"
+            disabled={count === 0}
+            onClick={() => persistCount(count - 1)}
+            aria-label="إنقاص مرة"
+            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border transition active:scale-95 disabled:opacity-35 ${
+              isGoalReached
+                ? 'border-status-approved/30 bg-white text-midnight hover:bg-parchment/60'
+                : 'border-white/20 bg-white/10 text-white hover:bg-white/20'
+            }`}
+          >
+            <Minus className="h-4 w-4" />
+          </button>
+
+          <div
+            data-testid="jesus_prayer_counter_value"
+            dir="ltr"
+            className={`flex flex-1 items-baseline justify-center gap-1.5 rounded-2xl border px-3 py-2 font-mono tabular-nums ${
+              isGoalReached
+                ? 'border-status-approved/35 bg-white text-status-approved'
+                : 'border-gold-bright/35 bg-black/25 text-gold-bright'
+            }`}
+          >
+            <span className="text-3xl font-extrabold tracking-wider">{formattedCount}</span>
+            <span
+              className={`text-sm font-bold ${
+                isGoalReached ? 'text-ink-muted' : 'text-white/70'
+              }`}
+            >
+              / {target}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            data-testid="jesus_prayer_reset_button"
+            disabled={count === 0}
+            onClick={() => persistCount(0)}
+            aria-label="تصفير العداد"
+            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border transition active:scale-95 disabled:opacity-35 ${
+              isGoalReached
+                ? 'border-status-approved/30 bg-white text-midnight hover:bg-parchment/60'
+                : 'border-white/20 bg-white/10 text-white hover:bg-white/20'
+            }`}
+          >
+            <RotateCcw className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Progress Bar */}
+        <div
+          className={`h-2 w-full overflow-hidden rounded-full ${
+            isGoalReached ? 'bg-status-approved/15' : 'bg-white/15'
+          }`}
+        >
+          <div
+            className={`h-full rounded-full transition-all duration-200 ${
+              isGoalReached ? 'bg-status-approved' : 'bg-gold-warm'
+            }`}
+            style={{ width: `${Math.round(progressRatio * 100)}%` }}
+          />
+        </div>
+
+        {/* Big Primary +1 Tap Button */}
+        <button
+          type="button"
+          data-testid="jesus_prayer_increment_button"
+          onClick={handleIncrement}
+          className={`flex h-[52px] w-full items-center justify-center gap-2 rounded-xl text-sm font-extrabold shadow-sm transition active:scale-[0.97] ${
+            isGoalReached
+              ? 'bg-status-approved text-white hover:opacity-95'
+              : 'bg-gold-warm text-midnight-dark hover:bg-gold-bright'
+          }`}
+        >
+          <Plus className="h-5 w-5 stroke-[2.75]" />
+          <span>اضغط مع كل صلاة (+1)</span>
+        </button>
+      </div>
+
+      {/* Daily 10 Rotating Jesus Prayer Petitions with Expressive Icons */}
       <div className="space-y-2 rounded-2xl border border-gold-warm/45 bg-gradient-to-b from-[#FFFDF8] to-white p-3">
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-midnight">

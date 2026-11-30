@@ -8,6 +8,8 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Cloud,
+  CloudOff,
   Download,
   Edit3,
   Eye,
@@ -47,6 +49,7 @@ import { AdminReminderModal } from '../components/AdminReminderModal';
 
 interface AdminDashboardScreenProps {
   isUnlocked: boolean;
+  isSupabaseLive?: boolean;
   pendingSubmissions: TaskSubmission[];
   allSubmissions: TaskSubmission[];
   leaderboard: LeaderboardEntry[];
@@ -81,6 +84,7 @@ interface AdminDashboardScreenProps {
 
 export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   isUnlocked,
+  isSupabaseLive = false,
   pendingSubmissions,
   allSubmissions,
   leaderboard,
@@ -148,6 +152,16 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
               <p className="text-[11px] text-white/85">
                 لوحة الأبطال الحصرية وإدارة الشباب والموافقات
               </p>
+              <div className="mt-0.5 flex items-center gap-1 text-[10px] text-white/75">
+                {isSupabaseLive ? (
+                  <Cloud className="h-3 w-3 text-status-approvedBg" />
+                ) : (
+                  <CloudOff className="h-3 w-3 text-gold-bright/85" />
+                )}
+                <span>
+                  {isSupabaseLive ? 'متصل بقاعدة البيانات الحية' : 'وضع محلي'}
+                </span>
+              </div>
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">

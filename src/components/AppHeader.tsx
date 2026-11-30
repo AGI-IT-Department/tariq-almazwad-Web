@@ -1,8 +1,6 @@
 import React from 'react';
 import {
   BellRing,
-  Cloud,
-  CloudOff,
   LogOut,
   RefreshCw,
   ShieldCheck,
@@ -93,19 +91,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
               <LogOut className="h-5 w-5" />
             </button>
           </div>
-        </div>
-
-        <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-white/80">
-          {isSupabaseLive ? (
-            <Cloud className="h-3.5 w-3.5 text-status-approvedBg" />
-          ) : (
-            <CloudOff className="h-3.5 w-3.5 text-gold-bright/85" />
-          )}
-          <span className="truncate">
-            {isSupabaseLive
-              ? 'متصل بقاعدة بيانات Supabase الحية'
-              : 'وضع محلي فوري • أضف مفاتيح Supabase للمزامنة بين الموبايلات'}
-          </span>
         </div>
       </div>
     </header>

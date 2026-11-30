@@ -124,12 +124,12 @@ object SpiritualGuides {
     }
 
     /**
-     * Deterministically picks 15 varied Jesus Prayer petitions for a given day
+     * Deterministically picks 10 varied Jesus Prayer petitions for a given day
      * (synchronized identically between Android and Web).
      */
     fun getDailyJesusPrayers(
         today: FastDate = FastDate.today(),
-        count: Int = 15
+        count: Int = 10
     ): List<JesusPrayerItem> {
         val items = ALL_JESUS_PRAYERS.toMutableList()
         var seed = ((computeDailySeed(today) * 1103515245L + 12345L) and 0x7fffffffL)

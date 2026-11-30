@@ -26,8 +26,6 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Church
-import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Groups
@@ -303,29 +301,6 @@ fun NativityAppHeader(
                         }
                     }
                 }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = if (isSupabaseLive) Icons.Filled.CloudDone else Icons.Filled.CloudOff,
-                    contentDescription = null,
-                    tint = if (isSupabaseLive) ApprovedEmeraldBg else BrightGold.copy(alpha = 0.85f),
-                    modifier = Modifier.size(13.dp)
-                )
-                Text(
-                    text = if (isSupabaseLive) {
-                        "متصل بقاعدة بيانات Supabase الحية"
-                    } else {
-                        "وضع محلي فوري • أضف مفاتيح Supabase للمزامنة بين الموبايلات"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.78f)
-                )
             }
         }
     }

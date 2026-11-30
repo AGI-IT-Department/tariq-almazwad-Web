@@ -31,7 +31,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         <div className="flex items-center justify-between gap-2">
           <div className="inline-flex items-center gap-1.5 rounded-full bg-midnight/10 px-3 py-1.5 text-xs font-semibold text-midnight">
             <Sparkles className="h-3.5 w-3.5 text-gold-warm" />
-            <span>{isSupabaseLive ? 'مزامنة حية Supabase' : 'الشارقة • 37 يوماً'}</span>
+            <span>الشارقة • 37 يوماً</span>
           </div>
 
           <button

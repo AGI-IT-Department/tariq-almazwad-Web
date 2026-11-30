@@ -35,6 +35,8 @@ import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Download
@@ -105,6 +107,7 @@ import com.example.ui.components.openWhatsAppChat
 import com.example.ui.state.AppUiState
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.ApprovedEmerald
+import com.example.ui.theme.ApprovedEmeraldBg
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.MedalBronze
 import com.example.ui.theme.MedalGold
@@ -501,6 +504,22 @@ fun AdminDashboardScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.85f)
                         )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.isSupabaseLive) Icons.Filled.CloudDone else Icons.Filled.CloudOff,
+                                contentDescription = null,
+                                tint = if (uiState.isSupabaseLive) ApprovedEmeraldBg else BrightGold.copy(alpha = 0.85f),
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = if (uiState.isSupabaseLive) "متصل بقاعدة البيانات الحية" else "وضع محلي",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.78f)
+                            )
+                        }
                     }
                 }
                 Row(

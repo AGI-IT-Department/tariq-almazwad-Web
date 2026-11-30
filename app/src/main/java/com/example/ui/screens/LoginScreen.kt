@@ -112,7 +112,7 @@ fun LoginScreen(
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = if (isSupabaseLive) "مزامنة حية Supabase" else "الشارقة • 37 يوماً",
+                            text = "الشارقة • 37 يوماً",
                             style = MaterialTheme.typography.labelSmall,
                             color = MidnightTeal
                         )
