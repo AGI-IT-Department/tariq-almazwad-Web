@@ -175,22 +175,44 @@ export const CsvExporter = {
   },
 };
 
-export function openWhatsAppChat(rawPhone: string, message = ''): void {
+export function normalizeWhatsAppPhone(rawPhone: string): string | null {
   const digits = (rawPhone || '').replace(/\D/g, '');
+  if (!digits) return null;
   let normalized = digits;
   if (digits.startsWith('00')) {
     normalized = digits.slice(2);
   } else if (digits.startsWith('05') && digits.length === 10) {
     normalized = `971${digits.slice(1)}`;
+  } else if (digits.startsWith('5') && digits.length === 9) {
+    normalized = `971${digits}`;
   } else if (digits.startsWith('01') && digits.length === 11) {
     normalized = `20${digits.slice(1)}`;
+  } else if (digits.startsWith('1') && digits.length === 10) {
+    normalized = `20${digits}`;
   }
-  if (!normalized) return;
+  return normalized.length >= 8 ? normalized : null;
+}
 
-  const url = message.trim()
-    ? `https://wa.me/${normalized}?text=${encodeURIComponent(message)}`
-    : `https://wa.me/${normalized}`;
-  window.open(url, '_blank', 'noopener,noreferrer');
+export function openWhatsAppChat(rawPhone: string, message = ''): boolean {
+  const normalized = normalizeWhatsAppPhone(rawPhone);
+  if (!normalized) return false;
+
+  const encodedMsg = message.trim() ? `&text=${encodeURIComponent(message)}` : '';
+  const fallbackUrl = `https://api.whatsapp.com/send?phone=${normalized}${encodedMsg}`;
+  const isAndroid =
+    typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent || '');
+
+  if (isAndroid) {
+    // Force regular personal WhatsApp (com.whatsapp) directly, avoiding WhatsApp Business (com.whatsapp.w4b)
+    const intentUrl =
+      `intent://send?phone=${normalized}${encodedMsg}` +
+      `#Intent;scheme=whatsapp;package=com.whatsapp;S.browser_fallback_url=${encodeURIComponent(fallbackUrl)};end`;
+    window.location.href = intentUrl;
+    return true;
+  }
+
+  window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
+  return true;
 }
 
 export function openSafeExternalUrl(url: string): void {

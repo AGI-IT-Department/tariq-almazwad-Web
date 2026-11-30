@@ -28,19 +28,26 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -55,12 +63,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.ChallengeTask
 import com.example.data.FastCalendar
 import com.example.data.FastDate
-import com.example.data.OfficialReadingPlan
 import com.example.data.OfficialReadingPlan.AdminReminderBroadcast
 import com.example.data.OfficialReadingPlan.AdminReminderScope
 import com.example.data.SubmissionStatus
@@ -68,8 +76,10 @@ import com.example.data.TaskFrequency
 import com.example.data.TaskSubmission
 import com.example.data.YouthUser
 import com.example.ui.components.formatTimestampArabic
+import com.example.ui.components.normalizeWhatsAppPhone
 import com.example.ui.components.openWhatsAppChat
 import com.example.ui.theme.ApprovedEmerald
+import com.example.ui.theme.ApprovedEmeraldBg
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.MidnightTeal
 import com.example.ui.theme.MidnightTealDark
@@ -77,9 +87,11 @@ import com.example.ui.theme.WarmGold
 import com.example.ui.theme.WhatsAppGreen
 
 private enum class MissingFilterMode { ANY_MISSING, ZERO_SENT }
+private enum class WhatsAppItemStatus { PENDING, SENT, NO_WHATSAPP }
 
 private data class MissingYouthInfo(
     val user: YouthUser,
+    val normalizedPhone: String?,
     val missingDailyCount: Int,
     val totalDailyCount: Int,
     val missingWeeklyCount: Int,
@@ -149,8 +161,16 @@ fun AdminReminderDialog(
     var title by remember { mutableStateOf(DEFAULT_REMINDER_TITLES[AdminReminderScope.DAILY].orEmpty()) }
     var message by remember { mutableStateOf(DEFAULT_REMINDER_MESSAGES[AdminReminderScope.DAILY].orEmpty()) }
     var hasCustomMessage by remember { mutableStateOf(false) }
+    var alsoSendWhatsApp by remember { mutableStateOf(true) }
     var showRecipients by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
+
+    // Post-broadcast Personal WhatsApp sequential queue state
+    var waQueueTargets by remember { mutableStateOf<List<MissingYouthInfo>?>(null) }
+    var waAppOnlyCount by remember { mutableIntStateOf(0) }
+    var waTotalAppSent by remember { mutableIntStateOf(0) }
+    var waSnapshotMessage by remember { mutableStateOf("") }
+    var waStatuses by remember { mutableStateOf<Map<String, WhatsAppItemStatus>>(emptyMap()) }
 
     val today = remember { FastDate.today() }
     val dailyPeriodKey = remember(today) { FastCalendar.periodKeyForTask(TaskFrequency.DAILY, today) }
@@ -190,6 +210,7 @@ fun AdminReminderDialog(
             val doneWeekly = weeklyDoneByUser[user.id]?.size ?: 0
             MissingYouthInfo(
                 user = user,
+                normalizedPhone = normalizeWhatsAppPhone(user.phone),
                 missingDailyCount = (activeDailyTasks.size - doneDaily).coerceAtLeast(0),
                 totalDailyCount = activeDailyTasks.size,
                 missingWeeklyCount = (activeWeeklyTasks.size - doneWeekly).coerceAtLeast(0),
@@ -226,10 +247,428 @@ fun AdminReminderDialog(
         AdminReminderScope.BOTH -> bothTargets
     }
 
+    val targetsWithPhone = remember(activeTargets) {
+        activeTargets.filter { it.normalizedPhone != null }
+    }
+    val targetsAppOnly = remember(activeTargets) {
+        activeTargets.filter { it.normalizedPhone == null }
+    }
+
+    fun personalizedWhatsAppText(fullName: String, bodyText: String): String =
+        "سلام ونعمة يا $fullName ✨\n${bodyText.trim()}"
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val activeWaQueue = waQueueTargets
+        if (activeWaQueue != null) {
+            val sentCount = activeWaQueue.count { waStatuses[it.user.id] == WhatsAppItemStatus.SENT }
+            val skippedCount = activeWaQueue.count { waStatuses[it.user.id] == WhatsAppItemStatus.NO_WHATSAPP }
+            val doneCount = sentCount + skippedCount
+            val nextPending = activeWaQueue.firstOrNull {
+                (waStatuses[it.user.id] ?: WhatsAppItemStatus.PENDING) == WhatsAppItemStatus.PENDING
+            }
+            val progress = if (activeWaQueue.isNotEmpty()) {
+                doneCount.toFloat() / activeWaQueue.size.toFloat()
+            } else {
+                1f
+            }
+
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, WarmGold.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 20.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                color = WhatsAppGreen,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Chat,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+                            Column {
+                                Text(
+                                    text = "إرسال التذكير عبر واتساب العادي",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "يفتح رقمك الشخصي على واتساب العادي فقط (بدون بيزنس)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Filled.Close, contentDescription = "إغلاق")
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                    Surface(
+                        color = ApprovedEmeraldBg,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, ApprovedEmerald.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = ApprovedEmerald,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "تم إرسال التذكير داخل التطبيق لـ ($waTotalAppSent) شاب بنجاح!",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ApprovedEmerald
+                                )
+                            }
+                            if (waAppOnlyCount > 0) {
+                                Text(
+                                    text = "• منهم $waAppOnlyCount شاب بدون رقم مسجل — وصلهم التذكير على التطبيق فقط.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MidnightTealDark
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "مرسل: $sentCount • بدون واتساب: $skippedCount",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accentTextColor
+                                )
+                                Text(
+                                    text = "$doneCount / ${activeWaQueue.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = WhatsAppGreen
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(50)),
+                                color = WhatsAppGreen,
+                                trackColor = MaterialTheme.colorScheme.outlineVariant,
+                                strokeCap = StrokeCap.Round
+                            )
+                        }
+                    }
+
+                    if (nextPending != null) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = WhatsAppGreen.copy(alpha = if (isDark) 0.14f else 0.08f),
+                            border = BorderStroke(1.5.dp, WhatsAppGreen.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "التالي في الإرسال (${doneCount + 1} من ${activeWaQueue.size})",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = WhatsAppGreen
+                                )
+                                Text(
+                                    text = nextPending.user.fullName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = nextPending.user.phone,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                Button(
+                                    onClick = {
+                                        openWhatsAppChat(
+                                            context = context,
+                                            rawPhone = nextPending.user.phone,
+                                            message = personalizedWhatsAppText(
+                                                nextPending.user.fullName,
+                                                waSnapshotMessage
+                                            )
+                                        )
+                                        waStatuses = waStatuses + (nextPending.user.id to WhatsAppItemStatus.SENT)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = WhatsAppGreen),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("whatsapp_queue_send_next_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Chat,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "فتح واتساب العادي وإرسال لـ ${nextPending.user.fullName}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        waStatuses = waStatuses + (nextPending.user.id to WhatsAppItemStatus.NO_WHATSAPP)
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(42.dp)
+                                        .testTag("whatsapp_queue_skip_no_wa_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.SkipNext,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "ليس لديه واتساب — تخطي (مكتفي بالتطبيق)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Surface(
+                            color = ApprovedEmeraldBg,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = ApprovedEmerald,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Text(
+                                    text = "تمت متابعة جميع الأرقام بنجاح! 🎉",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = ApprovedEmerald
+                                )
+                                Text(
+                                    text = "أُرسل لـ $sentCount عبر واتساب العادي، ووصل التذكير بالتطبيق للجميع.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MidnightTealDark,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "قائمة الأرقام (${activeWaQueue.size} شاب):",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = accentTextColor
+                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        activeWaQueue.forEach { item ->
+                            val st = waStatuses[item.user.id] ?: WhatsAppItemStatus.PENDING
+                            val isCurrent = nextPending?.user?.id == item.user.id
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(
+                                    alpha = if (isCurrent) 0.55f else 0.30f
+                                ),
+                                border = if (isCurrent) {
+                                    BorderStroke(1.dp, WhatsAppGreen.copy(alpha = 0.6f))
+                                } else {
+                                    null
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = item.user.fullName,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = item.user.phone,
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+
+                                    when (st) {
+                                        WhatsAppItemStatus.SENT -> Surface(
+                                            color = ApprovedEmeraldBg,
+                                            shape = RoundedCornerShape(50)
+                                        ) {
+                                            Text(
+                                                text = "تم الفتح ✅",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = ApprovedEmerald,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        WhatsAppItemStatus.NO_WHATSAPP -> Surface(
+                                            color = MaterialTheme.colorScheme.surface,
+                                            shape = RoundedCornerShape(50)
+                                        ) {
+                                            Text(
+                                                text = "تطبيق فقط 📱",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        WhatsAppItemStatus.PENDING -> Unit
+                                    }
+
+                                    Surface(
+                                        color = WhatsAppGreen.copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(9.dp),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .clickable {
+                                                openWhatsAppChat(
+                                                    context = context,
+                                                    rawPhone = item.user.phone,
+                                                    message = personalizedWhatsAppText(
+                                                        item.user.fullName,
+                                                        waSnapshotMessage
+                                                    )
+                                                )
+                                                waStatuses = waStatuses + (item.user.id to WhatsAppItemStatus.SENT)
+                                            }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Chat,
+                                                contentDescription = "فتح واتساب العادي",
+                                                tint = WhatsAppGreen,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = if (st == WhatsAppItemStatus.SENT) "إعادة" else "واتساب",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = WhatsAppGreen
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.buttonColors(containerColor = MidnightTeal),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                    ) {
+                        Text(
+                            text = "إنهاء وإغلاق",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+            return@Dialog
+        }
+
         Card(
             shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -278,7 +717,7 @@ fun AdminReminderDialog(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "يصل كإشعار ورسالة تشجيعية لمن لم يُرسل مهامه",
+                                text = "يصل داخل التطبيق للجميع + متابعة سريعة عبر واتساب العادي",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -485,7 +924,77 @@ fun AdminReminderDialog(
                         .testTag("admin_reminder_message_input")
                 )
 
-                // 3) Expandable Recipients Preview
+                // 3) Personal WhatsApp Channel Toggle
+                if (activeTargets.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = WhatsAppGreen.copy(alpha = if (isDark) 0.12f else 0.08f),
+                        border = BorderStroke(1.dp, WhatsAppGreen.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(enabled = targetsWithPhone.isNotEmpty()) {
+                                alsoSendWhatsApp = !alsoSendWhatsApp
+                            }
+                            .testTag("admin_reminder_whatsapp_toggle")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Checkbox(
+                                checked = alsoSendWhatsApp && targetsWithPhone.isNotEmpty(),
+                                enabled = targetsWithPhone.isNotEmpty(),
+                                onCheckedChange = { alsoSendWhatsApp = it },
+                                colors = CheckboxDefaults.colors(checkedColor = WhatsAppGreen)
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(top = 6.dp, end = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "إرسال عبر واتساب العادي أيضاً 💬",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = accentTextColor
+                                    )
+                                    Surface(
+                                        color = WhatsAppGreen.copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(50)
+                                    ) {
+                                        Text(
+                                            text = "${targetsWithPhone.size} برقم",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = WhatsAppGreen,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (targetsAppOnly.isNotEmpty()) {
+                                        "يصل التذكير بالتطبيق للجميع (${targetsAppOnly.size} بدون رقم)، ثم يفتح لك قائمة الإرسال السريع لواتسابك الشخصي العادي فقط (بدون واتساب بيزنس)."
+                                    } else {
+                                        "يصل التذكير بالتطبيق للجميع، ثم يفتح لك قائمة الإرسال السريع لواتسابك الشخصي العادي فقط (بدون واتساب بيزنس)."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 4) Expandable Recipients Preview
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
@@ -577,24 +1086,34 @@ fun AdminReminderDialog(
                                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                             )
                                         }
-                                        if (info.user.phone.isNotBlank()) {
+                                        if (info.normalizedPhone != null) {
                                             IconButton(
                                                 onClick = {
                                                     openWhatsAppChat(
                                                         context = context,
                                                         rawPhone = info.user.phone,
-                                                        message = "سلام ونعمة يا ${info.user.fullName} ✨\n$message"
+                                                        message = personalizedWhatsAppText(
+                                                            info.user.fullName,
+                                                            message
+                                                        )
                                                     )
                                                 },
                                                 modifier = Modifier.size(32.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Filled.Chat,
-                                                    contentDescription = "إرسال واتساب",
+                                                    contentDescription = "إرسال واتساب عادي",
                                                     tint = WhatsAppGreen,
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                             }
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Filled.PhoneAndroid,
+                                                contentDescription = "تذكير بالتطبيق فقط",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
                                         }
                                     }
                                 }
@@ -637,6 +1156,11 @@ fun AdminReminderDialog(
                         enabled = !sending && message.isNotBlank(),
                         onClick = {
                             sending = true
+                            val snapshotTargets = targetsWithPhone
+                            val snapshotAppOnly = targetsAppOnly.size
+                            val snapshotTotal = activeTargets.size
+                            val snapshotMsg = message
+                            val openWaAfter = alsoSendWhatsApp && snapshotTargets.isNotEmpty()
                             onSend(
                                 scope,
                                 activeTargets.map { it.user.id },
@@ -644,7 +1168,19 @@ fun AdminReminderDialog(
                                 message
                             ) { ok ->
                                 sending = false
-                                if (ok) onDismiss()
+                                if (ok) {
+                                    if (openWaAfter) {
+                                        waStatuses = snapshotTargets.associate {
+                                            it.user.id to WhatsAppItemStatus.PENDING
+                                        }
+                                        waSnapshotMessage = snapshotMsg
+                                        waTotalAppSent = snapshotTotal
+                                        waAppOnlyCount = snapshotAppOnly
+                                        waQueueTargets = snapshotTargets
+                                    } else {
+                                        onDismiss()
+                                    }
+                                }
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = MidnightTeal),
@@ -663,10 +1199,17 @@ fun AdminReminderDialog(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (sending) "جاري الإرسال..." else "إرسال تذكير مباشر الآن إلى (${activeTargets.size}) شاب",
+                            text = when {
+                                sending -> "جاري الإرسال..."
+                                alsoSendWhatsApp && targetsWithPhone.isNotEmpty() ->
+                                    "إرسال للتطبيق (${activeTargets.size}) + واتساب العادي (${targetsWithPhone.size})"
+                                else -> "إرسال تذكير مباشر للتطبيق (${activeTargets.size} شاب)"
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             color = Color.White,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

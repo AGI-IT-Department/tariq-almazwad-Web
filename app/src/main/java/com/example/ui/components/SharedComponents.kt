@@ -113,41 +113,56 @@ fun taskIconForKey(key: String): ImageVector = when (key) {
     else -> Icons.Filled.Star
 }
 
-fun openWhatsAppChat(context: Context, rawPhone: String, message: String = "") {
+fun normalizeWhatsAppPhone(rawPhone: String): String? {
     val digits = rawPhone.filter { it.isDigit() }
+    if (digits.isEmpty()) return null
     val normalized = when {
         digits.startsWith("00") -> digits.removePrefix("00")
         digits.startsWith("05") && digits.length == 10 -> "971${digits.removePrefix("0")}"
+        digits.startsWith("5") && digits.length == 9 -> "971$digits"
         digits.startsWith("01") && digits.length == 11 -> "20${digits.removePrefix("0")}"
+        digits.startsWith("1") && digits.length == 10 -> "20$digits"
         else -> digits
     }
-    if (normalized.isEmpty()) return
+    return normalized.takeIf { it.length >= 8 }
+}
+
+fun openWhatsAppChat(context: Context, rawPhone: String, message: String = ""): Boolean {
+    val normalized = normalizeWhatsAppPhone(rawPhone) ?: return false
 
     val encodedMsg = if (message.isBlank()) "" else "&text=${Uri.encode(message)}"
-    val directUri = Uri.parse("https://api.whatsapp.com/send?phone=$normalized$encodedMsg")
 
-    // Open regular WhatsApp (com.whatsapp) directly, NOT WhatsApp Business (com.whatsapp.w4b)
+    // 1. Direct deep-link into regular personal WhatsApp (com.whatsapp) — NEVER WhatsApp Business (com.whatsapp.w4b)
+    val schemeUri = Uri.parse("whatsapp://send?phone=$normalized$encodedMsg")
+    val schemeIntent = Intent(Intent.ACTION_VIEW, schemeUri).apply {
+        setPackage("com.whatsapp")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    if (runCatching { context.startActivity(schemeIntent); true }.getOrDefault(false)) {
+        return true
+    }
+
+    // 2. HTTPS WhatsApp API link pinned explicitly to regular WhatsApp (com.whatsapp)
+    val directUri = Uri.parse("https://api.whatsapp.com/send?phone=$normalized$encodedMsg")
     val regularWhatsAppIntent = Intent(Intent.ACTION_VIEW, directUri).apply {
         setPackage("com.whatsapp")
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
+    if (runCatching { context.startActivity(regularWhatsAppIntent); true }.getOrDefault(false)) {
+        return true
+    }
 
-    val openedRegular = runCatching {
-        context.startActivity(regularWhatsAppIntent)
+    // 3. Last-resort web fallback only if regular WhatsApp is not installed on the device
+    val fallbackUri = Uri.parse(
+        if (message.isBlank()) "https://api.whatsapp.com/send?phone=$normalized"
+        else "https://api.whatsapp.com/send?phone=$normalized$encodedMsg"
+    )
+    return runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, fallbackUri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        })
         true
     }.getOrDefault(false)
-
-    if (!openedRegular) {
-        val fallbackUri = Uri.parse(
-            if (message.isBlank()) "https://wa.me/$normalized"
-            else "https://wa.me/$normalized?text=${Uri.encode(message)}"
-        )
-        runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, fallbackUri).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
-        }
-    }
 }
 
 fun openSafeExternalUrl(context: Context, url: String) {

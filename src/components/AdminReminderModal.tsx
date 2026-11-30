@@ -6,6 +6,8 @@ import {
   ChevronUp,
   MessageCircle,
   Send,
+  SkipForward,
+  Smartphone,
   Sparkles,
   Users,
   X,
@@ -18,7 +20,7 @@ import {
   type YouthUser,
 } from '../types';
 import { FastCalendar, formatTimestampArabic, todayFastDate } from '../lib/fastCalendar';
-import { openWhatsAppChat } from '../lib/securityAndExport';
+import { normalizeWhatsAppPhone, openWhatsAppChat } from '../lib/securityAndExport';
 
 interface AdminReminderModalProps {
   allUsers: YouthUser[];
@@ -35,9 +37,11 @@ interface AdminReminderModalProps {
 }
 
 type MissingFilterMode = 'any_missing' | 'zero_sent';
+type WhatsAppItemStatus = 'pending' | 'sent' | 'no_whatsapp';
 
 interface MissingYouthInfo {
   user: YouthUser;
+  normalizedPhone: string | null;
   missingDailyCount: number;
   totalDailyCount: number;
   missingWeeklyCount: number;
@@ -93,8 +97,16 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
   const [title, setTitle] = useState<string>(DEFAULT_TITLES.daily);
   const [message, setMessage] = useState<string>(DEFAULT_MESSAGES.daily);
   const [hasCustomMessage, setHasCustomMessage] = useState(false);
+  const [alsoSendWhatsApp, setAlsoSendWhatsApp] = useState(true);
   const [showRecipients, setShowRecipients] = useState(false);
   const [sending, setSending] = useState(false);
+
+  // Post-broadcast Personal WhatsApp sequential queue state
+  const [waQueueTargets, setWaQueueTargets] = useState<MissingYouthInfo[] | null>(null);
+  const [waAppOnlyCount, setWaAppOnlyCount] = useState(0);
+  const [waTotalAppSent, setWaTotalAppSent] = useState(0);
+  const [waSnapshotMessage, setWaSnapshotMessage] = useState('');
+  const [waStatuses, setWaStatuses] = useState<Record<string, WhatsAppItemStatus>>({});
 
   const today = useMemo(() => todayFastDate(), []);
   const dailyPeriodKey = useMemo(() => FastCalendar.periodKeyForTask('daily', today), [today]);
@@ -134,6 +146,7 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
         const doneWeekly = weeklySubmittedByUser.get(user.id)?.size ?? 0;
         return {
           user,
+          normalizedPhone: normalizeWhatsAppPhone(user.phone),
           missingDailyCount: Math.max(activeDailyTasks.length - doneDaily, 0),
           totalDailyCount: activeDailyTasks.length,
           missingWeeklyCount: Math.max(activeWeeklyTasks.length - doneWeekly, 0),
@@ -181,6 +194,15 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
   const activeTargets =
     scope === 'daily' ? dailyTargets : scope === 'weekly' ? weeklyTargets : bothTargets;
 
+  const targetsWithPhone = useMemo(
+    () => activeTargets.filter((t) => Boolean(t.normalizedPhone)),
+    [activeTargets]
+  );
+  const targetsAppOnly = useMemo(
+    () => activeTargets.filter((t) => !t.normalizedPhone),
+    [activeTargets]
+  );
+
   const handleScopeChange = (nextScope: AdminReminderScope) => {
     setScope(nextScope);
     if (!hasCustomMessage) {
@@ -188,6 +210,9 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
       setMessage(DEFAULT_MESSAGES[nextScope]);
     }
   };
+
+  const buildPersonalizedWhatsAppText = (fullName: string, bodyText: string) =>
+    `سلام ونعمة يا ${fullName} ✨\n${bodyText.trim()}`;
 
   const handleSend = async () => {
     if (sending || activeTargets.length === 0) return;
@@ -199,8 +224,221 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
       message
     );
     setSending(false);
-    if (ok) onClose();
+    if (!ok) return;
+
+    if (alsoSendWhatsApp && targetsWithPhone.length > 0) {
+      const initialStatuses: Record<string, WhatsAppItemStatus> = {};
+      targetsWithPhone.forEach((item) => {
+        initialStatuses[item.user.id] = 'pending';
+      });
+      setWaStatuses(initialStatuses);
+      setWaSnapshotMessage(message);
+      setWaTotalAppSent(activeTargets.length);
+      setWaAppOnlyCount(targetsAppOnly.length);
+      setWaQueueTargets(targetsWithPhone);
+      return;
+    }
+
+    onClose();
   };
+
+  const handleOpenNextWhatsApp = (item: MissingYouthInfo) => {
+    openWhatsAppChat(
+      item.user.phone,
+      buildPersonalizedWhatsAppText(item.user.fullName, waSnapshotMessage)
+    );
+    setWaStatuses((prev) => ({ ...prev, [item.user.id]: 'sent' }));
+  };
+
+  const handleSkipNoWhatsApp = (userId: string) => {
+    setWaStatuses((prev) => ({ ...prev, [userId]: 'no_whatsapp' }));
+  };
+
+  // Phase 2: Sequential Personal WhatsApp Queue UI
+  if (waQueueTargets) {
+    const sentCount = waQueueTargets.filter((i) => waStatuses[i.user.id] === 'sent').length;
+    const skippedCount = waQueueTargets.filter((i) => waStatuses[i.user.id] === 'no_whatsapp').length;
+    const doneCount = sentCount + skippedCount;
+    const nextPending = waQueueTargets.find((i) => (waStatuses[i.user.id] ?? 'pending') === 'pending');
+    const progressPct =
+      waQueueTargets.length > 0 ? Math.round((doneCount / waQueueTargets.length) * 100) : 100;
+
+    return (
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+        onClick={onClose}
+      >
+        <div
+          className="max-h-[90dvh] w-full max-w-[490px] overflow-y-auto rounded-[24px] border border-gold-warm/50 bg-white p-5 shadow-2xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-start justify-between gap-2 border-b border-parchment-border pb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-whatsapp text-white">
+                <MessageCircle className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-midnight">
+                  إرسال التذكير عبر واتساب العادي
+                </h3>
+                <p className="text-[11px] text-ink-muted">
+                  يفتح رقمك الشخصي على واتساب العادي فقط (بدون واتساب بيزنس)
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="إغلاق"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink-muted hover:bg-parchment-variant"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          <div className="mt-3.5 space-y-3.5">
+            {/* In-App Confirmation Banner */}
+            <div className="rounded-2xl border border-status-approved/35 bg-status-approvedBg p-3 text-xs text-status-approved">
+              <div className="flex items-center gap-1.5 font-bold">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>تم إرسال التذكير داخل التطبيق إلى جميع ({waTotalAppSent}) شاب بنجاح!</span>
+              </div>
+              {waAppOnlyCount > 0 && (
+                <p className="mt-1 text-[11px] font-medium text-ink-deep">
+                  • منهم {waAppOnlyCount} شاب بدون رقم مسجل — وصلهم التذكير على التطبيق فقط.
+                </p>
+              )}
+            </div>
+
+            {/* Progress Bar */}
+            <div className="space-y-1.5 rounded-2xl border border-parchment-border bg-parchment/45 p-3">
+              <div className="flex items-center justify-between text-xs font-bold text-midnight">
+                <span>
+                  واتساب العادي: {sentCount} مرسل • {skippedCount} بدون واتساب (تطبيق فقط)
+                </span>
+                <span className="text-whatsapp">
+                  {doneCount}/{waQueueTargets.length}
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-parchment-outline/50">
+                <div
+                  className="h-full rounded-full bg-whatsapp transition-all duration-300"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+            </div>
+
+            {/* Active Next Recipient Card */}
+            {nextPending ? (
+              <div className="space-y-2.5 rounded-2xl border-2 border-whatsapp/45 bg-whatsapp/[0.06] p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[10px] font-bold text-whatsapp">
+                      التالي في الإرسال ({doneCount + 1} من {waQueueTargets.length})
+                    </span>
+                    <p className="text-sm font-extrabold text-ink-deep">
+                      {nextPending.user.fullName}
+                    </p>
+                    <p className="text-[11px] font-medium text-ink-muted" dir="ltr">
+                      {nextPending.user.phone}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="whatsapp_queue_send_next_button"
+                  onClick={() => handleOpenNextWhatsApp(nextPending)}
+                  className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-whatsapp px-4 py-2.5 text-sm font-bold text-white shadow transition hover:opacity-95 active:scale-[0.99]"
+                >
+                  <MessageCircle className="h-4 w-4 shrink-0" />
+                  <span>فتح واتساب العادي وإرسال لـ {nextPending.user.fullName}</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="whatsapp_queue_skip_no_wa_button"
+                  onClick={() => handleSkipNoWhatsApp(nextPending.user.id)}
+                  className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-parchment-outline bg-white px-3 py-2 text-xs font-bold text-ink-muted transition hover:bg-parchment/60"
+                >
+                  <SkipForward className="h-3.5 w-3.5" />
+                  <span>ليس لديه واتساب — تخطي (مكتفي بتذكير التطبيق)</span>
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-1.5 rounded-2xl bg-status-approvedBg p-4 text-center text-status-approved">
+                <CheckCircle2 className="h-7 w-7" />
+                <p className="text-sm font-extrabold">تمت متابعة جميع الأرقام بنجاح! 🎉</p>
+                <p className="text-[11px] text-ink-muted">
+                  أُرسل لـ {sentCount} عبر واتساب العادي، ووصل التذكير عبر التطبيق للجميع.
+                </p>
+              </div>
+            )}
+
+            {/* Full Recipient Queue Checklist */}
+            <div className="space-y-1.5">
+              <p className="text-xs font-bold text-midnight">
+                قائمة الأرقام ({waQueueTargets.length} شاب):
+              </p>
+              <div className="max-h-52 space-y-1 overflow-y-auto rounded-xl border border-parchment-border bg-parchment/25 p-2">
+                {waQueueTargets.map((item) => {
+                  const st = waStatuses[item.user.id] ?? 'pending';
+                  const isCurrent = nextPending?.user.id === item.user.id;
+                  return (
+                    <div
+                      key={item.user.id}
+                      className={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 ${
+                        isCurrent
+                          ? 'border border-whatsapp/40 bg-white shadow-2xs'
+                          : 'bg-white/80'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-bold text-ink-deep">
+                          {item.user.fullName}
+                        </p>
+                        <p className="text-[10px] text-ink-muted" dir="ltr">
+                          {item.user.phone}
+                        </p>
+                      </div>
+
+                      {st === 'sent' && (
+                        <span className="shrink-0 rounded-full bg-status-approvedBg px-2 py-0.5 text-[10px] font-bold text-status-approved">
+                          تم الفتح ✅
+                        </span>
+                      )}
+                      {st === 'no_whatsapp' && (
+                        <span className="shrink-0 rounded-full bg-parchment px-2 py-0.5 text-[10px] font-bold text-ink-muted">
+                          تطبيق فقط 📱
+                        </span>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleOpenNextWhatsApp(item)}
+                        className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg bg-whatsapp/15 px-2.5 py-1 text-[11px] font-bold text-whatsapp hover:bg-whatsapp/25"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        <span>{st === 'sent' ? 'إعادة' : 'واتساب'}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex h-11 w-full items-center justify-center rounded-2xl bg-midnight text-xs font-bold text-white transition hover:bg-midnight-dark"
+            >
+              إنهاء وإغلاق
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -220,7 +458,7 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
             <div>
               <h3 className="text-base font-bold text-midnight">تذكير مباشر للشباب المتأخرين</h3>
               <p className="text-[11px] text-ink-muted">
-                يصل التذكير فوراً كإشعار ورسالة تشجيعية لكل من لم يُرسل مهامه
+                يصل التذكير داخل التطبيق للجميع + متابعة سريعة عبر واتساب العادي للأرقام المسجلة
               </p>
             </div>
           </div>
@@ -354,7 +592,39 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
             />
           </div>
 
-          {/* Step 3: Collapsible Preview of Target Youth */}
+          {/* Step 3: Personal WhatsApp Channel Option */}
+          {activeTargets.length > 0 && (
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-whatsapp/35 bg-whatsapp/[0.06] p-3">
+              <input
+                type="checkbox"
+                checked={alsoSendWhatsApp && targetsWithPhone.length > 0}
+                disabled={targetsWithPhone.length === 0}
+                onChange={(e) => setAlsoSendWhatsApp(e.target.checked)}
+                data-testid="admin_reminder_whatsapp_toggle"
+                className="mt-0.5 h-4 w-4 accent-[#25D366]"
+              />
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs font-extrabold text-midnight">
+                    إرسال عبر واتساب العادي أيضاً 💬
+                  </span>
+                  <span className="rounded-full bg-whatsapp/15 px-2 py-0.5 text-[10px] font-bold text-whatsapp">
+                    {targetsWithPhone.length} برقم مسجل
+                  </span>
+                  {targetsAppOnly.length > 0 && (
+                    <span className="rounded-full bg-parchment px-2 py-0.5 text-[10px] font-bold text-ink-muted">
+                      {targetsAppOnly.length} تطبيق فقط
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] leading-relaxed text-ink-muted">
+                  يصل التذكير فوراً على التطبيق للجميع، ثم يفتح لك قائمة الإرسال السريع لواتسابك الشخصي العادي (وليس واتساب بيزنس)؛ ومن ليس لديه واتساب يُكتفى بتذكيره على التطبيق.
+                </p>
+              </div>
+            </label>
+          )}
+
+          {/* Step 4: Collapsible Preview of Target Youth */}
           <div className="overflow-hidden rounded-xl border border-parchment-border bg-parchment/35">
             <button
               type="button"
@@ -401,20 +671,27 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
                       <span className="shrink-0 rounded-full bg-gold-warm/20 px-2 py-0.5 text-[10px] font-bold text-midnight">
                         {badge}
                       </span>
-                      {info.user.phone.trim() && (
+                      {info.normalizedPhone ? (
                         <button
                           type="button"
                           onClick={() =>
                             openWhatsAppChat(
                               info.user.phone,
-                              `سلام ونعمة يا ${info.user.fullName} ✨\n${message}`
+                              buildPersonalizedWhatsAppText(info.user.fullName, message)
                             )
                           }
-                          title="إرسال عبر واتساب أيضاً"
+                          title="إرسال عبر واتساب العادي"
                           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-whatsapp/15 text-whatsapp hover:bg-whatsapp/25"
                         >
                           <MessageCircle className="h-3.5 w-3.5" />
                         </button>
+                      ) : (
+                        <span
+                          title="بدون رقم — تذكير عبر التطبيق فقط"
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-parchment text-ink-muted"
+                        >
+                          <Smartphone className="h-3.5 w-3.5" />
+                        </span>
                       )}
                     </div>
                   );
@@ -434,13 +711,16 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
               type="button"
               disabled={sending || !message.trim()}
               onClick={handleSend}
+              data-testid="admin_send_reminder_confirm_button"
               className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-midnight text-sm font-bold text-white shadow transition hover:bg-midnight-dark active:scale-[0.99] disabled:opacity-50"
             >
               <Send className="h-4 w-4 text-gold-bright" />
               <span>
                 {sending
                   ? 'جاري إرسال التذكير...'
-                  : `إرسال تذكير مباشر الآن إلى (${activeTargets.length}) شاب`}
+                  : alsoSendWhatsApp && targetsWithPhone.length > 0
+                    ? `إرسال للتطبيق (${activeTargets.length}) + واتساب العادي (${targetsWithPhone.length})`
+                    : `إرسال تذكير مباشر للتطبيق (${activeTargets.length} شاب)`}
               </span>
             </button>
           )}
