@@ -679,7 +679,7 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1.5">
-                        {isWeeklyExamTask && enabledQuizWeeks.length > 0 && !anyAutoQuizSolved && (
+                        {isWeeklyExamTask && enabledQuizWeeks.length > 0 && effectiveStatus === null && (
                           <span className="rounded-full bg-burgundy px-2 py-0.5 text-[10px] font-bold text-white">
                             مفتوحة
                           </span>
