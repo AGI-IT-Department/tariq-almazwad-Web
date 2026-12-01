@@ -304,6 +304,86 @@ class ChallengeRepository(
         preferences.setActiveUserId(null)
     }
 
+    suspend fun updateOwnProfile(
+        userId: String,
+        fullName: String,
+        phone: String,
+        currentPin: String,
+        newPin: String
+    ): Result<String> {
+        val cleanName = fullName.trim()
+        val cleanPhone = phone.trim()
+        val cleanCurrentPin = currentPin.trim()
+        val cleanNewPin = newPin.trim()
+
+        if (cleanName.length < 3 || cleanName.length > 80) {
+            return Result.failure(IllegalArgumentException("الاسم بالكامل يجب أن يكون بين 3 و 80 حرفاً."))
+        }
+        if (cleanPhone.isNotEmpty()) {
+            val digitsCount = cleanPhone.count { it.isDigit() }
+            if (digitsCount < 7 || cleanPhone.length > 20) {
+                return Result.failure(IllegalArgumentException("يرجى إدخال رقم هاتف صحيح أو تركه فارغاً."))
+            }
+        }
+
+        if (supabase.isConfigured) {
+            syncFromSupabase()
+        }
+
+        val existing = userDao.findById(userId)
+            ?: return Result.failure(IllegalStateException("تعذر العثور على بيانات حسابك حالياً."))
+
+        val conflict = userDao.findByName(cleanName)
+        if (conflict != null && conflict.id != existing.id) {
+            return Result.failure(
+                IllegalArgumentException("هذا الاسم مسجل لمشارك آخر بالفعل، يرجى اختيار اسم مختلف.")
+            )
+        }
+
+        val nextPinHash = if (cleanNewPin.isNotEmpty()) {
+            if (cleanCurrentPin.length != 4 || !cleanCurrentPin.all { it.isDigit() }) {
+                return Result.failure(IllegalArgumentException("يرجى إدخال الرقم السري الحالي (4 أرقام)."))
+            }
+            if (cleanNewPin.length != 4 || !cleanNewPin.all { it.isDigit() }) {
+                return Result.failure(IllegalArgumentException("الرقم السري الجديد يجب أن يكون 4 أرقام فقط."))
+            }
+            if (!PinHasher.matches(cleanCurrentPin, existing.pinHash)) {
+                return Result.failure(IllegalArgumentException("الرقم السري الحالي غير صحيح."))
+            }
+            PinHasher.hashPin(cleanNewPin)
+        } else {
+            existing.pinHash
+        }
+
+        // Strictly preserve id, bonusPoints, and createdAt; only update allowed personal fields
+        val updated = existing.copy(
+            fullName = cleanName,
+            phone = cleanPhone,
+            pinHash = nextPinHash
+        )
+
+        if (supabase.isConfigured) {
+            supabase.upsertUser(updated).onFailure {
+                return Result.failure(
+                    IllegalStateException("تعذر حفظ التعديلات على السحابة: ${it.message}")
+                )
+            }
+            if (existing.fullName != cleanName) {
+                supabase.updateSubmissionUserName(existing.id, cleanName)
+            }
+        }
+        userDao.upsert(updated)
+        if (existing.fullName != cleanName) {
+            submissionDao.updateUserName(existing.id, cleanName)
+        }
+        val msg = if (cleanNewPin.isNotEmpty()) {
+            "تم تحديث بياناتك وتغيير الرقم السري بنجاح ✅"
+        } else {
+            "تم تحديث بيانات حسابك بنجاح ✅"
+        }
+        return Result.success(msg)
+    }
+
     suspend fun markWelcomeSeen() {
         preferences.markWelcomeSeen()
     }

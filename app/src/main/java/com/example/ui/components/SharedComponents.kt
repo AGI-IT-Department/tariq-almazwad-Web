@@ -276,15 +276,6 @@ fun NativityAppHeader(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    if (onRefresh != null && isSupabaseLive) {
-                        HeaderActionPill(
-                            icon = Icons.Filled.Refresh,
-                            contentDescription = "تحديث البيانات",
-                            tint = Color.White.copy(alpha = 0.92f),
-                            onClick = onRefresh,
-                            testTag = "header_refresh_button"
-                        )
-                    }
                     if (onOpenReminders != null) {
                         HeaderActionPill(
                             icon = Icons.Filled.NotificationsActive,

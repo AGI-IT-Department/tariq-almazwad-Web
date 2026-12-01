@@ -19,6 +19,7 @@ import {
   MessageCircle,
   Minus,
   PlusCircle,
+  RefreshCw,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -53,6 +54,7 @@ import { APP_ASSETS } from '../lib/assets';
 interface AdminDashboardScreenProps {
   isUnlocked: boolean;
   isSupabaseLive?: boolean;
+  isSyncing?: boolean;
   pendingSubmissions: TaskSubmission[];
   allSubmissions: TaskSubmission[];
   leaderboard: LeaderboardEntry[];
@@ -64,6 +66,7 @@ interface AdminDashboardScreenProps {
   onUnlock: (pin: string) => Promise<{ ok: boolean; error?: string }>;
   onClose: () => void;
   onLock: () => void;
+  onRefresh?: () => void;
   onReviewSubmission: (id: string, approve: boolean, note?: string) => void;
   onUpdateSubmissionStatus: (
     id: string,
@@ -93,6 +96,7 @@ interface AdminDashboardScreenProps {
 export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   isUnlocked,
   isSupabaseLive = false,
+  isSyncing = false,
   pendingSubmissions,
   allSubmissions,
   leaderboard,
@@ -104,6 +108,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   onUnlock,
   onClose,
   onLock,
+  onRefresh,
   onReviewSubmission,
   onUpdateSubmissionStatus,
   onApproveAllPending,
@@ -184,6 +189,18 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
+              {isSupabaseLive && onRefresh && (
+                <button
+                  type="button"
+                  onClick={onRefresh}
+                  aria-label="تحديث البيانات"
+                  title="تحديث البيانات"
+                  data-testid="admin_header_refresh_button"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white/90 transition hover:bg-white/10 active:scale-95"
+                >
+                  <RefreshCw className={`h-4 w-4 ${isSyncing ? 'animate-spin' : ''}`} />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShowReminderModal(true)}

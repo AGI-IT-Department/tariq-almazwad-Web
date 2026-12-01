@@ -2,28 +2,21 @@ import React from 'react';
 import {
   BellRing,
   LogOut,
-  RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
 import { APP_ASSETS } from '../lib/assets';
 
 interface AppHeaderProps {
-  isSupabaseLive: boolean;
-  isSyncing: boolean;
   pendingAdminCount: number;
   onOpenAdmin: () => void;
   onOpenReminders: () => void;
-  onRefresh: () => void;
   onLogout: () => void;
 }
 
 export const AppHeader: React.FC<AppHeaderProps> = ({
-  isSupabaseLive,
-  isSyncing,
   pendingAdminCount,
   onOpenAdmin,
   onOpenReminders,
-  onRefresh,
   onLogout,
 }) => {
   return (
@@ -51,16 +44,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5">
-            {isSupabaseLive && (
-              <button
-                type="button"
-                onClick={onRefresh}
-                aria-label="تحديث البيانات"
-                className="flex h-10 w-10 items-center justify-center rounded-full text-white/90 transition hover:bg-white/10 active:scale-95"
-              >
-                <RefreshCw className={`h-5 w-5 ${isSyncing ? 'animate-spin' : ''}`} />
-              </button>
-            )}
             <button
               type="button"
               onClick={onOpenReminders}

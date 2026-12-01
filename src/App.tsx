@@ -6,6 +6,7 @@ import { BottomNav } from './components/BottomNav';
 import { InstallPwaBanner } from './components/InstallPwaBanner';
 import { ConfirmLogoutModal, ToastHost } from './components/SharedUi';
 import { RemindersModal } from './components/RemindersModal';
+import { EditMyProfileModal } from './components/EditMyProfileModal';
 import { WelcomeScreen } from './screens/WelcomeScreen';
 import { LoginScreen } from './screens/LoginScreen';
 import { DailyTasksScreen } from './screens/DailyTasksScreen';
@@ -18,6 +19,7 @@ export const App: React.FC = () => {
   const app = useChallengeApp();
   const [showReminders, setShowReminders] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [showEditProfile, setShowEditProfile] = useState(false);
 
   const showYouthShell =
     !app.isLoading && !app.isAdminOpen && app.hasSeenWelcome && Boolean(app.activeUser);
@@ -47,6 +49,14 @@ export const App: React.FC = () => {
         />
       )}
 
+      {showEditProfile && app.activeUser && (
+        <EditMyProfileModal
+          user={app.activeUser}
+          onSave={app.updateOwnProfile}
+          onClose={() => setShowEditProfile(false)}
+        />
+      )}
+
       {app.isLoading ? (
         <div className="flex min-h-[100dvh] items-center justify-center bg-parchment">
           <Loader2 className="h-10 w-10 animate-spin text-gold-warm" />
@@ -55,6 +65,7 @@ export const App: React.FC = () => {
         <AdminDashboardScreen
           isUnlocked={app.isAdminUnlocked}
           isSupabaseLive={app.isSupabaseLive}
+          isSyncing={app.isSyncing}
           pendingSubmissions={app.pendingSubmissions}
           allSubmissions={app.allSubmissions}
           leaderboard={app.leaderboard}
@@ -68,6 +79,7 @@ export const App: React.FC = () => {
           onUnlock={app.unlockAdmin}
           onClose={app.closeAdmin}
           onLock={app.lockAdmin}
+          onRefresh={app.refreshNow}
           onReviewSubmission={app.reviewSubmission}
           onUpdateSubmissionStatus={app.updateSubmissionStatus}
           onApproveAllPending={app.approveAllPending}
@@ -96,12 +108,9 @@ export const App: React.FC = () => {
       ) : (
         <>
           <AppHeader
-            isSupabaseLive={app.isSupabaseLive}
-            isSyncing={app.isSyncing}
             pendingAdminCount={app.isAdminUnlocked ? app.pendingSubmissions.length : 0}
             onOpenAdmin={app.openAdmin}
             onOpenReminders={() => setShowReminders(true)}
-            onRefresh={app.refreshNow}
             onLogout={() => setShowLogoutConfirm(true)}
           />
 
@@ -144,6 +153,7 @@ export const App: React.FC = () => {
                 user={app.activeUser}
                 rankEntry={app.activeUserRankEntry}
                 totalParticipants={app.leaderboard.length}
+                onOpenEditProfile={() => setShowEditProfile(true)}
               />
             )}
           </main>

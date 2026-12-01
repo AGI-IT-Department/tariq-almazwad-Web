@@ -4,9 +4,13 @@ import {
   CheckCircle2,
   Gift,
   Hourglass,
+  KeyRound,
+  Pencil,
+  Phone,
   Sparkles,
   Star,
   Trophy,
+  User,
 } from 'lucide-react';
 import type { LeaderboardEntry, YouthUser } from '../types';
 import { FastCalendar } from '../lib/fastCalendar';
@@ -15,12 +19,14 @@ interface MyRankScreenProps {
   user: YouthUser;
   rankEntry: LeaderboardEntry | null;
   totalParticipants: number;
+  onOpenEditProfile: () => void;
 }
 
 export const MyRankScreen: React.FC<MyRankScreenProps> = ({
   user,
   rankEntry,
   totalParticipants,
+  onOpenEditProfile,
 }) => {
   const totalCount = Math.max(totalParticipants, 1);
   const myRank = rankEntry?.rank ?? totalCount;
@@ -98,6 +104,18 @@ export const MyRankScreen: React.FC<MyRankScreenProps> = ({
 
         <h2 className="text-xl font-bold text-white">{user.fullName}</h2>
 
+        <div className="mt-2">
+          <button
+            type="button"
+            onClick={onOpenEditProfile}
+            data-testid="my_rank_quick_edit_profile_button"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3.5 py-1 text-[11.5px] font-bold text-gold-bright transition hover:bg-white/20 active:scale-95"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+            <span>تعديل بياناتي والرقم السري</span>
+          </button>
+        </div>
+
         <div className="mt-3">
           {isTop10 ? (
             <div className="inline-flex items-center gap-1.5 rounded-full border border-gold-bright/60 bg-burgundy px-4 py-2 text-xs font-bold text-white shadow">
@@ -141,6 +159,58 @@ export const MyRankScreen: React.FC<MyRankScreenProps> = ({
           label="نقاط بونص الخادم"
         />
       </div>
+
+      {/* My Personal Account & Credentials Card */}
+      <section className="rounded-[22px] border border-midnight/15 bg-white p-4 shadow-xs space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-midnight/10 text-midnight">
+              <User className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-extrabold text-midnight">بيانات حسابي الشخصي</h3>
+              <p className="text-[11px] text-ink-muted">تحديث الاسم، رقم الهاتف، أو الرقم السري</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenEditProfile}
+            data-testid="my_rank_edit_profile_button"
+            className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-midnight px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-midnight-dark active:scale-95"
+          >
+            <Pencil className="h-3.5 w-3.5 text-gold-bright" />
+            <span>تعديل البيانات</span>
+          </button>
+        </div>
+
+        <div className="divide-y divide-parchment-border rounded-2xl border border-parchment-border bg-parchment/35 px-3">
+          <div className="flex items-center justify-between gap-2 py-2.5 text-xs">
+            <span className="flex items-center gap-1.5 font-semibold text-ink-muted">
+              <User className="h-3.5 w-3.5 text-gold-warm" />
+              <span>الاسم</span>
+            </span>
+            <span className="truncate font-bold text-ink-deep">{user.fullName}</span>
+          </div>
+          <div className="flex items-center justify-between gap-2 py-2.5 text-xs">
+            <span className="flex items-center gap-1.5 font-semibold text-ink-muted">
+              <Phone className="h-3.5 w-3.5 text-gold-warm" />
+              <span>رقم الهاتف</span>
+            </span>
+            <span className="font-bold text-ink-deep" dir="ltr">
+              {user.phone?.trim() ? user.phone : 'غير مسجل'}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2 py-2.5 text-xs">
+            <span className="flex items-center gap-1.5 font-semibold text-ink-muted">
+              <KeyRound className="h-3.5 w-3.5 text-gold-warm" />
+              <span>الرقم السري (PIN)</span>
+            </span>
+            <span className="font-extrabold tracking-[0.25em] text-midnight" dir="ltr">
+              ••••
+            </span>
+          </div>
+        </div>
+      </section>
 
       {/* Spiritual Encouragement Note about Privacy of Leaderboard */}
       <section className="rounded-[20px] border border-gold-warm/45 bg-white p-4 shadow-xs">

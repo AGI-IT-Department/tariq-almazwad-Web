@@ -36,7 +36,7 @@ enum class YouthTab(val titleAr: String) {
     DAILY("المهام"),
     READING_PLAN("خطة القراءة"),
     MY_LOG("سجلي"),
-    MY_RANK("مركزي")
+    MY_RANK("مركزي وبياناتي")
 }
 
 data class AppUiState(
@@ -393,6 +393,35 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
             val result = repository.adminAddUser(fullName, phone, pin, initialBonus)
             result.onSuccess { emitMessage(it) }
                 .onFailure { emitMessage(it.message ?: "تعذر إضافة المشارك") }
+        }
+    }
+
+    fun updateOwnProfile(
+        fullName: String,
+        phone: String,
+        currentPin: String,
+        newPin: String,
+        onComplete: (Boolean, String?) -> Unit = { _, _ -> }
+    ) {
+        val currentUid = uiState.value.activeUser?.id
+        if (currentUid == null) {
+            onComplete(false, "يرجى تسجيل الدخول أولاً.")
+            return
+        }
+        viewModelScope.launch {
+            val result = repository.updateOwnProfile(
+                userId = currentUid,
+                fullName = fullName,
+                phone = phone,
+                currentPin = currentPin,
+                newPin = newPin
+            )
+            result.onSuccess { msg ->
+                emitMessage(msg)
+                onComplete(true, null)
+            }.onFailure { err ->
+                onComplete(false, err.message ?: "تعذر تحديث بيانات حسابك")
+            }
         }
     }
 

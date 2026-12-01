@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tariq-almazwad-pwa-v26';
+const CACHE_NAME = 'tariq-almazwad-pwa-v27';
 const REMINDER_CACHE = 'tariq-reminder-schedule-v1';
 const REMINDER_SCHEDULE_KEY = '/__reminder_schedule__';
 const REMINDER_FIRED_KEY = '/__reminder_fired__';

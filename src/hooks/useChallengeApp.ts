@@ -473,6 +473,120 @@ export function useChallengeApp() {
     showToast('تم تسجيل الخروج بنجاح');
   }, [showToast]);
 
+  const updateOwnProfile = useCallback(
+    async (
+      fullName: string,
+      phone: string,
+      currentPin: string,
+      newPin: string
+    ): Promise<{ ok: boolean; message: string }> => {
+      const currentUid = activeUserIdRef.current ?? activeUserId;
+      if (!currentUid) {
+        return { ok: false, message: 'يرجى تسجيل الدخول أولاً.' };
+      }
+
+      const cleanName = fullName.trim();
+      const cleanPhone = phone.trim();
+      const cleanCurrentPin = currentPin.trim();
+      const cleanNewPin = newPin.trim();
+
+      if (cleanName.length < 3 || cleanName.length > 80) {
+        return { ok: false, message: 'الاسم بالكامل يجب أن يكون بين 3 و 80 حرفاً.' };
+      }
+      if (cleanPhone.length > 0) {
+        const digitsOnly = cleanPhone.replace(/\D/g, '');
+        if (digitsOnly.length < 7 || cleanPhone.length > 20) {
+          return { ok: false, message: 'يرجى إدخال رقم هاتف صحيح أو تركه فارغاً.' };
+        }
+      }
+
+      let latestUsers = users;
+      if (supabaseClient.isConfigured) {
+        try {
+          const remoteUsers = await supabaseClient.fetchUsers();
+          latestUsers = remoteUsers;
+          setUsers(remoteUsers);
+          localStore.saveUsers(remoteUsers);
+        } catch {
+          // fallback to cached users
+        }
+      }
+
+      const existing = latestUsers.find((u) => u.id === currentUid);
+      if (!existing) {
+        return { ok: false, message: 'تعذر العثور على بيانات حسابك حالياً.' };
+      }
+
+      const nameConflict = latestUsers.find(
+        (u) =>
+          u.id !== existing.id &&
+          u.fullName.trim().toLowerCase() === cleanName.toLowerCase()
+      );
+      if (nameConflict) {
+        return {
+          ok: false,
+          message: 'هذا الاسم مسجل لمشارك آخر بالفعل، يرجى اختيار اسم مختلف.',
+        };
+      }
+
+      let nextPinHash = existing.pinHash;
+      if (cleanNewPin.length > 0) {
+        if (!/^\d{4}$/.test(cleanCurrentPin)) {
+          return { ok: false, message: 'يرجى إدخال الرقم السري الحالي (4 أرقام).' };
+        }
+        if (!/^\d{4}$/.test(cleanNewPin)) {
+          return { ok: false, message: 'الرقم السري الجديد يجب أن يكون 4 أرقام فقط.' };
+        }
+        const currentMatches = await PinHasher.matches(cleanCurrentPin, existing.pinHash);
+        if (!currentMatches) {
+          return { ok: false, message: 'الرقم السري الحالي غير صحيح.' };
+        }
+        nextPinHash = await PinHasher.hashPin(cleanNewPin);
+      }
+
+      // Strictly preserve id, bonusPoints, and createdAt; only update allowed personal fields
+      const updated: YouthUser = {
+        ...existing,
+        fullName: cleanName,
+        phone: cleanPhone,
+        pinHash: nextPinHash,
+      };
+
+      if (supabaseClient.isConfigured) {
+        try {
+          await supabaseClient.upsertUser(updated);
+          if (existing.fullName !== cleanName) {
+            await supabaseClient.updateSubmissionUserName(existing.id, cleanName);
+          }
+        } catch (err) {
+          return {
+            ok: false,
+            message: `تعذر حفظ التعديلات على السحابة: ${err instanceof Error ? err.message : ''}`,
+          };
+        }
+      }
+
+      const nextUsers = latestUsers.map((u) => (u.id === existing.id ? updated : u));
+      setUsers(nextUsers);
+      localStore.saveUsers(nextUsers);
+      if (existing.fullName !== cleanName) {
+        const nextSubs = submissions.map((s) =>
+          s.userId === existing.id ? { ...s, userName: cleanName } : s
+        );
+        setSubmissions(nextSubs);
+        localStore.saveSubmissions(nextSubs);
+      }
+
+      const successMsg =
+        cleanNewPin.length > 0
+          ? 'تم تحديث بياناتك وتغيير الرقم السري بنجاح ✅'
+          : 'تم تحديث بيانات حسابك بنجاح ✅';
+      showToast(successMsg);
+      return { ok: true, message: successMsg };
+    },
+    [activeUserId, users, submissions, showToast]
+  );
+
   const submitTask = useCallback(
     async (task: ChallengeTask, note: string) => {
       if (!activeUser) return;
@@ -1355,6 +1469,7 @@ export function useChallengeApp() {
     refreshNow,
     loginOrRegister,
     logoutYouth,
+    updateOwnProfile,
     submitTask,
     submitAutoQuizResult,
     openAdmin,

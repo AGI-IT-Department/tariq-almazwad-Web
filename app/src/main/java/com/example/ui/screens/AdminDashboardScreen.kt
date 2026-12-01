@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Visibility
@@ -135,6 +136,7 @@ fun AdminDashboardScreen(
     onUnlock: (String, (String) -> Unit) -> Unit,
     onClose: () -> Unit,
     onLock: () -> Unit,
+    onRefresh: () -> Unit,
     onReviewSubmission: (String, Boolean, String) -> Unit,
     onUpdateSubmissionStatus: (String, SubmissionStatus, String) -> Unit,
     onApproveAllPending: () -> Unit,
@@ -565,6 +567,21 @@ fun AdminDashboardScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        if (uiState.isSupabaseLive) {
+                            IconButton(
+                                onClick = onRefresh,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .testTag("admin_header_refresh_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "تحديث البيانات",
+                                    tint = Color.White.copy(alpha = 0.92f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                         Button(
                             onClick = { showReminderDialog = true },
                             colors = ButtonDefaults.buttonColors(containerColor = WarmGold),

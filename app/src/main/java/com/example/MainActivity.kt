@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.ui.components.EditMyProfileDialog
 import com.example.ui.components.NativityAppHeader
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.DailyTasksScreen
@@ -95,6 +96,7 @@ fun TariqAlMazwadApp(
     val coroutineScope = rememberCoroutineScope()
     var showRemindersDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
+    var showEditProfileDialog by remember { mutableStateOf(false) }
     val view = LocalView.current
     val isDarkTheme = isSystemInDarkTheme()
     val hasDarkTopBar = !uiState.isLoading && (
@@ -157,6 +159,15 @@ fun TariqAlMazwadApp(
         )
     }
 
+    val currentUserForProfile = uiState.activeUser
+    if (showEditProfileDialog && currentUserForProfile != null) {
+        EditMyProfileDialog(
+            user = currentUserForProfile,
+            onSave = viewModel::updateOwnProfile,
+            onDismiss = { showEditProfileDialog = false }
+        )
+    }
+
     when {
         uiState.isLoading -> {
             Box(
@@ -176,6 +187,7 @@ fun TariqAlMazwadApp(
                     onUnlock = viewModel::unlockAdmin,
                     onClose = viewModel::closeAdmin,
                     onLock = viewModel::lockAdmin,
+                    onRefresh = viewModel::refreshNow,
                     onReviewSubmission = viewModel::reviewSubmission,
                     onUpdateSubmissionStatus = viewModel::updateSubmissionStatus,
                     onApproveAllPending = viewModel::approveAllPending,
@@ -227,7 +239,6 @@ fun TariqAlMazwadApp(
                         pendingAdminCount = if (uiState.isAdminUnlocked) uiState.pendingSubmissions.size else 0,
                         onOpenAdmin = viewModel::openAdmin,
                         onOpenReminders = { showRemindersDialog = true },
-                        onRefresh = viewModel::refreshNow,
                         onLogout = { showLogoutDialog = true }
                     )
                 },
@@ -255,7 +266,9 @@ fun TariqAlMazwadApp(
                                 label = {
                                     Text(
                                         text = tab.titleAr,
-                                        style = MaterialTheme.typography.labelMedium
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 },
                                 colors = NavigationBarItemDefaults.colors(
@@ -338,7 +351,8 @@ fun TariqAlMazwadApp(
                                 uiState = uiState
                             )
                             YouthTab.MY_RANK -> MyRankScreen(
-                                uiState = uiState
+                                uiState = uiState,
+                                onOpenEditProfile = { showEditProfileDialog = true }
                             )
                         }
                     }
