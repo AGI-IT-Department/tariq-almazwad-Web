@@ -263,7 +263,8 @@ object OfficialReadingPlan {
         val title: String,
         val message: String,
         val targetUserIds: List<String>,
-        val sentAt: Long
+        val sentAt: Long,
+        val includeMissingTasks: Boolean = false
     )
 
     fun encodeQuestionWithMeta(
@@ -293,6 +294,9 @@ object OfficialReadingPlan {
                     put("m", adminReminder.message)
                     put("u", JSONArray(adminReminder.targetUserIds.distinct().filter { it.isNotBlank() }))
                     put("at", adminReminder.sentAt)
+                    if (adminReminder.includeMissingTasks) {
+                        put("mt", true)
+                    }
                 }
                 put("ar", arObj)
             }
@@ -326,14 +330,85 @@ object OfficialReadingPlan {
         }.distinct()
         val sentAt = obj.optLong("at", System.currentTimeMillis()).takeIf { it > 0L }
             ?: System.currentTimeMillis()
+        val includeMissing = obj.optBoolean("mt", false) || obj.optInt("mt", 0) == 1
         return AdminReminderBroadcast(
             id = id,
             scope = scope,
             title = title,
             message = msg,
             targetUserIds = users,
-            sentAt = sentAt
+            sentAt = sentAt,
+            includeMissingTasks = includeMissing
         )
+    }
+
+    fun getUserMissingTaskTitles(
+        userId: String,
+        allTasks: List<ChallengeTask>,
+        allSubmissions: List<TaskSubmission>,
+        date: FastDate = FastDate.today()
+    ): Pair<List<String>, List<String>> {
+        val dailyKey = FastCalendar.periodKeyForTask(TaskFrequency.DAILY, date)
+        val weeklyKey = FastCalendar.periodKeyForTask(TaskFrequency.WEEKLY, date)
+        val activeDaily = allTasks
+            .filter { it.isActive && TaskFrequency.fromKey(it.frequency) == TaskFrequency.DAILY }
+            .sortedBy { it.sortOrder }
+        val activeWeekly = allTasks
+            .filter { it.isActive && TaskFrequency.fromKey(it.frequency) == TaskFrequency.WEEKLY }
+            .sortedBy { it.sortOrder }
+
+        val doneDaily = HashSet<String>()
+        val doneWeekly = HashSet<String>()
+        allSubmissions.forEach { s ->
+            if (s.userId != userId) return@forEach
+            if (s.status == SubmissionStatus.REJECTED.key || s.periodKey.startsWith("BONUS_")) return@forEach
+            if (s.periodKey == dailyKey) doneDaily.add(s.taskId)
+            if (s.periodKey == weeklyKey) doneWeekly.add(s.taskId)
+        }
+
+        val missingDaily = activeDaily.filter { it.id !in doneDaily }.map { it.title }
+        val missingWeekly = activeWeekly.filter { it.id !in doneWeekly }.map { it.title }
+        return missingDaily to missingWeekly
+    }
+
+    fun resolvePersonalizedReminderMessage(
+        baseMessage: String,
+        userFullName: String,
+        scope: AdminReminderScope,
+        missingDailyTitles: List<String>,
+        missingWeeklyTitles: List<String>,
+        includeMissingTasks: Boolean = false
+    ): String {
+        val trimmedFull = userFullName.trim()
+        val firstName = trimmedFull.split(Regex("\\s+")).firstOrNull()?.takeIf { it.isNotBlank() }
+            ?: trimmedFull.ifBlank { "بطل" }
+
+        val missingBlock = when (scope) {
+            AdminReminderScope.DAILY -> missingDailyTitles.joinToString("\n") { "• $it" }
+            AdminReminderScope.WEEKLY -> missingWeeklyTitles.joinToString("\n") { "• $it" }
+            AdminReminderScope.BOTH -> buildList {
+                if (missingDailyTitles.isNotEmpty()) {
+                    add("📅 المهام اليومية:\n" + missingDailyTitles.joinToString("\n") { "• $it" })
+                }
+                if (missingWeeklyTitles.isNotEmpty()) {
+                    add("⛪ المهام الأسبوعية:\n" + missingWeeklyTitles.joinToString("\n") { "• $it" })
+                }
+            }.joinToString("\n")
+        }
+
+        var resolved = baseMessage.trim()
+        if (resolved.contains("{الاسم}")) {
+            resolved = resolved.replace("{الاسم}", firstName)
+        }
+        if (resolved.contains("{المهام_الناقصة}")) {
+            resolved = resolved.replace(
+                "{المهام_الناقصة}",
+                missingBlock.ifBlank { "• راجع مهامك المتبقية في التطبيق" }
+            )
+        } else if (includeMissingTasks && missingBlock.isNotBlank()) {
+            resolved = "$resolved\n\n📋 المهام المتبقية لك:\n$missingBlock"
+        }
+        return resolved.trim()
     }
 
     fun extractMetaFromQuestion(rawQuestion: String): ExtractedQuizMeta {

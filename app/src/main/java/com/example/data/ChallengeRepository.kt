@@ -16,6 +16,8 @@ data class PointsApprovalNotice(
 
 data class LeaderboardEntry(
     val rank: Int,
+    val isTied: Boolean = false,
+    val tiedCount: Int = 1,
     val user: YouthUser,
     val approvedTaskPoints: Int,
     val totalApprovedPoints: Int, // approvedTaskPoints + user.bonusPoints
@@ -131,14 +133,32 @@ class ChallengeRepository(
         if (activeUid !in reminder.targetUserIds) return
         if (preferences.getLastNotifiedAdminReminderId(activeUid) == reminder.id) return
         preferences.markAdminReminderNotified(activeUid, reminder.id)
-        _adminReminderEvents.tryEmit(reminder)
+        val users = userDao.observeAllUsers().first()
+        val tasks = taskDao.observeAllTasks().first()
+        val subs = submissionDao.observeAllSubmissions().first()
+        val activeUser = users.firstOrNull { it.id == activeUid }
+        val (missingDaily, missingWeekly) = OfficialReadingPlan.getUserMissingTaskTitles(
+            userId = activeUid,
+            allTasks = tasks,
+            allSubmissions = subs
+        )
+        val resolvedMsg = OfficialReadingPlan.resolvePersonalizedReminderMessage(
+            baseMessage = reminder.message,
+            userFullName = activeUser?.fullName.orEmpty(),
+            scope = reminder.scope,
+            missingDailyTitles = missingDaily,
+            missingWeeklyTitles = missingWeekly,
+            includeMissingTasks = reminder.includeMissingTasks
+        )
+        _adminReminderEvents.tryEmit(reminder.copy(message = resolvedMsg))
     }
 
     suspend fun sendAdminReminder(
         scope: OfficialReadingPlan.AdminReminderScope,
         targetUserIds: List<String>,
         title: String,
-        message: String
+        message: String,
+        includeMissingTasks: Boolean = false
     ): Result<String> {
         val cleanTargets = targetUserIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         val cleanMsg = message.trim()
@@ -156,7 +176,8 @@ class ChallengeRepository(
             title = cleanTitle,
             message = cleanMsg,
             targetUserIds = cleanTargets,
-            sentAt = System.currentTimeMillis()
+            sentAt = System.currentTimeMillis(),
+            includeMissingTasks = includeMissingTasks
         )
         val nextConfig = OfficialReadingPlan.withAdminReminder(currentConfig, broadcast)
         if (supabase.isConfigured) {
@@ -889,6 +910,20 @@ class ChallengeRepository(
                 .thenByDescending { it.approvedTasksCount }
                 .thenBy { it.user.fullName }
         )
-        return unsorted.mapIndexed { idx, entry -> entry.copy(rank = idx + 1) }
+        val scoreCounts = unsorted.groupingBy { it.totalApprovedPoints }.eachCount()
+        var currentRank = 0
+        var lastScore: Int? = null
+        return unsorted.map { entry ->
+            if (lastScore == null || entry.totalApprovedPoints != lastScore) {
+                currentRank += 1
+                lastScore = entry.totalApprovedPoints
+            }
+            val tiedCount = scoreCounts[entry.totalApprovedPoints] ?: 1
+            entry.copy(
+                rank = currentRank,
+                isTied = tiedCount > 1,
+                tiedCount = tiedCount
+            )
+        }
     }
 }

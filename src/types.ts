@@ -57,6 +57,7 @@ export interface AdminReminderBroadcast {
   message: string;
   targetUserIds: string[];
   sentAt: number;
+  includeMissingTasks?: boolean;
 }
 
 export interface AppConfig {
@@ -104,6 +105,8 @@ export interface ReminderSettings {
 
 export interface LeaderboardEntry {
   rank: number;
+  isTied?: boolean;
+  tiedCount?: number;
   user: YouthUser;
   approvedTaskPoints: number;
   totalApprovedPoints: number; // approvedTaskPoints + user.bonusPoints

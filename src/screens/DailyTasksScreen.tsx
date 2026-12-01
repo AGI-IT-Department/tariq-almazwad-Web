@@ -396,7 +396,10 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                     className="inline-flex shrink-0 items-center gap-1 rounded-full border border-gold-bright/50 bg-burgundy px-2.5 py-0.5 text-[11px] font-bold text-white shadow-xs transition hover:opacity-95 active:scale-95"
                   >
                     <Trophy className="h-3 w-3 text-gold-bright" />
-                    <span>#{rankEntry.rank}</span>
+                    <span>
+                      #{rankEntry.rank}
+                      {rankEntry.isTied ? ' مكرر' : ''}
+                    </span>
                   </button>
                 )}
               </div>
@@ -487,7 +490,7 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
               <h3 className="text-sm font-extrabold text-midnight-dark">
                 {activeAdminReminder.title}
               </h3>
-              <p className="text-xs leading-relaxed text-ink-deep">
+              <p className="whitespace-pre-line text-xs leading-relaxed text-ink-deep">
                 {activeAdminReminder.message}
               </p>
               <div className="pt-1.5">

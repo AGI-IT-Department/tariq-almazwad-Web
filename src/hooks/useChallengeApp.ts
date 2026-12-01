@@ -14,6 +14,10 @@ import {
 } from '../types';
 import { FastCalendar, todayFastDate, toIsoString } from '../lib/fastCalendar';
 import {
+  getUserMissingTaskTitles,
+  resolvePersonalizedReminderMessage,
+} from '../lib/readingPlan';
+import {
   PinHasher,
   UrlValidator,
   generateUuid,
@@ -94,7 +98,26 @@ export function computeLeaderboard(
     return a.user.fullName.localeCompare(b.user.fullName, 'ar');
   });
 
-  return unsorted.map((entry, idx) => ({ ...entry, rank: idx + 1 }));
+  const scoreCounts = new Map<number, number>();
+  for (const entry of unsorted) {
+    scoreCounts.set(entry.totalApprovedPoints, (scoreCounts.get(entry.totalApprovedPoints) ?? 0) + 1);
+  }
+
+  let currentRank = 0;
+  let lastScore: number | null = null;
+  return unsorted.map((entry) => {
+    if (lastScore === null || entry.totalApprovedPoints !== lastScore) {
+      currentRank += 1;
+      lastScore = entry.totalApprovedPoints;
+    }
+    const tiedCount = scoreCounts.get(entry.totalApprovedPoints) ?? 1;
+    return {
+      ...entry,
+      rank: currentRank,
+      isTied: tiedCount > 1,
+      tiedCount,
+    };
+  });
 }
 
 export function useChallengeApp() {
@@ -160,6 +183,7 @@ export function useChallengeApp() {
         supabaseClient.fetchAppConfig().catch(() => null),
       ]);
 
+      let latestTasks = tasks;
       if (remoteTasks.length > 0) {
         if (remoteTasks.some((t) => t.id === 'task_incarnation_reading')) {
           await supabaseClient.deleteTask('task_incarnation_reading').catch(() => {});
@@ -180,6 +204,7 @@ export function useChallengeApp() {
           );
         }
         const mergedTasks = mergeMissingAddonTasks(cleanedRemoteTasks);
+        latestTasks = mergedTasks;
         setTasks(mergedTasks);
         localStore.saveTasks(mergedTasks);
       }
@@ -204,8 +229,18 @@ export function useChallengeApp() {
           localStore.getLastNotifiedAdminReminderId(uid) !== ar.id
         ) {
           localStore.markAdminReminderNotified(uid, ar.id);
-          showToast(`🔔 ${ar.title}: ${ar.message}`);
-          void showLocalOrSwNotification(ar.title, ar.message, `tariq-admin-reminder-${ar.id}`);
+          const matchedUser = remoteUsers.find((u) => u.id === uid);
+          const missing = getUserMissingTaskTitles(uid, latestTasks, remoteSubs);
+          const resolvedMsg = resolvePersonalizedReminderMessage({
+            baseMessage: ar.message,
+            userFullName: matchedUser?.fullName ?? '',
+            scope: ar.scope,
+            missingDailyTitles: missing.daily,
+            missingWeeklyTitles: missing.weekly,
+            includeMissingTasks: Boolean(ar.includeMissingTasks),
+          });
+          showToast(`🔔 ${ar.title}: ${resolvedMsg}`);
+          void showLocalOrSwNotification(ar.title, resolvedMsg, `tariq-admin-reminder-${ar.id}`);
         }
       }
 
@@ -356,8 +391,20 @@ export function useChallengeApp() {
     if (Date.now() - ar.sentAt > maxAgeMs) return null;
     if (!ar.targetUserIds.includes(activeUser.id)) return null;
     if (localStore.getDismissedAdminReminderId(activeUser.id) === ar.id) return null;
-    return ar;
-  }, [activeUser, appConfig.adminReminder, dismissedReminderTick]);
+    const missing = getUserMissingTaskTitles(activeUser.id, tasks, submissions);
+    const resolvedMessage = resolvePersonalizedReminderMessage({
+      baseMessage: ar.message,
+      userFullName: activeUser.fullName,
+      scope: ar.scope,
+      missingDailyTitles: missing.daily,
+      missingWeeklyTitles: missing.weekly,
+      includeMissingTasks: Boolean(ar.includeMissingTasks),
+    });
+    return {
+      ...ar,
+      message: resolvedMessage,
+    };
+  }, [activeUser, appConfig.adminReminder, dismissedReminderTick, tasks, submissions]);
 
   // Also alert locally when user logs in or switches account while an unread admin reminder targets them
   useEffect(() => {
@@ -1204,7 +1251,8 @@ export function useChallengeApp() {
       scope: AdminReminderScope,
       targetUserIds: string[],
       title: string,
-      message: string
+      message: string,
+      includeMissingTasks = false
     ): Promise<boolean> => {
       const cleanTargets = Array.from(new Set(targetUserIds.map((id) => id.trim()).filter(Boolean)));
       const cleanMsg = message.trim();
@@ -1224,6 +1272,7 @@ export function useChallengeApp() {
         message: cleanMsg,
         targetUserIds: cleanTargets,
         sentAt: Date.now(),
+        includeMissingTasks,
       };
       const nextConfig: AppConfig = {
         ...appConfig,

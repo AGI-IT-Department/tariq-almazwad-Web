@@ -1,4 +1,10 @@
-import type { AdminReminderBroadcast, AdminReminderScope, FastDate } from '../types';
+import type {
+  AdminReminderBroadcast,
+  AdminReminderScope,
+  ChallengeTask,
+  FastDate,
+  TaskSubmission,
+} from '../types';
 import { compareFastDate, daysBetween, FastCalendar, todayFastDate } from './fastCalendar';
 
 export type QuizQuestionType = 'mcq' | 'tf';
@@ -286,7 +292,7 @@ export function encodeQuestionWithMeta(
     payload.ew = cleanWeeks;
   }
   if (adminReminder && adminReminder.id && adminReminder.message.trim()) {
-    payload.ar = {
+    const arObj: Record<string, unknown> = {
       id: adminReminder.id,
       sc: adminReminder.scope,
       t: adminReminder.title,
@@ -294,6 +300,10 @@ export function encodeQuestionWithMeta(
       u: Array.from(new Set(adminReminder.targetUserIds.filter(Boolean))),
       at: adminReminder.sentAt,
     };
+    if (adminReminder.includeMissingTasks) {
+      arObj.mt = true;
+    }
+    payload.ar = arObj;
   }
   return `${base}${META_START}${JSON.stringify(payload)}${META_END}`;
 }
@@ -312,6 +322,7 @@ function parseAdminReminder(raw: unknown): AdminReminderBroadcast | null {
     ? Array.from(new Set(o.u.map((x) => String(x ?? '').trim()).filter(Boolean)))
     : [];
   const sentAt = Number(o.at ?? 0);
+  const includeMissingTasks = o.mt === true || o.mt === 1;
   return {
     id,
     scope,
@@ -319,7 +330,94 @@ function parseAdminReminder(raw: unknown): AdminReminderBroadcast | null {
     message,
     targetUserIds,
     sentAt: Number.isFinite(sentAt) && sentAt > 0 ? sentAt : Date.now(),
+    includeMissingTasks,
   };
+}
+
+export function getUserMissingTaskTitles(
+  userId: string,
+  allTasks: ChallengeTask[],
+  allSubmissions: TaskSubmission[],
+  date: FastDate = todayFastDate()
+): { daily: string[]; weekly: string[] } {
+  const dailyKey = FastCalendar.periodKeyForTask('daily', date);
+  const weeklyKey = FastCalendar.periodKeyForTask('weekly', date);
+  const activeDaily = allTasks
+    .filter((t) => t.isActive && t.frequency === 'daily')
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+  const activeWeekly = allTasks
+    .filter((t) => t.isActive && t.frequency === 'weekly')
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+
+  const doneDaily = new Set<string>();
+  const doneWeekly = new Set<string>();
+  allSubmissions.forEach((s) => {
+    if (s.userId !== userId) return;
+    if (s.status === 'rejected' || (s.periodKey || '').startsWith('BONUS_')) return;
+    if (s.periodKey === dailyKey) doneDaily.add(s.taskId);
+    if (s.periodKey === weeklyKey) doneWeekly.add(s.taskId);
+  });
+
+  return {
+    daily: activeDaily.filter((t) => !doneDaily.has(t.id)).map((t) => t.title),
+    weekly: activeWeekly.filter((t) => !doneWeekly.has(t.id)).map((t) => t.title),
+  };
+}
+
+export function resolvePersonalizedReminderMessage(params: {
+  baseMessage: string;
+  userFullName: string;
+  scope: AdminReminderScope;
+  missingDailyTitles: string[];
+  missingWeeklyTitles: string[];
+  includeMissingTasks?: boolean;
+}): string {
+  const {
+    baseMessage,
+    userFullName,
+    scope,
+    missingDailyTitles,
+    missingWeeklyTitles,
+    includeMissingTasks = false,
+  } = params;
+
+  const trimmedFull = userFullName.trim();
+  const firstName = trimmedFull.split(/\s+/)[0] || trimmedFull || 'بطل';
+
+  const formatMissingBlock = (): string => {
+    if (scope === 'daily') {
+      return missingDailyTitles.map((t) => `• ${t}`).join('\n');
+    }
+    if (scope === 'weekly') {
+      return missingWeeklyTitles.map((t) => `• ${t}`).join('\n');
+    }
+    const sections: string[] = [];
+    if (missingDailyTitles.length > 0) {
+      sections.push(`📅 المهام اليومية:\n${missingDailyTitles.map((t) => `• ${t}`).join('\n')}`);
+    }
+    if (missingWeeklyTitles.length > 0) {
+      sections.push(`⛪ المهام الأسبوعية:\n${missingWeeklyTitles.map((t) => `• ${t}`).join('\n')}`);
+    }
+    return sections.join('\n');
+  };
+
+  const missingBlock = formatMissingBlock();
+  let resolved = baseMessage.trim();
+  const hasNameToken = resolved.includes('{الاسم}');
+  const hasTasksToken = resolved.includes('{المهام_الناقصة}');
+
+  if (hasNameToken) {
+    resolved = resolved.split('{الاسم}').join(firstName);
+  }
+  if (hasTasksToken) {
+    resolved = resolved
+      .split('{المهام_الناقصة}')
+      .join(missingBlock || '• راجع مهامك المتبقية في التطبيق');
+  } else if (includeMissingTasks && missingBlock) {
+    resolved = `${resolved}\n\n📋 المهام المتبقية لك:\n${missingBlock}`;
+  }
+
+  return resolved.trim();
 }
 
 export function extractQuizMetaFromQuestion(rawQuestion: string): {

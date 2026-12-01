@@ -153,6 +153,7 @@ fun AdminDashboardScreen(
         List<String>,
         String,
         String,
+        Boolean,
         (Boolean) -> Unit
     ) -> Unit,
     onExportCsv: () -> Unit,
@@ -1655,15 +1656,37 @@ private fun AdminLeaderboardAndUsersTab(
                                 )
                             }
 
-                            Text(
-                                text = entry.user.fullName,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = entry.user.fullName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (entry.isTied) {
+                                    Surface(
+                                        color = WarmGold.copy(alpha = if (isDark) 0.24f else 0.16f),
+                                        shape = RoundedCornerShape(50),
+                                        border = BorderStroke(0.8.dp, WarmGold.copy(alpha = 0.65f)),
+                                        modifier = Modifier.testTag("tied_rank_badge_${entry.user.id}")
+                                    ) {
+                                        Text(
+                                            text = "مكرر",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = pointsTextColor,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
 
                             Surface(
                                 color = WarmGold.copy(alpha = if (isDark) 0.22f else 0.18f),
@@ -1754,7 +1777,7 @@ private fun AdminLeaderboardAndUsersTab(
                                                 openWhatsAppChat(
                                                     context,
                                                     entry.user.phone,
-                                                    "سلام ونعمة يا ${entry.user.fullName} ✨\nربنا يبارك جهادك في تحدي طريق المزود (مركزك الحالي #${entry.rank} برصيد ${entry.totalApprovedPoints} نقطة) — اجتماع أبو سيفين للشباب الخريجين"
+                                                    "سلام ونعمة يا ${entry.user.fullName} ✨\nربنا يبارك جهادك في تحدي طريق المزود (مركزك الحالي #${entry.rank}${if (entry.isTied) " مكرر" else ""} برصيد ${entry.totalApprovedPoints} نقطة) — اجتماع أبو سيفين للشباب الخريجين"
                                                 )
                                             }
                                         },
@@ -2564,13 +2587,13 @@ private fun AdminExportAndSetupTab(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "تصدير التقرير الشامل للوحة الإدارة 🎁",
+                        text = "تصدير تقرير التقييم للإدارة 🎁",
                         style = MaterialTheme.typography.titleMedium,
                         color = MidnightTeal,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "عدد المشاركين: $usersCount • المهام المعتمدة: $approvedCount.\nيُصدّر ملف Excel (.xlsx) منسّق بالألوان والفلاتر ومؤشرات التقدم يضم 8 صفحات كاملة: الملخص والمؤشرات، لوحة الأبطال، طلبات الاعتماد المعلقة، تطور الالتزام اليومي، مقارنة الأسابيع، الالتزام بكل مهمة، المتأخرون والتذكير، وسجل المشاركات الكامل.",
+                        text = "عدد المشاركين: $usersCount • المهام المعتمدة: $approvedCount.\nيُصدّر ملف Excel (.xlsx) مبسّط ومنسّق بالألوان ومؤشرات التقدم يضم 6 صفحات واضحة للتقييم: الملخص والمؤشرات، لوحة الأبطال، تطور الالتزام اليومي، مقارنة الأسابيع، الالتزام بكل مهمة، وصفحة مستقلة للرسم البياني اليومي (30 نوفمبر – 5 يناير).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2585,7 +2608,7 @@ private fun AdminExportAndSetupTab(
                     ) {
                         Icon(Icons.Filled.Download, contentDescription = null, tint = Color.White)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("تصدير التقرير الشامل للإدارة (Excel — 8 صفحات)", color = Color.White)
+                        Text("تصدير تقرير التقييم (Excel — 6 صفحات + رسم بياني)", color = Color.White)
                     }
                 }
             }

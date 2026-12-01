@@ -125,7 +125,20 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
                 System.currentTimeMillis() - ar.sentAt <= maxAgeMs &&
                 dismissedMap[u.id] != ar.id
             ) {
-                ar
+                val (missingDaily, missingWeekly) = OfficialReadingPlan.getUserMissingTaskTitles(
+                    userId = u.id,
+                    allTasks = data.tasks,
+                    allSubmissions = data.submissions
+                )
+                val resolvedMessage = OfficialReadingPlan.resolvePersonalizedReminderMessage(
+                    baseMessage = ar.message,
+                    userFullName = u.fullName,
+                    scope = ar.scope,
+                    missingDailyTitles = missingDaily,
+                    missingWeeklyTitles = missingWeekly,
+                    includeMissingTasks = ar.includeMissingTasks
+                )
+                ar.copy(message = resolvedMessage)
             } else {
                 null
             }
@@ -482,10 +495,17 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
         targetUserIds: List<String>,
         title: String,
         message: String,
+        includeMissingTasks: Boolean = false,
         onComplete: (Boolean) -> Unit = {}
     ) {
         viewModelScope.launch {
-            val result = repository.sendAdminReminder(scope, targetUserIds, title, message)
+            val result = repository.sendAdminReminder(
+                scope = scope,
+                targetUserIds = targetUserIds,
+                title = title,
+                message = message,
+                includeMissingTasks = includeMissingTasks
+            )
             result.onSuccess {
                 emitMessage(it)
                 onComplete(true)

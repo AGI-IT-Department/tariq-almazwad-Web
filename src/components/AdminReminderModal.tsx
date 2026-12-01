@@ -20,6 +20,7 @@ import {
   type YouthUser,
 } from '../types';
 import { FastCalendar, formatTimestampArabic, todayFastDate } from '../lib/fastCalendar';
+import { resolvePersonalizedReminderMessage } from '../lib/readingPlan';
 import { normalizeWhatsAppPhone, openWhatsAppChat } from '../lib/securityAndExport';
 
 interface AdminReminderModalProps {
@@ -31,7 +32,8 @@ interface AdminReminderModalProps {
     scope: AdminReminderScope,
     targetUserIds: string[],
     title: string,
-    message: string
+    message: string,
+    includeMissingTasks?: boolean
   ) => Promise<boolean>;
   onClose: () => void;
 }
@@ -44,8 +46,10 @@ interface MissingYouthInfo {
   normalizedPhone: string | null;
   missingDailyCount: number;
   totalDailyCount: number;
+  missingDailyTitles: string[];
   missingWeeklyCount: number;
   totalWeeklyCount: number;
+  missingWeeklyTitles: string[];
 }
 
 const DEFAULT_TITLES: Record<AdminReminderScope, string> = {
@@ -84,6 +88,21 @@ const QUICK_PRESETS: Array<{ label: string; title: string; message: string }> = 
   },
 ];
 
+const MISSING_BY_NAME_TITLES: Record<AdminReminderScope, string> = {
+  daily: 'باقي لك مهام بسيطة اليوم ✨',
+  weekly: 'باقي لك مهام أسبوعية بسيطة ⛪',
+  both: 'باقي لك مهام بسيطة في طريق المزود ✨',
+};
+
+const MISSING_BY_NAME_MESSAGES: Record<AdminReminderScope, string> = {
+  daily:
+    'سلام ونعمة يا {الاسم} ✨ فخورين بمجهودك في «تحدي طريق المزود»!\nباقي لك النهارده بس:\n{المهام_الناقصة}\nشد حيلك وكمّلهم قبل نهاية اليوم — ربنا يفرح قلبك 💛',
+  weekly:
+    'سلام ونعمة يا {الاسم} ⛪ فخورين بجهادك في «تحدي طريق المزود»!\nباقي لك هذا الأسبوع بس:\n{المهام_الناقصة}\nشجّع نفسك وكمّلهم قبل نهاية الأسبوع — ربنا معاك 💛',
+  both:
+    'سلام ونعمة يا {الاسم} ✨ وحشتنا تكملتك في «تحدي طريق المزود»!\nباقي لك دلوقتي:\n{المهام_الناقصة}\nكمّل الباقي وسجّله على التطبيق — كل خطوة تقربك للمزود 💛',
+};
+
 export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
   allUsers,
   allTasks,
@@ -97,6 +116,8 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
   const [title, setTitle] = useState<string>(DEFAULT_TITLES.daily);
   const [message, setMessage] = useState<string>(DEFAULT_MESSAGES.daily);
   const [hasCustomMessage, setHasCustomMessage] = useState(false);
+  const [includeMissingTasks, setIncludeMissingTasks] = useState(false);
+  const [missingPresetActive, setMissingPresetActive] = useState(false);
   const [sendInApp, setSendInApp] = useState(true);
   const [sendWhatsApp, setSendWhatsApp] = useState(true);
   const [showRecipients, setShowRecipients] = useState(false);
@@ -108,6 +129,8 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
   const [waAppOnlyCount, setWaAppOnlyCount] = useState(0);
   const [waTotalAppSent, setWaTotalAppSent] = useState(0);
   const [waSnapshotMessage, setWaSnapshotMessage] = useState('');
+  const [waSnapshotScope, setWaSnapshotScope] = useState<AdminReminderScope>('daily');
+  const [waSnapshotIncludeMissing, setWaSnapshotIncludeMissing] = useState(false);
   const [waStatuses, setWaStatuses] = useState<Record<string, WhatsAppItemStatus>>({});
 
   const today = useMemo(() => todayFastDate(), []);
@@ -115,11 +138,17 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
   const weeklyPeriodKey = useMemo(() => FastCalendar.periodKeyForTask('weekly', today), [today]);
 
   const activeDailyTasks = useMemo(
-    () => allTasks.filter((t) => t.isActive && t.frequency === 'daily'),
+    () =>
+      allTasks
+        .filter((t) => t.isActive && t.frequency === 'daily')
+        .sort((a, b) => a.sortOrder - b.sortOrder),
     [allTasks]
   );
   const activeWeeklyTasks = useMemo(
-    () => allTasks.filter((t) => t.isActive && t.frequency === 'weekly'),
+    () =>
+      allTasks
+        .filter((t) => t.isActive && t.frequency === 'weekly')
+        .sort((a, b) => a.sortOrder - b.sortOrder),
     [allTasks]
   );
 
@@ -144,15 +173,23 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
 
     return allUsers
       .map((user) => {
-        const doneDaily = dailySubmittedByUser.get(user.id)?.size ?? 0;
-        const doneWeekly = weeklySubmittedByUser.get(user.id)?.size ?? 0;
+        const doneDailySet = dailySubmittedByUser.get(user.id) ?? new Set<string>();
+        const doneWeeklySet = weeklySubmittedByUser.get(user.id) ?? new Set<string>();
+        const missingDailyTitles = activeDailyTasks
+          .filter((t) => !doneDailySet.has(t.id))
+          .map((t) => t.title);
+        const missingWeeklyTitles = activeWeeklyTasks
+          .filter((t) => !doneWeeklySet.has(t.id))
+          .map((t) => t.title);
         return {
           user,
           normalizedPhone: normalizeWhatsAppPhone(user.phone),
-          missingDailyCount: Math.max(activeDailyTasks.length - doneDaily, 0),
+          missingDailyCount: missingDailyTitles.length,
           totalDailyCount: activeDailyTasks.length,
-          missingWeeklyCount: Math.max(activeWeeklyTasks.length - doneWeekly, 0),
+          missingDailyTitles,
+          missingWeeklyCount: missingWeeklyTitles.length,
           totalWeeklyCount: activeWeeklyTasks.length,
+          missingWeeklyTitles,
         };
       })
       .sort((a, b) => a.user.fullName.localeCompare(b.user.fullName, 'ar'));
@@ -207,14 +244,43 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
 
   const handleScopeChange = (nextScope: AdminReminderScope) => {
     setScope(nextScope);
-    if (!hasCustomMessage) {
+    if (missingPresetActive) {
+      setTitle(MISSING_BY_NAME_TITLES[nextScope]);
+      setMessage(MISSING_BY_NAME_MESSAGES[nextScope]);
+    } else if (!hasCustomMessage) {
       setTitle(DEFAULT_TITLES[nextScope]);
       setMessage(DEFAULT_MESSAGES[nextScope]);
     }
   };
 
-  const buildPersonalizedWhatsAppText = (fullName: string, bodyText: string) =>
-    `سلام ونعمة يا ${fullName} ✨\n${bodyText.trim()}`;
+  const applyMissingByNamePreset = () => {
+    setTitle(MISSING_BY_NAME_TITLES[scope]);
+    setMessage(MISSING_BY_NAME_MESSAGES[scope]);
+    setIncludeMissingTasks(true);
+    setMissingPresetActive(true);
+    setHasCustomMessage(true);
+  };
+
+  const buildPersonalizedWhatsAppText = (
+    info: MissingYouthInfo,
+    bodyText: string,
+    targetScope: AdminReminderScope,
+    withMissingTasks: boolean
+  ) => {
+    const resolved = resolvePersonalizedReminderMessage({
+      baseMessage: bodyText,
+      userFullName: info.user.fullName,
+      scope: targetScope,
+      missingDailyTitles: info.missingDailyTitles,
+      missingWeeklyTitles: info.missingWeeklyTitles,
+      includeMissingTasks: withMissingTasks,
+    });
+    const hasPersonalGreeting =
+      bodyText.includes('{الاسم}') || resolved.includes(info.user.fullName.split(/\s+/)[0] || '');
+    return hasPersonalGreeting
+      ? resolved
+      : `سلام ونعمة يا ${info.user.fullName} ✨\n${resolved}`;
+  };
 
   const effectiveSendWhatsApp = sendWhatsApp && targetsWithPhone.length > 0;
   const effectiveSendInApp = sendInApp;
@@ -229,7 +295,8 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
         scope,
         activeTargets.map((t) => t.user.id),
         title,
-        message
+        message,
+        includeMissingTasks
       );
       setSending(false);
       if (!ok) return;
@@ -242,6 +309,8 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
       });
       setWaStatuses(initialStatuses);
       setWaSnapshotMessage(message);
+      setWaSnapshotScope(scope);
+      setWaSnapshotIncludeMissing(includeMissingTasks);
       setWaSentToApp(effectiveSendInApp);
       setWaTotalAppSent(effectiveSendInApp ? activeTargets.length : 0);
       setWaAppOnlyCount(targetsAppOnly.length);
@@ -255,7 +324,12 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
   const handleOpenNextWhatsApp = (item: MissingYouthInfo) => {
     openWhatsAppChat(
       item.user.phone,
-      buildPersonalizedWhatsAppText(item.user.fullName, waSnapshotMessage)
+      buildPersonalizedWhatsAppText(
+        item,
+        waSnapshotMessage,
+        waSnapshotScope,
+        waSnapshotIncludeMissing
+      )
     );
     setWaStatuses((prev) => ({ ...prev, [item.user.id]: 'sent' }));
   };
@@ -369,6 +443,20 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
                     </p>
                   </div>
                 </div>
+
+                {waSnapshotIncludeMissing && (
+                  <div className="rounded-xl border border-gold-warm/45 bg-white px-2.5 py-2 text-[11px] text-ink-deep">
+                    <span className="font-bold text-midnight">المهام الناقصة بالاسم: </span>
+                    <span className="text-ink-muted">
+                      {(waSnapshotScope === 'daily'
+                        ? nextPending.missingDailyTitles
+                        : waSnapshotScope === 'weekly'
+                          ? nextPending.missingWeeklyTitles
+                          : [...nextPending.missingDailyTitles, ...nextPending.missingWeeklyTitles]
+                      ).join(' • ') || 'لا توجد مهام ناقصة'}
+                    </span>
+                  </div>
+                )}
 
                 <button
                   type="button"
@@ -585,6 +673,18 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
             </div>
 
             <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                data-testid="preset_missing_tasks_by_name"
+                onClick={applyMissingByNamePreset}
+                className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+                  includeMissingTasks
+                    ? 'border-midnight bg-midnight text-gold-bright shadow-2xs'
+                    : 'border-gold-warm bg-gold-warm/20 text-midnight hover:bg-gold-warm/30'
+                }`}
+              >
+                المهام الناقصة بالاسم 📋
+              </button>
               {QUICK_PRESETS.map((preset) => (
                 <button
                   key={preset.label}
@@ -593,6 +693,8 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
                     setTitle(preset.title);
                     setMessage(preset.message);
                     setHasCustomMessage(true);
+                    setMissingPresetActive(false);
+                    setIncludeMissingTasks(false);
                   }}
                   className="rounded-full border border-gold-warm/60 bg-gold-warm/10 px-2.5 py-1 text-[11px] font-bold text-midnight transition hover:bg-gold-warm/25"
                 >
@@ -607,20 +709,73 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
               onChange={(e) => {
                 setTitle(e.target.value);
                 setHasCustomMessage(true);
+                setMissingPresetActive(false);
               }}
               placeholder="عنوان التذكير..."
               className="h-10 w-full rounded-xl border border-parchment-outline px-3 text-xs font-bold text-ink-deep outline-none focus:border-midnight"
             />
             <textarea
-              rows={3}
+              rows={4}
               value={message}
               onChange={(e) => {
                 setMessage(e.target.value);
                 setHasCustomMessage(true);
+                setMissingPresetActive(false);
               }}
               placeholder="اكتب رسالة تشجيعية لطيفة..."
               className="w-full rounded-xl border border-parchment-outline p-3 text-xs leading-relaxed text-ink-deep outline-none focus:border-midnight"
             />
+
+            {/* Personalized Missing Tasks Toggle + Live Sample Preview */}
+            <label
+              className={`flex cursor-pointer items-start gap-2 rounded-xl border p-2.5 transition ${
+                includeMissingTasks
+                  ? 'border-gold-warm/70 bg-gold-warm/10'
+                  : 'border-parchment-outline bg-parchment/30 hover:bg-parchment/60'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={includeMissingTasks}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setIncludeMissingTasks(next);
+                  if (next && !message.includes('{المهام_الناقصة}') && !hasCustomMessage) {
+                    applyMissingByNamePreset();
+                  } else if (!next) {
+                    setMissingPresetActive(false);
+                  }
+                }}
+                data-testid="include_missing_tasks_by_name_toggle"
+                className="mt-0.5 h-4 w-4 accent-[#13313D]"
+              />
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-bold text-midnight">
+                  إدراج المهام الناقصة بالاسم لكل شاب تلقائياً 📋
+                </p>
+                <p className="mt-0.5 text-[10px] leading-relaxed text-ink-muted">
+                  تُستبدل المهام الناقصة حسب كل شاب تلقائياً (يومية أو أسبوعية وفق اختيارك بالأعلى) سواء في إشعار التطبيق أو رسائل واتساب.
+                </p>
+              </div>
+            </label>
+
+            {includeMissingTasks && activeTargets.length > 0 && (
+              <div className="rounded-xl border border-midnight/20 bg-parchment/45 p-2.5">
+                <p className="text-[10px] font-bold text-midnight">
+                  معاينة الرسالة كما ستصل لـ ({activeTargets[0].user.fullName}):
+                </p>
+                <p className="mt-1 whitespace-pre-line text-[11px] leading-relaxed text-ink-deep">
+                  {resolvePersonalizedReminderMessage({
+                    baseMessage: message,
+                    userFullName: activeTargets[0].user.fullName,
+                    scope,
+                    missingDailyTitles: activeTargets[0].missingDailyTitles,
+                    missingWeeklyTitles: activeTargets[0].missingWeeklyTitles,
+                    includeMissingTasks: true,
+                  })}
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Step 3: Choose Reminder Delivery Channels (In-App and/or Personal WhatsApp) */}
@@ -765,7 +920,12 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
                           onClick={() =>
                             openWhatsAppChat(
                               info.user.phone,
-                              buildPersonalizedWhatsAppText(info.user.fullName, message)
+                              buildPersonalizedWhatsAppText(
+                                info,
+                                message,
+                                scope,
+                                includeMissingTasks
+                              )
                             )
                           }
                           title="إرسال عبر واتساب العادي"

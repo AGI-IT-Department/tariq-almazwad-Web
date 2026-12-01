@@ -222,6 +222,20 @@ fun MyRankScreen(
                                         color = Color.White,
                                         fontWeight = FontWeight.Bold
                                     )
+                                    if (entry?.isTied == true) {
+                                        Surface(
+                                            color = WarmGold.copy(alpha = 0.28f),
+                                            shape = RoundedCornerShape(50)
+                                        ) {
+                                            Text(
+                                                text = "مكرر",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = BrightGold,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
                                     Text(
                                         text = "من $totalParticipants مشارك",
                                         style = MaterialTheme.typography.labelSmall,

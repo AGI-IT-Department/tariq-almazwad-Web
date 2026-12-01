@@ -26,15 +26,15 @@ data class AdminExcelReportInput(
 
 object ExcelExporter {
 
+    private const val FULL_FAST_CHART_SHEET_NAME = "الرسم البياني اليومي"
+
     private val sheetNames = listOf(
         "الملخص والمؤشرات",
         "لوحة الأبطال",
-        "طلبات الاعتماد المعلقة",
         "تطور الالتزام اليومي",
         "مقارنة الأسابيع",
         "الالتزام بكل مهمة",
-        "المتأخرون والتذكير",
-        "سجل المشاركات الكامل"
+        FULL_FAST_CHART_SHEET_NAME
     )
 
     private fun escapeXml(raw: String): String {
@@ -84,12 +84,6 @@ object ExcelExporter {
         return """<c r="$ref" s="$styleIdx" t="n"><v>$formatted</v></c>"""
     }
 
-    private fun formatTimestampArabic(timestampMillis: Long): String {
-        return runCatching {
-            val sdf = SimpleDateFormat("dd/MM/yyyy • hh:mm a", Locale("ar"))
-            sdf.format(Date(timestampMillis))
-        }.getOrElse { "-" }
-    }
 
     private fun parseIsoDate(iso: String): FastDate? {
         val parts = iso.trim().split("-")
@@ -227,7 +221,8 @@ object ExcelExporter {
         tabSelected: Boolean = false,
         freezeTopRow: Boolean = true,
         enableAutoFilter: Boolean = true,
-        dataBar: DataBarSpec? = null
+        dataBar: DataBarSpec? = null,
+        drawingRelId: String? = null
     ): String {
         val lastCol = colLetter(max(colWidths.size - 1, 0))
         val safeLastRow = max(totalRows, 1)
@@ -283,6 +278,11 @@ object ExcelExporter {
   </extLst>"""
         }
 
+        val drawingXml = if (!drawingRelId.isNullOrBlank()) {
+            """
+  <drawing r:id="$drawingRelId"/>"""
+        } else ""
+
         val tabSelAttr = if (tabSelected) """ tabSelected="1"""" else ""
         return """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x14ac" xmlns:x14ac="http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac">
@@ -298,7 +298,7 @@ object ExcelExporter {
   <sheetData>
     ${rowsXml.joinToString("\n    ")}
   </sheetData>$autoFilterXml$cfXml
-  <pageMargins left="0.5" right="0.5" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>$extLstXml
+  <pageMargins left="0.5" right="0.5" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>$drawingXml$extLstXml
 </worksheet>"""
     }
 
@@ -353,16 +353,13 @@ object ExcelExporter {
         val allTimeRejected: Int
     )
 
-    private data class LateYouthRow(
-        val user: YouthUser,
-        val doneDaily: Int,
-        val missingDaily: Int,
-        val missingDailyTitles: String,
-        val doneWeekly: Int,
-        val missingWeekly: Int,
-        val missingWeeklyTitles: String,
-        val statusLabel: String,
-        val statusStyle: Int
+    private data class FullFastDailyRow(
+        val iso: String,
+        val label: String,
+        val participationPct: Int,
+        val completionPct: Int,
+        val activeYouth: Int,
+        val completedTasks: Int
     )
 
     private data class ComputedDataset(
@@ -374,18 +371,16 @@ object ExcelExporter {
         val activeDailyTasks: List<ChallengeTask>,
         val activeWeeklyTasks: List<ChallengeTask>,
         val taskById: Map<String, ChallengeTask>,
-        val userById: Map<String, YouthUser>,
         val nonBonusSubmissions: List<TaskSubmission>,
         val validSubmissions: List<TaskSubmission>,
         val approvedNonBonus: List<TaskSubmission>,
         val pendingNonBonus: List<TaskSubmission>,
-        val rejectedNonBonus: List<TaskSubmission>,
         val dailyDoneByUserToday: Map<String, Set<String>>,
         val weeklyDoneByUserCurrent: Map<String, Set<String>>,
         val dailyTrendRows: List<DailyTrendRow>,
         val weeklyTrendRows: List<WeeklyTrendRow>,
         val perTaskRows: List<PerTaskRow>,
-        val lateYouthRows: List<LateYouthRow>
+        val fullFastDailyRows: List<FullFastDailyRow>
     )
 
     private fun computeDataset(input: AdminExcelReportInput): ComputedDataset {
@@ -403,12 +398,10 @@ object ExcelExporter {
         val activeWeeklyTasks = activeTasks.filter { TaskFrequency.fromKey(it.frequency) == TaskFrequency.WEEKLY }
 
         val taskById = input.tasks.associateBy { it.id }
-        val userById = input.users.associateBy { it.id }
 
         val nonBonusSubmissions = input.submissions.filter { !it.periodKey.startsWith("BONUS_") }
         val approvedNonBonus = nonBonusSubmissions.filter { SubmissionStatus.fromKey(it.status) == SubmissionStatus.APPROVED }
         val pendingNonBonus = nonBonusSubmissions.filter { SubmissionStatus.fromKey(it.status) == SubmissionStatus.PENDING }
-        val rejectedNonBonus = nonBonusSubmissions.filter { SubmissionStatus.fromKey(it.status) == SubmissionStatus.REJECTED }
         val validSubmissions = nonBonusSubmissions.filter {
             val st = SubmissionStatus.fromKey(it.status)
             st == SubmissionStatus.APPROVED || st == SubmissionStatus.PENDING
@@ -631,30 +624,32 @@ object ExcelExporter {
             )
         }
 
-        // 4) Late Youth Sheet
-        val lateYouthRows = input.users.sortedBy { it.fullName }.map { user ->
-            val doneDailySet = dailyDoneMap[user.id].orEmpty()
-            val doneWeeklySet = weeklyDoneMap[user.id].orEmpty()
-            val missingDailyList = activeDailyTasks.filter { it.id !in doneDailySet }
-            val missingWeeklyList = activeWeeklyTasks.filter { it.id !in doneWeeklySet }
+        // 4) Full Fast Daily Progress (30 Nov 2026 -> 5 Jan 2027, all 37 days)
+        val fullFastDailyRows = mutableListOf<FullFastDailyRow>()
+        for (dayOffset in 0 until FastCalendar.FAST_DAYS_COUNT) {
+            val d = FastCalendar.START_DATE.plusDays(dayOffset)
+            val iso = d.toIsoString()
+            val validPairs = mutableSetOf<String>()
+            val activeYouthSet = mutableSetOf<String>()
 
-            val (statusLabel, statusStyle) = when {
-                missingDailyList.isNotEmpty() && missingWeeklyList.isNotEmpty() -> "متأخر يومي + أسبوعي" to 9
-                missingDailyList.isNotEmpty() -> "متأخر يومي" to 8
-                missingWeeklyList.isNotEmpty() -> "متأخر أسبوعي" to 8
-                else -> "ملتزم بالكامل ✓" to 6
+            for (s in validSubmissions) {
+                if (inferFrequency(s, taskById) != TaskFrequency.DAILY) continue
+                val sIso = extractSubmissionIsoDate(s)
+                if (sIso == iso || s.periodKey == iso || s.periodKey == "TRIAL_$iso") {
+                    validPairs.add("${s.userId}::${s.taskId}")
+                    activeYouthSet.add(s.userId)
+                }
             }
 
-            LateYouthRow(
-                user = user,
-                doneDaily = doneDailySet.size,
-                missingDaily = missingDailyList.size,
-                missingDailyTitles = if (missingDailyList.isNotEmpty()) missingDailyList.joinToString("، ") { it.title } else "لا يوجد ✓",
-                doneWeekly = doneWeeklySet.size,
-                missingWeekly = missingWeeklyList.size,
-                missingWeeklyTitles = if (missingWeeklyList.isNotEmpty()) missingWeeklyList.joinToString("، ") { it.title } else "لا يوجد ✓",
-                statusLabel = statusLabel,
-                statusStyle = statusStyle
+            fullFastDailyRows.add(
+                FullFastDailyRow(
+                    iso = iso,
+                    label = d.toShortArabicLabel(),
+                    participationPct = ((activeYouthSet.size * 100.0) / safeUsersCount).roundToInt().coerceIn(0, 100),
+                    completionPct = ((validPairs.size * 100.0) / (safeUsersCount * safeDailyCount)).roundToInt().coerceIn(0, 100),
+                    activeYouth = activeYouthSet.size,
+                    completedTasks = validPairs.size
+                )
             )
         }
 
@@ -667,18 +662,16 @@ object ExcelExporter {
             activeDailyTasks = activeDailyTasks,
             activeWeeklyTasks = activeWeeklyTasks,
             taskById = taskById,
-            userById = userById,
             nonBonusSubmissions = nonBonusSubmissions,
             validSubmissions = validSubmissions,
             approvedNonBonus = approvedNonBonus,
             pendingNonBonus = pendingNonBonus,
-            rejectedNonBonus = rejectedNonBonus,
             dailyDoneByUserToday = dailyDoneMap,
             weeklyDoneByUserCurrent = weeklyDoneMap,
             dailyTrendRows = dailyTrendRows,
             weeklyTrendRows = weeklyTrendRows,
             perTaskRows = perTaskRows,
-            lateYouthRows = lateYouthRows
+            fullFastDailyRows = fullFastDailyRows
         )
     }
 
@@ -727,11 +720,9 @@ object ExcelExporter {
         val totalBonusPointsAll = input.leaderboard.sumOf { it.user.bonusPoints }
         val avgPointsPerYouth = if (input.users.isNotEmpty()) totalApprovedPointsAll / input.users.size else 0
         val topLeader = input.leaderboard.firstOrNull()
-        val lateDailyCount = ds.lateYouthRows.count { it.missingDaily > 0 }
-        val lateWeeklyCount = ds.lateYouthRows.count { it.missingWeekly > 0 }
 
-        pushBanner("تقرير لوحة تحكم خدام تحدي «طريق المزود» — صوم الميلاد المجيد")
-        pushHeaders("البيان", "القيمة", "تفاصيل إضافية", "حالة النظام")
+        pushBanner("تقرير تقييم تحدي «طريق المزود» — صوم الميلاد المجيد")
+        pushHeaders("البيان", "القيمة", "تفاصيل", "الحالة")
 
         val metaRows = listOf(
             arrayOf(
@@ -742,25 +733,18 @@ object ExcelExporter {
                 if (ds.isTrialNow) "8" else "6"
             ),
             arrayOf(
-                "اليوم الحالي في التحدي",
+                "التقدم في الصوم",
                 if (ds.isTrialNow) "قبل البداية (تجريبي)" else "اليوم ${FastCalendar.currentFastDayIndex(ds.today)} من ${FastCalendar.FAST_DAYS_COUNT}",
                 "الأسبوع ${ds.currentWeek} من ${FastCalendar.TOTAL_WEEKS}",
                 "متبقي ${FastCalendar.daysRemainingToFeast(ds.today)} يوم للعيد",
                 "6"
             ),
             arrayOf(
-                "المسابقة الأسبوعية المفعلة",
+                "المسابقة الأسبوعية النشطة",
                 sanitizeUserText(input.appConfig?.weeklyQuizTitle ?: "الأسبوع ${ds.currentWeek}"),
-                "الأسبوع النشط: ${input.appConfig?.activeWeek ?: ds.currentWeek}",
                 "المهام المفعّلة: ${ds.activeTasks.size}",
+                "${ds.activeDailyTasks.size} يومية • ${ds.activeWeeklyTasks.size} أسبوعية",
                 "2"
-            ),
-            arrayOf(
-                "آخر تذكير أُرسل من الأدمن",
-                input.lastReminder?.let { formatTimestampArabic(it.sentAt) } ?: "لم يُرسل تذكير بعد",
-                input.lastReminder?.let { "أُرسل إلى ${it.targetUserIds.size} شاب" } ?: "-",
-                input.lastReminder?.let { sanitizeUserText(it.title) } ?: "-",
-                "7"
             )
         )
 
@@ -776,8 +760,8 @@ object ExcelExporter {
         }
 
         pushBlank()
-        pushBanner("المؤشرات الرئيسية لصفحة الإدارة (KPIs)")
-        pushHeaders("المؤشر", "العدد / القيمة", "النسبة المئوية", "ملاحظات وتفاصيل")
+        pushBanner("المؤشرات الرئيسية للتقييم")
+        pushHeaders("المؤشر", "العدد / القيمة", "النسبة المئوية", "ملاحظات مختصرة")
 
         data class KpiItem(val label: String, val valueNum: Int, val pct: Int?, val note: String)
 
@@ -787,7 +771,7 @@ object ExcelExporter {
                 "إجمالي الشباب المسجلين",
                 input.users.size,
                 null,
-                "منهم ${input.users.count { it.phone.filter { c -> c.isDigit() }.length >= 8 }} لديهم رقم هاتف مسجل"
+                "إجمالي المشتركين في التحدي"
             ),
             KpiItem(
                 "الشباب المتفاعلون (منذ البداية)",
@@ -799,53 +783,40 @@ object ExcelExporter {
                 "الالتزام اليومي (اليوم)",
                 todayRow?.completedAllValid ?: 0,
                 todayRow?.allValidPct ?: 0,
-                "تفاعل ${todayRow?.activeYouth ?: 0} من ${input.users.size} شاب اليوم (المعتمد فقط: ${todayRow?.approvedPct ?: 0}%)"
+                "تفاعل ${todayRow?.activeYouth ?: 0} من ${input.users.size} شاب اليوم"
             ),
             KpiItem(
                 if (ds.isTrialNow) "الالتزام الأسبوعي (تجريبي)" else "الالتزام الأسبوعي (الأسبوع ${ds.currentWeek})",
                 currentWeekRow?.weeklyCompleted ?: 0,
                 currentWeekRow?.weeklyAllPct ?: 0,
-                "من ${ds.activeWeeklyTasks.size} مهام أسبوعية مفعّلة (المعتمد فقط: ${currentWeekRow?.weeklyApprovedPct ?: 0}%)"
+                "من إجمالي ${ds.activeWeeklyTasks.size} مهام أسبوعية مفعّلة"
             ),
             KpiItem(
-                "المهام المعتمدة (مقبولة)",
+                "إجمالي المهام المعتمدة",
                 ds.approvedNonBonus.size,
                 if (nonBonusTotal > 0) ((ds.approvedNonBonus.size * 100.0) / nonBonusTotal).roundToInt() else 0,
-                "من إجمالي طلبات المهام المرسلة"
+                if (ds.pendingNonBonus.isNotEmpty()) {
+                    "قيد المراجعة حالياً: ${ds.pendingNonBonus.size} مشاركة"
+                } else {
+                    "كل المشاركات تمت مراجعتها"
+                }
             ),
             KpiItem(
-                "طلبات الاعتماد المعلقة حالياً",
-                ds.pendingNonBonus.size,
-                if (nonBonusTotal > 0) ((ds.pendingNonBonus.size * 100.0) / nonBonusTotal).roundToInt() else 0,
-                "بانتظار مراجعة واعتماد خدام التحدي"
-            ),
-            KpiItem(
-                "المهام المرفوضة",
-                ds.rejectedNonBonus.size,
-                if (nonBonusTotal > 0) ((ds.rejectedNonBonus.size * 100.0) / nonBonusTotal).roundToInt() else 0,
-                "مشاركات تم رفضها من الإدارة"
-            ),
-            KpiItem(
-                "إجمالي النقاط المعتمدة لجميع الشباب",
+                "إجمالي النقاط المعتمدة",
                 totalApprovedPointsAll,
                 null,
-                "متوسط $avgPointsPerYouth نقطة لكل شاب • منها $totalBonusPointsAll نقطة بونص يدوي"
+                "متوسط $avgPointsPerYouth نقطة لكل شاب • بونص يدوي: $totalBonusPointsAll"
             ),
             KpiItem(
                 "المؤهلون لجوائز عيد الميلاد",
                 prizeEligibleCount,
                 ((prizeEligibleCount * 100.0) / safeUsersCount).roundToInt().coerceIn(0, 100),
                 if (topLeader != null) {
-                    "المركز الأول حالياً: ${sanitizeUserText(topLeader.user.fullName)} (${topLeader.totalApprovedPoints} نقطة)"
+                    val tieSuffix = if (topLeader.isTied && topLeader.tiedCount > 1) " (+${topLeader.tiedCount - 1} مكرر)" else ""
+                    "المركز الأول حالياً: ${sanitizeUserText(topLeader.user.fullName)}$tieSuffix (${topLeader.totalApprovedPoints} نقطة)"
                 } else {
                     "أفضل 10 مراكز برصيد نقاط أكبر من صفر"
                 }
-            ),
-            KpiItem(
-                "الشباب المتأخرون عن مهام اليوم",
-                lateDailyCount,
-                ((lateDailyCount * 100.0) / safeUsersCount).roundToInt().coerceIn(0, 100),
-                "المتأخرون عن مهام الأسبوع الحالي: $lateWeeklyCount شاب"
             )
         )
 
@@ -861,12 +832,12 @@ object ExcelExporter {
                 numCell("B$r", numStyle, kpi.valueNum) +
                 pctXml +
                 strCell("D$r", textRight, kpi.note)
-            rows.add("""<row r="$r" ht="25" customHeight="1">$cells</row>""")
+            rows.add("""<row r="$r" ht="26" customHeight="1">$cells</row>""")
             r += 1
         }
 
         pushBlank()
-        pushBanner("توزيع الممارسات الروحية حسب التكرار (المعتمد + قيد المراجعة)")
+        pushBanner("توزيع الممارسات الروحية حسب التكرار")
         pushHeaders("نوع المهمة", "عدد المشاركات", "النسبة من الإجمالي", "النقاط المعتمدة")
 
         val freqCounts = mutableMapOf(
@@ -902,7 +873,7 @@ object ExcelExporter {
 
         return wrapWorksheetXml(
             rowsXml = rows,
-            colWidths = listOf(34, 24, 22, 46),
+            colWidths = listOf(34, 24, 22, 44),
             totalRows = r - 1,
             tabSelected = true,
             freezeTopRow = false,
@@ -915,25 +886,13 @@ object ExcelExporter {
         val headers = listOf(
             "الترتيب",
             "الاسم بالكامل",
-            "رقم الهاتف",
             "إجمالي النقاط المعتمدة",
-            "نقاط المهام المعتمدة",
-            "نقاط البونص اليدوية",
-            "نقاط قيد المراجعة",
+            "نقاط البونص",
             "المهام المعتمدة",
-            "المهام المعلقة",
-            "المهام المرفوضة",
             "التزام اليوم %",
             "التزام الأسبوع %",
-            "حالة المتابعة اليوم",
             "الأهلية للجائزة"
         )
-        val rejectedByUser = mutableMapOf<String, Int>()
-        for (s in input.submissions) {
-            if (!s.periodKey.startsWith("BONUS_") && SubmissionStatus.fromKey(s.status) == SubmissionStatus.REJECTED) {
-                rejectedByUser[s.userId] = (rejectedByUser[s.userId] ?: 0) + 1
-            }
-        }
 
         val rows = mutableListOf(buildHeaderRow(headers))
         val totalDaily = max(ds.activeDailyTasks.size, 1)
@@ -945,7 +904,6 @@ object ExcelExporter {
             input.leaderboard.forEachIndexed { idx, item ->
                 val rowNum = idx + 2
                 val isOdd = idx % 2 == 0
-                val textStyle = if (isOdd) 2 else 4
                 val textRight = if (isOdd) 14 else 15
                 val numStyle = if (isOdd) 3 else 5
                 val pctStyle = if (isOdd) 11 else 12
@@ -954,112 +912,47 @@ object ExcelExporter {
                 val doneWeekly = ds.weeklyDoneByUserCurrent[item.user.id]?.size ?: 0
                 val dailyPct = ((doneDaily * 100.0) / totalDaily).roundToInt().coerceIn(0, 100)
                 val weeklyPct = ((doneWeekly * 100.0) / totalWeekly).roundToInt().coerceIn(0, 100)
-                val missingDaily = max(ds.activeDailyTasks.size - doneDaily, 0)
-
-                val (followLabel, followStyle) = when {
-                    doneDaily == 0 && ds.activeDailyTasks.isNotEmpty() -> "لم يرسل اليوم" to 9
-                    missingDaily > 0 -> "ناقص $missingDaily مهام" to 8
-                    else -> "مكتمل اليوم ✓" to 6
-                }
 
                 val isEligible = item.rank in 1..FastCalendar.TOP_PRIZE_RANKS && item.totalApprovedPoints > 0
                 val prizeLabel = if (isEligible) "مؤهل للجائزة" else "مشارك"
                 val prizeStyle = if (isEligible) 6 else 7
 
-                val cells = numCell("A$rowNum", numStyle, item.rank) +
+                val rankCell = if (item.isTied) {
+                    strCell("A$rowNum", if (isOdd) 2 else 4, "${item.rank} مكرر")
+                } else {
+                    numCell("A$rowNum", numStyle, item.rank)
+                }
+                val cells = rankCell +
                     strCell("B$rowNum", textRight, sanitizeUserText(item.user.fullName)) +
-                    strCell("C$rowNum", textStyle, sanitizeUserText(item.user.phone)) +
-                    numCell("D$rowNum", numStyle, item.totalApprovedPoints) +
-                    numCell("E$rowNum", numStyle, item.approvedTaskPoints) +
-                    numCell("F$rowNum", numStyle, item.user.bonusPoints) +
-                    numCell("G$rowNum", numStyle, item.pendingPoints) +
-                    numCell("H$rowNum", numStyle, item.approvedTasksCount) +
-                    numCell("I$rowNum", numStyle, item.pendingTasksCount) +
-                    numCell("J$rowNum", numStyle, rejectedByUser[item.user.id] ?: 0) +
-                    pctCell("K$rowNum", pctStyle, dailyPct) +
-                    pctCell("L$rowNum", pctStyle, weeklyPct) +
-                    strCell("M$rowNum", followStyle, followLabel) +
-                    strCell("N$rowNum", prizeStyle, prizeLabel)
-                rows.add("""<row r="$rowNum" ht="24" customHeight="1">$cells</row>""")
+                    numCell("C$rowNum", numStyle, item.totalApprovedPoints) +
+                    numCell("D$rowNum", numStyle, item.user.bonusPoints) +
+                    numCell("E$rowNum", numStyle, item.approvedTasksCount) +
+                    pctCell("F$rowNum", pctStyle, dailyPct) +
+                    pctCell("G$rowNum", pctStyle, weeklyPct) +
+                    strCell("H$rowNum", prizeStyle, prizeLabel)
+                rows.add("""<row r="$rowNum" ht="25" customHeight="1">$cells</row>""")
             }
         }
 
         return wrapWorksheetXml(
             rowsXml = rows,
-            colWidths = listOf(10, 26, 18, 22, 20, 18, 18, 16, 15, 15, 16, 16, 18, 17),
+            colWidths = listOf(14, 28, 22, 16, 17, 16, 17, 18),
             totalRows = max(input.leaderboard.size + 1, 2),
             dataBar = if (input.leaderboard.isNotEmpty()) {
-                DataBarSpec("D", 2, input.leaderboard.size + 1, "A1B2C3D4-5678-4A9B-8C7D-202611300002", "FF638EC6")
+                DataBarSpec("C", 2, input.leaderboard.size + 1, "A1B2C3D4-5678-4A9B-8C7D-202611300002", "FF638EC6")
             } else null
         )
     }
 
-    /* ==================== Sheet 3: طلبات الاعتماد المعلقة ==================== */
-    private fun buildPendingApprovalsSheetXml(ds: ComputedDataset): String {
-        val headers = listOf(
-            "#",
-            "اسم الشاب",
-            "رقم الهاتف",
-            "المهمة الروحية",
-            "التكرار",
-            "النقاط",
-            "الفترة",
-            "تاريخ الإرسال",
-            "وقت الإرسال",
-            "ملاحظة الشاب",
-            "إجمالي المعلق للشاب"
-        )
-        val pendingSorted = ds.pendingNonBonus.sortedByDescending { it.submittedAt }
-        val pendingCountByUser = pendingSorted.groupingBy { it.userId }.eachCount()
-
-        val rows = mutableListOf(buildHeaderRow(headers))
-        if (pendingSorted.isEmpty()) {
-            rows.add(buildEmptyNoticeRow(headers.size, "لا توجد طلبات اعتماد معلقة حالياً — كل المشاركات تمت مراجعتها ✓"))
-        } else {
-            pendingSorted.forEachIndexed { idx, sub ->
-                val rowNum = idx + 2
-                val isOdd = idx % 2 == 0
-                val textStyle = if (isOdd) 2 else 4
-                val textRight = if (isOdd) 14 else 15
-                val numStyle = if (isOdd) 3 else 5
-                val user = ds.userById[sub.userId]
-                val freq = inferFrequency(sub, ds.taskById)
-
-                val cells = numCell("A$rowNum", numStyle, idx + 1) +
-                    strCell("B$rowNum", textRight, sanitizeUserText(user?.fullName ?: sub.userName)) +
-                    strCell("C$rowNum", textStyle, sanitizeUserText(user?.phone ?: "")) +
-                    strCell("D$rowNum", textRight, sanitizeUserText(sub.taskTitle)) +
-                    strCell("E$rowNum", textStyle, freq.labelAr) +
-                    numCell("F$rowNum", numStyle, sub.points) +
-                    strCell("G$rowNum", textStyle, sanitizeUserText(sub.periodKey)) +
-                    strCell("H$rowNum", textStyle, sanitizeUserText(extractSubmissionIsoDate(sub))) +
-                    strCell("I$rowNum", textStyle, formatTimestampArabic(sub.submittedAt)) +
-                    strCell("J$rowNum", textRight, sanitizeUserText(sub.note)) +
-                    numCell("K$rowNum", 8, pendingCountByUser[sub.userId] ?: 1)
-                rows.add("""<row r="$rowNum" ht="24" customHeight="1">$cells</row>""")
-            }
-        }
-
-        return wrapWorksheetXml(
-            rowsXml = rows,
-            colWidths = listOf(8, 25, 18, 30, 15, 12, 16, 15, 22, 28, 18),
-            totalRows = max(pendingSorted.size + 1, 2)
-        )
-    }
-
-    /* ==================== Sheet 4: تطور الالتزام اليومي ==================== */
+    /* ==================== Sheet 3: تطور الالتزام اليومي ==================== */
     private fun buildDailyTrendSheetXml(ds: ComputedDataset): String {
         val headers = listOf(
             "التاريخ",
             "اليوم",
-            "الالتزام اليومي (الكل) %",
-            "الالتزام اليومي (المعتمد) %",
-            "مشاركة الشباب %",
+            "نسبة الالتزام اليومي %",
+            "نسبة تفاعل الشباب %",
             "الشباب المتفاعلون",
-            "الشباب غير المتفاعلين",
-            "المهام المنجزة (الكل)",
-            "المهام المعتمدة",
-            "المهام المعلقة"
+            "المهام المنجزة"
         )
         val rows = mutableListOf(buildHeaderRow(headers))
         ds.dailyTrendRows.forEachIndexed { idx, row ->
@@ -1072,38 +965,31 @@ object ExcelExporter {
             val cells = strCell("A$rowNum", textStyle, row.iso) +
                 strCell("B$rowNum", textStyle, row.label) +
                 pctCell("C$rowNum", pctStyle, row.allValidPct) +
-                pctCell("D$rowNum", pctStyle, row.approvedPct) +
-                pctCell("E$rowNum", pctStyle, row.userParticipationPct) +
-                numCell("F$rowNum", numStyle, row.activeYouth) +
-                numCell("G$rowNum", numStyle, row.inactiveYouth) +
-                numCell("H$rowNum", numStyle, row.completedAllValid) +
-                numCell("I$rowNum", numStyle, row.completedApproved) +
-                numCell("J$rowNum", numStyle, row.completedPending)
-            rows.add("""<row r="$rowNum" ht="24" customHeight="1">$cells</row>""")
+                pctCell("D$rowNum", pctStyle, row.userParticipationPct) +
+                numCell("E$rowNum", numStyle, row.activeYouth) +
+                numCell("F$rowNum", numStyle, row.completedAllValid)
+            rows.add("""<row r="$rowNum" ht="25" customHeight="1">$cells</row>""")
         }
 
         return wrapWorksheetXml(
             rowsXml = rows,
-            colWidths = listOf(15, 16, 22, 23, 18, 18, 20, 20, 17, 16),
+            colWidths = listOf(16, 18, 24, 22, 20, 18),
             totalRows = max(ds.dailyTrendRows.size + 1, 2),
             dataBar = if (ds.dailyTrendRows.isNotEmpty()) {
-                DataBarSpec("C", 2, ds.dailyTrendRows.size + 1, "A1B2C3D4-5678-4A9B-8C7D-202611300004", "FF1E7A4D")
+                DataBarSpec("C", 2, ds.dailyTrendRows.size + 1, "A1B2C3D4-5678-4A9B-8C7D-202611300003", "FF1E7A4D")
             } else null
         )
     }
 
-    /* ==================== Sheet 5: مقارنة الأسابيع ==================== */
+    /* ==================== Sheet 4: مقارنة الأسابيع ==================== */
     private fun buildWeeklyTrendSheetXml(ds: ComputedDataset): String {
         val headers = listOf(
             "الأسبوع",
-            "المهام الأسبوعية (الكل) %",
-            "المهام الأسبوعية (المعتمد) %",
+            "التزام المهام الأسبوعية %",
             "متوسط الالتزام اليومي %",
-            "المهام الأسبوعية المنجزة",
-            "المهام اليومية المنجزة",
-            "الشباب المتفاعلون",
             "نسبة تفاعل الشباب %",
-            "النقاط المعتمدة بالأسبوع"
+            "الشباب المتفاعلون",
+            "النقاط المعتمدة"
         )
         val rows = mutableListOf(buildHeaderRow(headers))
         ds.weeklyTrendRows.forEachIndexed { idx, row ->
@@ -1115,42 +1001,33 @@ object ExcelExporter {
 
             val cells = strCell("A$rowNum", textStyle, row.label) +
                 pctCell("B$rowNum", pctStyle, row.weeklyAllPct) +
-                pctCell("C$rowNum", pctStyle, row.weeklyApprovedPct) +
-                pctCell("D$rowNum", pctStyle, row.dailyAvgPct) +
-                numCell("E$rowNum", numStyle, row.weeklyCompleted) +
-                numCell("F$rowNum", numStyle, row.dailyCompleted) +
-                numCell("G$rowNum", numStyle, row.activeYouth) +
-                pctCell("H$rowNum", pctStyle, row.activeYouthPct) +
-                numCell("I$rowNum", numStyle, row.approvedPointsInWeek)
-            rows.add("""<row r="$rowNum" ht="24" customHeight="1">$cells</row>""")
+                pctCell("C$rowNum", pctStyle, row.dailyAvgPct) +
+                pctCell("D$rowNum", pctStyle, row.activeYouthPct) +
+                numCell("E$rowNum", numStyle, row.activeYouth) +
+                numCell("F$rowNum", numStyle, row.approvedPointsInWeek)
+            rows.add("""<row r="$rowNum" ht="25" customHeight="1">$cells</row>""")
         }
 
         return wrapWorksheetXml(
             rowsXml = rows,
-            colWidths = listOf(18, 24, 24, 22, 22, 20, 18, 20, 22),
+            colWidths = listOf(20, 25, 24, 22, 20, 20),
             totalRows = max(ds.weeklyTrendRows.size + 1, 2),
             dataBar = if (ds.weeklyTrendRows.isNotEmpty()) {
-                DataBarSpec("B", 2, ds.weeklyTrendRows.size + 1, "A1B2C3D4-5678-4A9B-8C7D-202611300005", "FFC89D4C")
+                DataBarSpec("B", 2, ds.weeklyTrendRows.size + 1, "A1B2C3D4-5678-4A9B-8C7D-202611300004", "FFC89D4C")
             } else null
         )
     }
 
-    /* ==================== Sheet 6: الالتزام بكل مهمة ==================== */
+    /* ==================== Sheet 5: الالتزام بكل مهمة ==================== */
     private fun buildTasksAnalyticsSheetXml(ds: ComputedDataset): String {
         val headers = listOf(
-            "الترتيب",
             "اسم المهمة الروحية",
             "التكرار",
             "النقاط",
             "الحالة",
-            "التزام الفترة الحالية (الكل) %",
-            "التزام الفترة الحالية (المعتمد) %",
+            "نسبة الالتزام الحالية %",
             "الملتزمون حالياً",
-            "المتأخرون حالياً",
-            "إجمالي المعتمد (منذ البداية)",
-            "إجمالي المعلق",
-            "إجمالي المرفوض",
-            "وصف المهمة"
+            "إجمالي المرات المعتمدة"
         )
         val rows = mutableListOf(buildHeaderRow(headers))
         if (ds.perTaskRows.isEmpty()) {
@@ -1165,135 +1042,306 @@ object ExcelExporter {
                 val pctStyle = if (isOdd) 11 else 12
                 val freq = TaskFrequency.fromKey(row.task.frequency)
 
-                val cells = numCell("A$rowNum", numStyle, row.task.sortOrder) +
-                    strCell("B$rowNum", textRight, sanitizeUserText(row.task.title)) +
-                    strCell("C$rowNum", textStyle, freq.labelAr) +
-                    numCell("D$rowNum", numStyle, row.task.points) +
-                    strCell("E$rowNum", if (row.task.isActive) 6 else 7, if (row.task.isActive) "مفعّلة" else "موقوفة") +
-                    pctCell("F$rowNum", pctStyle, row.currentPeriodAllPct) +
-                    pctCell("G$rowNum", pctStyle, row.currentPeriodApprovedPct) +
-                    numCell("H$rowNum", numStyle, row.committedCurrentCount) +
-                    numCell("I$rowNum", numStyle, row.lateCurrentCount) +
-                    numCell("J$rowNum", numStyle, row.allTimeApproved) +
-                    numCell("K$rowNum", numStyle, row.allTimePending) +
-                    numCell("L$rowNum", numStyle, row.allTimeRejected) +
-                    strCell("M$rowNum", textRight, sanitizeUserText(row.task.description))
+                val cells = strCell("A$rowNum", textRight, sanitizeUserText(row.task.title)) +
+                    strCell("B$rowNum", textStyle, freq.labelAr) +
+                    numCell("C$rowNum", numStyle, row.task.points) +
+                    strCell("D$rowNum", if (row.task.isActive) 6 else 7, if (row.task.isActive) "مفعّلة" else "موقوفة") +
+                    pctCell("E$rowNum", pctStyle, row.currentPeriodAllPct) +
+                    numCell("F$rowNum", numStyle, row.committedCurrentCount) +
+                    numCell("G$rowNum", numStyle, row.allTimeApproved)
                 rows.add("""<row r="$rowNum" ht="26" customHeight="1">$cells</row>""")
             }
         }
 
         return wrapWorksheetXml(
             rowsXml = rows,
-            colWidths = listOf(10, 30, 16, 11, 12, 24, 24, 16, 16, 22, 15, 15, 40),
+            colWidths = listOf(34, 16, 12, 13, 24, 18, 22),
             totalRows = max(ds.perTaskRows.size + 1, 2),
             dataBar = if (ds.perTaskRows.isNotEmpty()) {
-                DataBarSpec("F", 2, ds.perTaskRows.size + 1, "A1B2C3D4-5678-4A9B-8C7D-202611300006", "FF13313D")
+                DataBarSpec("E", 2, ds.perTaskRows.size + 1, "A1B2C3D4-5678-4A9B-8C7D-202611300005", "FF13313D")
             } else null
         )
     }
 
-    /* ==================== Sheet 7: المتأخرون والتذكير ==================== */
-    private fun buildLateYouthSheetXml(ds: ComputedDataset): String {
-        val headers = listOf(
-            "الاسم بالكامل",
-            "رقم الهاتف",
-            "المنجز اليوم",
-            "الناقص اليوم",
-            "المهام اليومية الناقصة",
-            "المنجز هذا الأسبوع",
-            "الناقص هذا الأسبوع",
-            "المهام الأسبوعية الناقصة",
-            "حالة المتابعة"
-        )
-        val rows = mutableListOf(buildHeaderRow(headers))
-        if (ds.lateYouthRows.isEmpty()) {
-            rows.add(buildEmptyNoticeRow(headers.size, "لا يوجد مشتركين مسجلين بعد"))
-        } else {
-            ds.lateYouthRows.forEachIndexed { idx, row ->
-                val rowNum = idx + 2
-                val isOdd = idx % 2 == 0
-                val textStyle = if (isOdd) 2 else 4
-                val textRight = if (isOdd) 14 else 15
-                val numStyle = if (isOdd) 3 else 5
-
-                val cells = strCell("A$rowNum", textRight, sanitizeUserText(row.user.fullName)) +
-                    strCell("B$rowNum", textStyle, sanitizeUserText(row.user.phone)) +
-                    numCell("C$rowNum", numStyle, row.doneDaily) +
-                    numCell("D$rowNum", if (row.missingDaily > 0) 9 else numStyle, row.missingDaily) +
-                    strCell("E$rowNum", textRight, sanitizeUserText(row.missingDailyTitles)) +
-                    numCell("F$rowNum", numStyle, row.doneWeekly) +
-                    numCell("G$rowNum", if (row.missingWeekly > 0) 8 else numStyle, row.missingWeekly) +
-                    strCell("H$rowNum", textRight, sanitizeUserText(row.missingWeeklyTitles)) +
-                    strCell("I$rowNum", row.statusStyle, row.statusLabel)
-                rows.add("""<row r="$rowNum" ht="26" customHeight="1">$cells</row>""")
-            }
-        }
-
-        return wrapWorksheetXml(
-            rowsXml = rows,
-            colWidths = listOf(26, 18, 14, 14, 38, 18, 18, 38, 22),
-            totalRows = max(ds.lateYouthRows.size + 1, 2)
-        )
-    }
-
-    /* ==================== Sheet 8: سجل المشاركات الكامل ==================== */
-    private fun buildAllSubmissionsSheetXml(input: AdminExcelReportInput, ds: ComputedDataset): String {
+    /* ==================== Sheet 6: الرسم البياني اليومي (30 نوفمبر - 5 يناير) ==================== */
+    private fun buildFullFastChartSheetXml(ds: ComputedDataset): String {
         val headers = listOf(
             "التاريخ",
-            "وقت الإرسال",
-            "اسم الشاب",
-            "رقم الهاتف",
-            "المهمة / البيان",
-            "التصنيف",
-            "الفترة",
-            "النقاط",
-            "الحالة",
-            "ملاحظة الشاب",
-            "ملاحظة الخادم"
+            "اليوم",
+            "نسبة المشاركة %",
+            "نسبة الإنجاز %",
+            "الشباب المتفاعلون",
+            "المهام المنجزة"
         )
-        val sorted = input.submissions.sortedByDescending { it.submittedAt }
         val rows = mutableListOf(buildHeaderRow(headers))
+        ds.fullFastDailyRows.forEachIndexed { idx, row ->
+            val rowNum = idx + 2
+            val isOdd = idx % 2 == 0
+            val textStyle = if (isOdd) 2 else 4
+            val numStyle = if (isOdd) 3 else 5
+            val pctStyle = if (isOdd) 11 else 12
 
-        if (sorted.isEmpty()) {
-            rows.add(buildEmptyNoticeRow(headers.size, "لا توجد مشاركات مسجلة حتى الآن"))
-        } else {
-            sorted.forEachIndexed { idx, sub ->
-                val rowNum = idx + 2
-                val isOdd = idx % 2 == 0
-                val textStyle = if (isOdd) 2 else 4
-                val textRight = if (isOdd) 14 else 15
-                val numStyle = if (isOdd) 3 else 5
-                val user = ds.userById[sub.userId]
-                val isBonus = sub.periodKey.startsWith("BONUS_")
-                val freqLabel = if (isBonus) "بونص / خصم يدوي" else inferFrequency(sub, ds.taskById).labelAr
-                val st = SubmissionStatus.fromKey(sub.status)
-                val statusStyle = when (st) {
-                    SubmissionStatus.APPROVED -> 6
-                    SubmissionStatus.PENDING -> 8
-                    SubmissionStatus.REJECTED -> 9
-                }
-
-                val cells = strCell("A$rowNum", textStyle, sanitizeUserText(extractSubmissionIsoDate(sub))) +
-                    strCell("B$rowNum", textStyle, formatTimestampArabic(sub.submittedAt)) +
-                    strCell("C$rowNum", textRight, sanitizeUserText(user?.fullName ?: sub.userName)) +
-                    strCell("D$rowNum", textStyle, sanitizeUserText(user?.phone ?: "")) +
-                    strCell("E$rowNum", textRight, sanitizeUserText(sub.taskTitle)) +
-                    strCell("F$rowNum", textStyle, freqLabel) +
-                    strCell("G$rowNum", textStyle, sanitizeUserText(sub.periodKey)) +
-                    numCell("H$rowNum", numStyle, sub.points) +
-                    strCell("I$rowNum", statusStyle, st.labelAr) +
-                    strCell("J$rowNum", textRight, sanitizeUserText(sub.note)) +
-                    strCell("K$rowNum", textRight, sanitizeUserText(sub.adminNote))
-                rows.add("""<row r="$rowNum" ht="24" customHeight="1">$cells</row>""")
-            }
+            val cells = strCell("A$rowNum", textStyle, row.iso) +
+                strCell("B$rowNum", textStyle, row.label) +
+                pctCell("C$rowNum", pctStyle, row.participationPct) +
+                pctCell("D$rowNum", pctStyle, row.completionPct) +
+                numCell("E$rowNum", numStyle, row.activeYouth) +
+                numCell("F$rowNum", numStyle, row.completedTasks)
+            rows.add("""<row r="$rowNum" ht="24" customHeight="1">$cells</row>""")
         }
 
         return wrapWorksheetXml(
             rowsXml = rows,
-            colWidths = listOf(14, 22, 25, 18, 30, 17, 16, 11, 15, 28, 28),
-            totalRows = max(sorted.size + 1, 2)
+            colWidths = listOf(15, 16, 18, 17, 18, 16),
+            totalRows = max(ds.fullFastDailyRows.size + 1, 2),
+            drawingRelId = "rId1"
         )
     }
+
+    private fun buildFullFastChartXml(ds: ComputedDataset): String {
+        val rows = ds.fullFastDailyRows
+        val count = rows.size
+        val endRow = count + 1
+        val escapedSheetRef = "'${escapeXml(FULL_FAST_CHART_SHEET_NAME)}'"
+
+        val catPoints = rows.mapIndexed { i, row ->
+            """            <c:pt idx="$i"><c:v>${escapeXml(row.label)}</c:v></c:pt>"""
+        }.joinToString("\n")
+
+        val participationPoints = rows.mapIndexed { i, row ->
+            val dec = String.format(Locale.US, "%.3f", row.participationPct.coerceIn(0, 100) / 100.0)
+                .trimEnd('0').trimEnd('.')
+            """            <c:pt idx="$i"><c:v>$dec</c:v></c:pt>"""
+        }.joinToString("\n")
+
+        val completionPoints = rows.mapIndexed { i, row ->
+            val dec = String.format(Locale.US, "%.3f", row.completionPct.coerceIn(0, 100) / 100.0)
+                .trimEnd('0').trimEnd('.')
+            """            <c:pt idx="$i"><c:v>$dec</c:v></c:pt>"""
+        }.joinToString("\n")
+
+        return """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <c:date1904 val="0"/>
+  <c:lang val="ar-EG"/>
+  <c:roundedCorners val="0"/>
+  <c:chart>
+    <c:title>
+      <c:tx>
+        <c:rich>
+          <a:bodyPr/>
+          <a:lstStyle/>
+          <a:p>
+            <a:pPr>
+              <a:defRPr sz="1400" b="1">
+                <a:solidFill><a:srgbClr val="13313D"/></a:solidFill>
+              </a:defRPr>
+            </a:pPr>
+            <a:r>
+              <a:rPr lang="ar-EG" sz="1400" b="1">
+                <a:solidFill><a:srgbClr val="13313D"/></a:solidFill>
+              </a:rPr>
+              <a:t>تطور نسبة المشاركة والإنجاز يوم بيوم (30 نوفمبر – 5 يناير)</a:t>
+            </a:r>
+          </a:p>
+        </c:rich>
+      </c:tx>
+      <c:overlay val="0"/>
+    </c:title>
+    <c:autoTitleDeleted val="0"/>
+    <c:plotArea>
+      <c:layout/>
+      <c:lineChart>
+        <c:grouping val="standard"/>
+        <c:varyColors val="0"/>
+        <c:ser>
+          <c:idx val="0"/>
+          <c:order val="0"/>
+          <c:tx>
+            <c:strRef>
+              <c:f>$escapedSheetRef!${'$'}C${'$'}1</c:f>
+              <c:strCache>
+                <c:ptCount val="1"/>
+                <c:pt idx="0"><c:v>نسبة المشاركة %</c:v></c:pt>
+              </c:strCache>
+            </c:strRef>
+          </c:tx>
+          <c:spPr>
+            <a:ln w="28575" cap="rnd">
+              <a:solidFill><a:srgbClr val="C9933B"/></a:solidFill>
+            </a:ln>
+          </c:spPr>
+          <c:marker>
+            <c:symbol val="circle"/>
+            <c:size val="5"/>
+            <c:spPr>
+              <a:solidFill><a:srgbClr val="C9933B"/></a:solidFill>
+              <a:ln><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:ln>
+            </c:spPr>
+          </c:marker>
+          <c:cat>
+            <c:strRef>
+              <c:f>$escapedSheetRef!${'$'}B${'$'}2:${'$'}B${'$'}$endRow</c:f>
+              <c:strCache>
+                <c:ptCount val="$count"/>
+$catPoints
+              </c:strCache>
+            </c:strRef>
+          </c:cat>
+          <c:val>
+            <c:numRef>
+              <c:f>$escapedSheetRef!${'$'}C${'$'}2:${'$'}C${'$'}$endRow</c:f>
+              <c:numCache>
+                <c:formatCode>0%</c:formatCode>
+                <c:ptCount val="$count"/>
+$participationPoints
+              </c:numCache>
+            </c:numRef>
+          </c:val>
+          <c:smooth val="1"/>
+        </c:ser>
+        <c:ser>
+          <c:idx val="1"/>
+          <c:order val="1"/>
+          <c:tx>
+            <c:strRef>
+              <c:f>$escapedSheetRef!${'$'}D${'$'}1</c:f>
+              <c:strCache>
+                <c:ptCount val="1"/>
+                <c:pt idx="0"><c:v>نسبة الإنجاز %</c:v></c:pt>
+              </c:strCache>
+            </c:strRef>
+          </c:tx>
+          <c:spPr>
+            <a:ln w="31750" cap="rnd">
+              <a:solidFill><a:srgbClr val="13313D"/></a:solidFill>
+            </a:ln>
+          </c:spPr>
+          <c:marker>
+            <c:symbol val="circle"/>
+            <c:size val="5"/>
+            <c:spPr>
+              <a:solidFill><a:srgbClr val="13313D"/></a:solidFill>
+              <a:ln><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:ln>
+            </c:spPr>
+          </c:marker>
+          <c:cat>
+            <c:strRef>
+              <c:f>$escapedSheetRef!${'$'}B${'$'}2:${'$'}B${'$'}$endRow</c:f>
+              <c:strCache>
+                <c:ptCount val="$count"/>
+$catPoints
+              </c:strCache>
+            </c:strRef>
+          </c:cat>
+          <c:val>
+            <c:numRef>
+              <c:f>$escapedSheetRef!${'$'}D${'$'}2:${'$'}D${'$'}$endRow</c:f>
+              <c:numCache>
+                <c:formatCode>0%</c:formatCode>
+                <c:ptCount val="$count"/>
+$completionPoints
+              </c:numCache>
+            </c:numRef>
+          </c:val>
+          <c:smooth val="1"/>
+        </c:ser>
+        <c:marker val="1"/>
+        <c:smooth val="1"/>
+        <c:axId val="111111"/>
+        <c:axId val="222222"/>
+      </c:lineChart>
+      <c:catAx>
+        <c:axId val="111111"/>
+        <c:scaling><c:orientation val="minMax"/></c:scaling>
+        <c:delete val="0"/>
+        <c:axPos val="b"/>
+        <c:numFmt formatCode="General" sourceLinked="1"/>
+        <c:majorTickMark val="out"/>
+        <c:minorTickMark val="none"/>
+        <c:tickLblPos val="low"/>
+        <c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr>
+        <c:crossAx val="222222"/>
+        <c:crosses val="autoZero"/>
+        <c:auto val="1"/>
+        <c:lblAlgn val="ctr"/>
+        <c:lblOffset val="100"/>
+      </c:catAx>
+      <c:valAx>
+        <c:axId val="222222"/>
+        <c:scaling>
+          <c:orientation val="minMax"/>
+          <c:max val="1"/>
+          <c:min val="0"/>
+        </c:scaling>
+        <c:delete val="0"/>
+        <c:axPos val="l"/>
+        <c:majorGridlines>
+          <c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="E7DFCF"/></a:solidFill></a:ln></c:spPr>
+        </c:majorGridlines>
+        <c:numFmt formatCode="0%" sourceLinked="0"/>
+        <c:majorTickMark val="none"/>
+        <c:minorTickMark val="none"/>
+        <c:tickLblPos val="nextTo"/>
+        <c:spPr><a:ln><a:noFill/></a:ln></c:spPr>
+        <c:crossAx val="111111"/>
+        <c:crosses val="autoZero"/>
+        <c:crossBetween val="between"/>
+      </c:valAx>
+    </c:plotArea>
+    <c:legend>
+      <c:legendPos val="b"/>
+      <c:overlay val="0"/>
+    </c:legend>
+    <c:plotVisOnly val="1"/>
+    <c:dispBlanksAs val="zero"/>
+  </c:chart>
+</c:chartSpace>"""
+    }
+
+    private const val DRAWING_1_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <xdr:twoCellAnchor>
+    <xdr:from>
+      <xdr:col>7</xdr:col>
+      <xdr:colOff>0</xdr:colOff>
+      <xdr:row>1</xdr:row>
+      <xdr:rowOff>0</xdr:rowOff>
+    </xdr:from>
+    <xdr:to>
+      <xdr:col>20</xdr:col>
+      <xdr:colOff>0</xdr:colOff>
+      <xdr:row>24</xdr:row>
+      <xdr:rowOff>0</xdr:rowOff>
+    </xdr:to>
+    <xdr:graphicFrame macro="">
+      <xdr:nvGraphicFramePr>
+        <xdr:cNvPr id="2" name="Chart 1"/>
+        <xdr:cNvGraphicFramePr/>
+      </xdr:nvGraphicFramePr>
+      <xdr:xfrm>
+        <a:off x="0" y="0"/>
+        <a:ext cx="0" cy="0"/>
+      </xdr:xfrm>
+      <a:graphic>
+        <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">
+          <c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"/>
+        </a:graphicData>
+      </a:graphic>
+    </xdr:graphicFrame>
+    <xdr:clientData/>
+  </xdr:twoCellAnchor>
+</xdr:wsDr>"""
+
+    private const val DRAWING_1_RELS_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/>
+</Relationships>"""
+
+    private const val SHEET_6_RELS_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>
+</Relationships>"""
 
     private fun buildContentTypesXml(sheetCount: Int): String {
         val overrides = (1..sheetCount).joinToString("\n") { i ->
@@ -1306,6 +1354,8 @@ object ExcelExporter {
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
 $overrides
   <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  <Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>
+  <Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>
 </Types>"""
     }
 
@@ -1343,12 +1393,10 @@ $sheetRels
         val sheetXmls = listOf(
             buildSummarySheetXml(input, ds),
             buildLeaderboardSheetXml(input, ds),
-            buildPendingApprovalsSheetXml(ds),
             buildDailyTrendSheetXml(ds),
             buildWeeklyTrendSheetXml(ds),
             buildTasksAnalyticsSheetXml(ds),
-            buildLateYouthSheetXml(ds),
-            buildAllSubmissionsSheetXml(input, ds)
+            buildFullFastChartSheetXml(ds)
         )
 
         val baos = ByteArrayOutputStream()
@@ -1362,6 +1410,10 @@ $sheetRels
                 sheetXmls.forEachIndexed { idx, xml ->
                     add("xl/worksheets/sheet${idx + 1}.xml" to xml)
                 }
+                add("xl/worksheets/_rels/sheet6.xml.rels" to SHEET_6_RELS_XML)
+                add("xl/drawings/drawing1.xml" to DRAWING_1_XML)
+                add("xl/drawings/_rels/drawing1.xml.rels" to DRAWING_1_RELS_XML)
+                add("xl/charts/chart1.xml" to buildFullFastChartXml(ds))
             }
             for ((path, content) in files) {
                 zos.putNextEntry(ZipEntry(path))
@@ -1387,16 +1439,16 @@ $sheetRels
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "التقرير الشامل لإدارة تحدي طريق المزود - صوم الميلاد المجيد")
+                putExtra(Intent.EXTRA_SUBJECT, "تقرير تقييم تحدي طريق المزود - صوم الميلاد المجيد")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(
-                Intent.createChooser(intent, "تصدير التقرير الشامل للإدارة (Excel — 8 صفحات)").apply {
+                Intent.createChooser(intent, "تصدير تقرير التقييم للإدارة (Excel — 6 صفحات)").apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
             )
-            "تم إنشاء التقرير الشامل للإدارة (8 صفحات Excel منسّقة) بنجاح ✅"
+            "تم إنشاء تقرير التقييم المختصر للإدارة (6 صفحات + رسم بياني يومي) بنجاح ✅"
         }
     }
 

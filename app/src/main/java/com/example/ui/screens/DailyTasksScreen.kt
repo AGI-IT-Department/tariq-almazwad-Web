@@ -478,7 +478,7 @@ fun DailyTasksScreen(
                                                         modifier = Modifier.size(12.dp)
                                                     )
                                                     Text(
-                                                        text = "#${rankEntry.rank}",
+                                                        text = "#${rankEntry.rank}${if (rankEntry.isTied) " مكرر" else ""}",
                                                         fontSize = 11.sp,
                                                         fontWeight = FontWeight.ExtraBold,
                                                         color = Color.White

@@ -58,7 +58,7 @@ object CsvExporter {
             }
             sb.appendLine(
                 listOf(
-                    item.rank.toString(),
+                    sanitizeCell(if (item.isTied) "${item.rank} مكرر" else item.rank.toString()),
                     sanitizeCell(item.user.fullName),
                     sanitizeCell(item.user.phone.ifBlank { "-" }),
                     item.totalApprovedPoints.toString(),

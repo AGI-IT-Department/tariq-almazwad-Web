@@ -69,6 +69,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.ChallengeTask
 import com.example.data.FastCalendar
 import com.example.data.FastDate
+import com.example.data.OfficialReadingPlan
 import com.example.data.OfficialReadingPlan.AdminReminderBroadcast
 import com.example.data.OfficialReadingPlan.AdminReminderScope
 import com.example.data.SubmissionStatus
@@ -94,8 +95,10 @@ private data class MissingYouthInfo(
     val normalizedPhone: String?,
     val missingDailyCount: Int,
     val totalDailyCount: Int,
+    val missingDailyTitles: List<String>,
     val missingWeeklyCount: Int,
-    val totalWeeklyCount: Int
+    val totalWeeklyCount: Int,
+    val missingWeeklyTitles: List<String>
 )
 
 private data class ReminderPreset(
@@ -137,6 +140,21 @@ private val REMINDER_PRESETS = listOf(
     )
 )
 
+private val MISSING_BY_NAME_TITLES = mapOf(
+    AdminReminderScope.DAILY to "باقي لك مهام بسيطة اليوم ✨",
+    AdminReminderScope.WEEKLY to "باقي لك مهام أسبوعية بسيطة ⛪",
+    AdminReminderScope.BOTH to "باقي لك مهام بسيطة في طريق المزود ✨"
+)
+
+private val MISSING_BY_NAME_MESSAGES = mapOf(
+    AdminReminderScope.DAILY to
+        "سلام ونعمة يا {الاسم} ✨ فخورين بمجهودك في «تحدي طريق المزود»!\nباقي لك النهارده بس:\n{المهام_الناقصة}\nشد حيلك وكمّلهم قبل نهاية اليوم — ربنا يفرح قلبك 💛",
+    AdminReminderScope.WEEKLY to
+        "سلام ونعمة يا {الاسم} ⛪ فخورين بجهادك في «تحدي طريق المزود»!\nباقي لك هذا الأسبوع بس:\n{المهام_الناقصة}\nشجّع نفسك وكمّلهم قبل نهاية الأسبوع — ربنا معاك 💛",
+    AdminReminderScope.BOTH to
+        "سلام ونعمة يا {الاسم} ✨ وحشتنا تكملتك في «تحدي طريق المزود»!\nباقي لك دلوقتي:\n{المهام_الناقصة}\nكمّل الباقي وسجّله على التطبيق — كل خطوة تقربك للمزود 💛"
+)
+
 @Composable
 fun AdminReminderDialog(
     allUsers: List<YouthUser>,
@@ -148,6 +166,7 @@ fun AdminReminderDialog(
         targetUserIds: List<String>,
         title: String,
         message: String,
+        includeMissingTasks: Boolean,
         onComplete: (Boolean) -> Unit
     ) -> Unit,
     onDismiss: () -> Unit
@@ -161,6 +180,8 @@ fun AdminReminderDialog(
     var title by remember { mutableStateOf(DEFAULT_REMINDER_TITLES[AdminReminderScope.DAILY].orEmpty()) }
     var message by remember { mutableStateOf(DEFAULT_REMINDER_MESSAGES[AdminReminderScope.DAILY].orEmpty()) }
     var hasCustomMessage by remember { mutableStateOf(false) }
+    var includeMissingTasks by remember { mutableStateOf(false) }
+    var missingPresetActive by remember { mutableStateOf(false) }
     var sendInApp by remember { mutableStateOf(true) }
     var sendWhatsApp by remember { mutableStateOf(true) }
     var showRecipients by remember { mutableStateOf(false) }
@@ -172,6 +193,8 @@ fun AdminReminderDialog(
     var waAppOnlyCount by remember { mutableIntStateOf(0) }
     var waTotalAppSent by remember { mutableIntStateOf(0) }
     var waSnapshotMessage by remember { mutableStateOf("") }
+    var waSnapshotScope by remember { mutableStateOf(AdminReminderScope.DAILY) }
+    var waSnapshotIncludeMissing by remember { mutableStateOf(false) }
     var waStatuses by remember { mutableStateOf<Map<String, WhatsAppItemStatus>>(emptyMap()) }
 
     val today = remember { FastDate.today() }
@@ -179,10 +202,14 @@ fun AdminReminderDialog(
     val weeklyPeriodKey = remember(today) { FastCalendar.periodKeyForTask(TaskFrequency.WEEKLY, today) }
 
     val activeDailyTasks = remember(allTasks) {
-        allTasks.filter { it.isActive && TaskFrequency.fromKey(it.frequency) == TaskFrequency.DAILY }
+        allTasks
+            .filter { it.isActive && TaskFrequency.fromKey(it.frequency) == TaskFrequency.DAILY }
+            .sortedBy { it.sortOrder }
     }
     val activeWeeklyTasks = remember(allTasks) {
-        allTasks.filter { it.isActive && TaskFrequency.fromKey(it.frequency) == TaskFrequency.WEEKLY }
+        allTasks
+            .filter { it.isActive && TaskFrequency.fromKey(it.frequency) == TaskFrequency.WEEKLY }
+            .sortedBy { it.sortOrder }
     }
 
     val youthMissingList = remember(
@@ -208,15 +235,19 @@ fun AdminReminderDialog(
         }
 
         allUsers.map { user ->
-            val doneDaily = dailyDoneByUser[user.id]?.size ?: 0
-            val doneWeekly = weeklyDoneByUser[user.id]?.size ?: 0
+            val doneDailySet = dailyDoneByUser[user.id].orEmpty()
+            val doneWeeklySet = weeklyDoneByUser[user.id].orEmpty()
+            val missingDailyTitles = activeDailyTasks.filter { it.id !in doneDailySet }.map { it.title }
+            val missingWeeklyTitles = activeWeeklyTasks.filter { it.id !in doneWeeklySet }.map { it.title }
             MissingYouthInfo(
                 user = user,
                 normalizedPhone = normalizeWhatsAppPhone(user.phone),
-                missingDailyCount = (activeDailyTasks.size - doneDaily).coerceAtLeast(0),
+                missingDailyCount = missingDailyTitles.size,
                 totalDailyCount = activeDailyTasks.size,
-                missingWeeklyCount = (activeWeeklyTasks.size - doneWeekly).coerceAtLeast(0),
-                totalWeeklyCount = activeWeeklyTasks.size
+                missingDailyTitles = missingDailyTitles,
+                missingWeeklyCount = missingWeeklyTitles.size,
+                totalWeeklyCount = activeWeeklyTasks.size,
+                missingWeeklyTitles = missingWeeklyTitles
             )
         }.sortedBy { it.user.fullName }
     }
@@ -259,8 +290,33 @@ fun AdminReminderDialog(
     val effectiveSendWhatsApp = sendWhatsApp && targetsWithPhone.isNotEmpty()
     val hasSelectedChannel = effectiveSendInApp || effectiveSendWhatsApp
 
-    fun personalizedWhatsAppText(fullName: String, bodyText: String): String =
-        "سلام ونعمة يا $fullName ✨\n${bodyText.trim()}"
+    fun applyMissingByNamePreset(targetScope: AdminReminderScope = scope) {
+        title = MISSING_BY_NAME_TITLES[targetScope].orEmpty()
+        message = MISSING_BY_NAME_MESSAGES[targetScope].orEmpty()
+        includeMissingTasks = true
+        missingPresetActive = true
+        hasCustomMessage = true
+    }
+
+    fun personalizedWhatsAppText(
+        info: MissingYouthInfo,
+        bodyText: String,
+        targetScope: AdminReminderScope,
+        withMissingTasks: Boolean
+    ): String {
+        val resolved = OfficialReadingPlan.resolvePersonalizedReminderMessage(
+            baseMessage = bodyText,
+            userFullName = info.user.fullName,
+            scope = targetScope,
+            missingDailyTitles = info.missingDailyTitles,
+            missingWeeklyTitles = info.missingWeeklyTitles,
+            includeMissingTasks = withMissingTasks
+        )
+        val firstName = info.user.fullName.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+        val hasPersonalGreeting =
+            bodyText.contains("{الاسم}") || (firstName.isNotBlank() && resolved.contains(firstName))
+        return if (hasPersonalGreeting) resolved else "سلام ونعمة يا ${info.user.fullName} ✨\n$resolved"
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -488,14 +544,37 @@ fun AdminReminderDialog(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
 
+                                if (waSnapshotIncludeMissing) {
+                                    val missingList = when (waSnapshotScope) {
+                                        AdminReminderScope.DAILY -> nextPending.missingDailyTitles
+                                        AdminReminderScope.WEEKLY -> nextPending.missingWeeklyTitles
+                                        AdminReminderScope.BOTH -> nextPending.missingDailyTitles + nextPending.missingWeeklyTitles
+                                    }
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surface,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(0.8.dp, WarmGold.copy(alpha = 0.5f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "المهام الناقصة: ${missingList.joinToString(" • ").ifBlank { "لا توجد مهام ناقصة" }}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+
                                 Button(
                                     onClick = {
                                         openWhatsAppChat(
                                             context = context,
                                             rawPhone = nextPending.user.phone,
                                             message = personalizedWhatsAppText(
-                                                nextPending.user.fullName,
-                                                waSnapshotMessage
+                                                info = nextPending,
+                                                bodyText = waSnapshotMessage,
+                                                targetScope = waSnapshotScope,
+                                                withMissingTasks = waSnapshotIncludeMissing
                                             )
                                         )
                                         waStatuses = waStatuses + (nextPending.user.id to WhatsAppItemStatus.SENT)
@@ -674,8 +753,10 @@ fun AdminReminderDialog(
                                                     context = context,
                                                     rawPhone = item.user.phone,
                                                     message = personalizedWhatsAppText(
-                                                        item.user.fullName,
-                                                        waSnapshotMessage
+                                                        info = item,
+                                                        bodyText = waSnapshotMessage,
+                                                        targetScope = waSnapshotScope,
+                                                        withMissingTasks = waSnapshotIncludeMissing
                                                     )
                                                 )
                                                 waStatuses = waStatuses + (item.user.id to WhatsAppItemStatus.SENT)
@@ -843,7 +924,10 @@ fun AdminReminderDialog(
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     scope = sc
-                                    if (!hasCustomMessage) {
+                                    if (missingPresetActive) {
+                                        title = MISSING_BY_NAME_TITLES[sc].orEmpty()
+                                        message = MISSING_BY_NAME_MESSAGES[sc].orEmpty()
+                                    } else if (!hasCustomMessage) {
                                         title = DEFAULT_REMINDER_TITLES[sc].orEmpty()
                                         message = DEFAULT_REMINDER_MESSAGES[sc].orEmpty()
                                     }
@@ -921,6 +1005,30 @@ fun AdminReminderDialog(
                     color = accentTextColor
                 )
 
+                // Featured Preset: Personalized Missing Tasks By Name
+                Surface(
+                    color = if (includeMissingTasks) MidnightTeal else WarmGold.copy(alpha = 0.22f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(
+                        width = if (includeMissingTasks) 1.2.dp else 1.dp,
+                        color = if (includeMissingTasks) WarmGold else WarmGold.copy(alpha = 0.7f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { applyMissingByNamePreset() }
+                        .testTag("preset_missing_tasks_by_name")
+                ) {
+                    Text(
+                        text = "المهام الناقصة بالاسم لكل شاب 📋",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (includeMissingTasks) BrightGold else accentTextColor,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -937,6 +1045,8 @@ fun AdminReminderDialog(
                                     title = preset.title
                                     message = preset.message
                                     hasCustomMessage = true
+                                    missingPresetActive = false
+                                    includeMissingTasks = false
                                 }
                         ) {
                             Text(
@@ -958,6 +1068,7 @@ fun AdminReminderDialog(
                     onValueChange = {
                         title = it
                         hasCustomMessage = true
+                        missingPresetActive = false
                     },
                     label = { Text("عنوان التذكير") },
                     singleLine = true,
@@ -970,15 +1081,113 @@ fun AdminReminderDialog(
                     onValueChange = {
                         message = it
                         hasCustomMessage = true
+                        missingPresetActive = false
                     },
                     label = { Text("نص الرسالة التشجيعية") },
                     minLines = 3,
-                    maxLines = 5,
+                    maxLines = 6,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("admin_reminder_message_input")
                 )
+
+                // Personalized Missing Tasks Toggle
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (includeMissingTasks) WarmGold.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    border = BorderStroke(
+                        width = 0.9.dp,
+                        color = if (includeMissingTasks) WarmGold.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            val next = !includeMissingTasks
+                            includeMissingTasks = next
+                            if (next && !message.contains("{المهام_الناقصة}") && !hasCustomMessage) {
+                                applyMissingByNamePreset()
+                            } else if (!next) {
+                                missingPresetActive = false
+                            }
+                        }
+                        .testTag("include_missing_tasks_by_name_toggle")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Checkbox(
+                            checked = includeMissingTasks,
+                            onCheckedChange = { next ->
+                                includeMissingTasks = next
+                                if (next && !message.contains("{المهام_الناقصة}") && !hasCustomMessage) {
+                                    applyMissingByNamePreset()
+                                } else if (!next) {
+                                    missingPresetActive = false
+                                }
+                            },
+                            colors = CheckboxDefaults.colors(checkedColor = MidnightTeal)
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(top = 6.dp, end = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "إدراج المهام الناقصة بالاسم لكل شاب تلقائياً 📋",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = accentTextColor
+                            )
+                            Text(
+                                text = "تُستبدل المهام الناقصة حسب كل شاب تلقائياً (يومية أو أسبوعية) في التطبيق وواتساب.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                // Live Preview for first target when enabled
+                if (includeMissingTasks && activeTargets.isNotEmpty()) {
+                    val sample = activeTargets.first()
+                    val previewText = OfficialReadingPlan.resolvePersonalizedReminderMessage(
+                        baseMessage = message,
+                        userFullName = sample.user.fullName,
+                        scope = scope,
+                        missingDailyTitles = sample.missingDailyTitles,
+                        missingWeeklyTitles = sample.missingWeeklyTitles,
+                        includeMissingTasks = true
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(0.8.dp, MidnightTeal.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "معاينة الرسالة كما ستصل لـ (${sample.user.fullName}):",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = accentTextColor
+                            )
+                            Text(
+                                text = previewText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
 
                 // 3) Reminder Delivery Channels (In-App and/or Personal WhatsApp)
                 if (activeTargets.isNotEmpty()) {
@@ -1272,8 +1481,10 @@ fun AdminReminderDialog(
                                                         context = context,
                                                         rawPhone = info.user.phone,
                                                         message = personalizedWhatsAppText(
-                                                            info.user.fullName,
-                                                            message
+                                                            info = info,
+                                                            bodyText = message,
+                                                            targetScope = scope,
+                                                            withMissingTasks = includeMissingTasks
                                                         )
                                                     )
                                                 },
@@ -1339,6 +1550,8 @@ fun AdminReminderDialog(
                             val snapshotAppOnly = targetsAppOnly.size
                             val snapshotTotal = activeTargets.size
                             val snapshotMsg = message
+                            val snapshotScope = scope
+                            val snapshotIncludeMissing = includeMissingTasks
                             val openWaAfter = effectiveSendWhatsApp
 
                             if (!effectiveSendInApp) {
@@ -1347,6 +1560,8 @@ fun AdminReminderDialog(
                                         it.user.id to WhatsAppItemStatus.PENDING
                                     }
                                     waSnapshotMessage = snapshotMsg
+                                    waSnapshotScope = snapshotScope
+                                    waSnapshotIncludeMissing = snapshotIncludeMissing
                                     waSentToApp = false
                                     waTotalAppSent = 0
                                     waAppOnlyCount = snapshotAppOnly
@@ -1360,7 +1575,8 @@ fun AdminReminderDialog(
                                 scope,
                                 activeTargets.map { it.user.id },
                                 title,
-                                message
+                                message,
+                                includeMissingTasks
                             ) { ok ->
                                 sending = false
                                 if (ok) {
@@ -1369,6 +1585,8 @@ fun AdminReminderDialog(
                                             it.user.id to WhatsAppItemStatus.PENDING
                                         }
                                         waSnapshotMessage = snapshotMsg
+                                        waSnapshotScope = snapshotScope
+                                        waSnapshotIncludeMissing = snapshotIncludeMissing
                                         waSentToApp = true
                                         waTotalAppSent = snapshotTotal
                                         waAppOnlyCount = snapshotAppOnly

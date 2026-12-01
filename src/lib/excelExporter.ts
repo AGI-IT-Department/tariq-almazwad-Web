@@ -7,11 +7,9 @@ import {
   type TaskSubmission,
   type YouthUser,
   FREQUENCY_LABELS,
-  STATUS_LABELS,
 } from '../types';
 import {
   FastCalendar,
-  formatTimestampArabic,
   toIsoString,
   toShortArabicLabel,
   todayFastDate,
@@ -350,6 +348,7 @@ function wrapWorksheetXml(options: {
   freezeTopRow?: boolean;
   enableAutoFilter?: boolean;
   dataBar?: DataBarSpec | null;
+  drawingRelId?: string | null;
 }): string {
   const {
     rowsXml,
@@ -359,6 +358,7 @@ function wrapWorksheetXml(options: {
     freezeTopRow = true,
     enableAutoFilter = true,
     dataBar = null,
+    drawingRelId = null,
   } = options;
 
   const lastCol = colLetter(Math.max(colWidths.length - 1, 0));
@@ -417,6 +417,8 @@ function wrapWorksheetXml(options: {
   </extLst>`;
   }
 
+  const drawingXml = drawingRelId ? `\n  <drawing r:id="${drawingRelId}"/>` : '';
+
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x14ac" xmlns:x14ac="http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac">
   <dimension ref="A1:${lastCol}${safeLastRow}"/>
@@ -431,7 +433,7 @@ function wrapWorksheetXml(options: {
   <sheetData>
     ${rowsXml.join('\n    ')}
   </sheetData>${autoFilterXml}${cfXml}
-  <pageMargins left="0.5" right="0.5" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>${extLstXml}
+  <pageMargins left="0.5" right="0.5" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>${drawingXml}${extLstXml}
 </worksheet>`;
 }
 
@@ -462,12 +464,10 @@ interface ComputedAdminDataset {
   activeDailyTasks: ChallengeTask[];
   activeWeeklyTasks: ChallengeTask[];
   taskById: Map<string, ChallengeTask>;
-  userById: Map<string, YouthUser>;
   nonBonusSubmissions: TaskSubmission[];
   validSubmissions: TaskSubmission[];
   approvedNonBonus: TaskSubmission[];
   pendingNonBonus: TaskSubmission[];
-  rejectedNonBonus: TaskSubmission[];
   dailyDoneByUserToday: Map<string, Set<string>>;
   weeklyDoneByUserCurrent: Map<string, Set<string>>;
   dailyTrendRows: Array<{
@@ -504,16 +504,13 @@ interface ComputedAdminDataset {
     allTimePending: number;
     allTimeRejected: number;
   }>;
-  lateYouthRows: Array<{
-    user: YouthUser;
-    doneDaily: number;
-    missingDaily: number;
-    missingDailyTitles: string;
-    doneWeekly: number;
-    missingWeekly: number;
-    missingWeeklyTitles: string;
-    statusLabel: string;
-    statusStyle: number;
+  fullFastDailyRows: Array<{
+    iso: string;
+    label: string;
+    participationPct: number;
+    completionPct: number;
+    activeYouth: number;
+    completedTasks: number;
   }>;
 }
 
@@ -534,15 +531,12 @@ function computeAdminDataset(input: AdminExcelReportInput): ComputedAdminDataset
 
   const taskById = new Map<string, ChallengeTask>();
   tasks.forEach((t) => taskById.set(t.id, t));
-  const userById = new Map<string, YouthUser>();
-  users.forEach((u) => userById.set(u.id, u));
 
   const nonBonusSubmissions = submissions.filter(
     (s) => !(s.periodKey || '').startsWith('BONUS_')
   );
   const approvedNonBonus = nonBonusSubmissions.filter((s) => s.status === 'approved');
   const pendingNonBonus = nonBonusSubmissions.filter((s) => s.status === 'pending');
-  const rejectedNonBonus = nonBonusSubmissions.filter((s) => s.status === 'rejected');
   const validSubmissions = nonBonusSubmissions.filter(
     (s) => s.status === 'approved' || s.status === 'pending'
   );
@@ -793,48 +787,41 @@ function computeAdminDataset(input: AdminExcelReportInput): ComputedAdminDataset
     };
   });
 
-  // 4) Late Youth Follow-up Sheet
-  const lateYouthRows = [...users]
-    .sort((a, b) => a.fullName.localeCompare(b.fullName, 'ar'))
-    .map((user) => {
-      const doneDailySet = dailyDoneByUserToday.get(user.id) ?? new Set<string>();
-      const doneWeeklySet = weeklyDoneByUserCurrent.get(user.id) ?? new Set<string>();
+  // 4) Full Fast Daily Progress (30 Nov 2026 -> 5 Jan 2027, all 37 days)
+  const fullFastDailyRows: ComputedAdminDataset['fullFastDailyRows'] = [];
+  for (let dayOffset = 0; dayOffset < FastCalendar.FAST_DAYS_COUNT; dayOffset += 1) {
+    const d = addDaysToFastDate(FastCalendar.START_DATE, dayOffset);
+    const iso = toIsoString(d);
+    const validPairs = new Set<string>();
+    const activeYouthSet = new Set<string>();
 
-      const missingDailyList = activeDailyTasks.filter((t) => !doneDailySet.has(t.id));
-      const missingWeeklyList = activeWeeklyTasks.filter((t) => !doneWeeklySet.has(t.id));
-
-      const missingDaily = missingDailyList.length;
-      const missingWeekly = missingWeeklyList.length;
-
-      let statusLabel = 'ملتزم بالكامل ✓';
-      let statusStyle = 6;
-      if (missingDaily > 0 && missingWeekly > 0) {
-        statusLabel = 'متأخر يومي + أسبوعي';
-        statusStyle = 9;
-      } else if (missingDaily > 0) {
-        statusLabel = 'متأخر يومي';
-        statusStyle = 8;
-      } else if (missingWeekly > 0) {
-        statusLabel = 'متأخر أسبوعي';
-        statusStyle = 8;
+    validSubmissions.forEach((s) => {
+      if (inferFrequency(s, taskById) !== 'daily') return;
+      const sIso = extractSubmissionIsoDate(s);
+      if (sIso === iso || s.periodKey === iso || s.periodKey === `TRIAL_${iso}`) {
+        validPairs.add(`${s.userId}::${s.taskId}`);
+        activeYouthSet.add(s.userId);
       }
-
-      return {
-        user,
-        doneDaily: doneDailySet.size,
-        missingDaily,
-        missingDailyTitles:
-          missingDailyList.length > 0 ? missingDailyList.map((t) => t.title).join('، ') : 'لا يوجد ✓',
-        doneWeekly: doneWeeklySet.size,
-        missingWeekly,
-        missingWeeklyTitles:
-          missingWeeklyList.length > 0
-            ? missingWeeklyList.map((t) => t.title).join('، ')
-            : 'لا يوجد ✓',
-        statusLabel,
-        statusStyle,
-      };
     });
+
+    const completionPct = Math.min(
+      100,
+      Math.round((validPairs.size / (safeUsersCount * safeDailyCount)) * 100)
+    );
+    const participationPct = Math.min(
+      100,
+      Math.round((activeYouthSet.size / safeUsersCount) * 100)
+    );
+
+    fullFastDailyRows.push({
+      iso,
+      label: toShortArabicLabel(d),
+      participationPct,
+      completionPct,
+      activeYouth: activeYouthSet.size,
+      completedTasks: validPairs.size,
+    });
+  }
 
   return {
     today,
@@ -848,18 +835,16 @@ function computeAdminDataset(input: AdminExcelReportInput): ComputedAdminDataset
     activeDailyTasks,
     activeWeeklyTasks,
     taskById,
-    userById,
     nonBonusSubmissions,
     validSubmissions,
     approvedNonBonus,
     pendingNonBonus,
-    rejectedNonBonus,
     dailyDoneByUserToday,
     weeklyDoneByUserCurrent,
     dailyTrendRows,
     weeklyTrendRows,
     perTaskRows,
-    lateYouthRows,
+    fullFastDailyRows,
   };
 }
 
@@ -915,12 +900,10 @@ function buildSummarySheetXml(
   const avgPointsPerYouth =
     users.length > 0 ? Math.round(totalApprovedPointsAll / users.length) : 0;
   const topLeader = leaderboard[0];
-  const lateDailyCount = ds.lateYouthRows.filter((row) => row.missingDaily > 0).length;
-  const lateWeeklyCount = ds.lateYouthRows.filter((row) => row.missingWeekly > 0).length;
 
   // Section 1: Report Overview
-  pushBanner('تقرير لوحة تحكم خدام تحدي «طريق المزود» — صوم الميلاد المجيد');
-  pushColHeaders('البيان', 'القيمة', 'تفاصيل إضافية', 'حالة النظام');
+  pushBanner('تقرير تقييم تحدي «طريق المزود» — صوم الميلاد المجيد');
+  pushColHeaders('البيان', 'القيمة', 'تفاصيل', 'الحالة');
 
   const metaRows: Array<[string, string, string, string, number]> = [
     [
@@ -931,7 +914,7 @@ function buildSummarySheetXml(
       ds.isTrialNow ? 8 : 6,
     ],
     [
-      'اليوم الحالي في التحدي',
+      'التقدم في الصوم',
       ds.isTrialNow
         ? 'قبل البداية (تجريبي)'
         : `اليوم ${FastCalendar.currentFastDayIndex(ds.today)} من ${FastCalendar.FAST_DAYS_COUNT}`,
@@ -940,22 +923,11 @@ function buildSummarySheetXml(
       6,
     ],
     [
-      'المسابقة الأسبوعية المفعلة',
+      'المسابقة الأسبوعية النشطة',
       sanitizeUserText(appConfig?.weeklyQuizTitle || `الأسبوع ${ds.currentWeek}`),
-      `الأسابيع المفتوحة: ${(appConfig?.enabledQuizWeeks || [ds.currentWeek]).join('، ')}`,
       `المهام المفعّلة: ${ds.activeTasks.length}`,
+      `${ds.activeDailyTasks.length} يومية • ${ds.activeWeeklyTasks.length} أسبوعية`,
       2,
-    ],
-    [
-      'آخر تذكير أُرسل من الأدمن',
-      appConfig?.adminReminder
-        ? formatTimestampArabic(appConfig.adminReminder.sentAt)
-        : 'لم يُرسل تذكير بعد',
-      appConfig?.adminReminder
-        ? `أُرسل إلى ${appConfig.adminReminder.targetUserIds.length} شاب`
-        : '-',
-      appConfig?.adminReminder ? sanitizeUserText(appConfig.adminReminder.title) : '-',
-      7,
     ],
   ];
 
@@ -975,8 +947,8 @@ function buildSummarySheetXml(
   pushBlank();
 
   // Section 2: Main KPI Indicators
-  pushBanner('المؤشرات الرئيسية لصفحة الإدارة (KPIs)');
-  pushColHeaders('المؤشر', 'العدد / القيمة', 'النسبة المئوية', 'ملاحظات وتفاصيل');
+  pushBanner('المؤشرات الرئيسية للتقييم');
+  pushColHeaders('المؤشر', 'العدد / القيمة', 'النسبة المئوية', 'ملاحظات مختصرة');
 
   const kpiRows: Array<{
     label: string;
@@ -988,7 +960,7 @@ function buildSummarySheetXml(
     {
       label: 'إجمالي الشباب المسجلين',
       valueNum: users.length,
-      note: `منهم ${users.filter((u) => (u.phone || '').trim().length >= 8).length} لديهم رقم هاتف مسجل`,
+      note: 'إجمالي المشتركين في التحدي',
     },
     {
       label: 'الشباب المتفاعلون (منذ البداية)',
@@ -1000,59 +972,40 @@ function buildSummarySheetXml(
       label: 'الالتزام اليومي (اليوم)',
       valueNum: todayRow?.completedAllValid ?? 0,
       pct: todayRow?.allValidPct ?? 0,
-      note: `تفاعل ${todayRow?.activeYouth ?? 0} من ${users.length} شاب اليوم (المعتمد فقط: ${todayRow?.approvedPct ?? 0}%)`,
+      note: `تفاعل ${todayRow?.activeYouth ?? 0} من ${users.length} شاب اليوم`,
     },
     {
-      label: ds.isTrialNow ? 'الالتزام الأسبوعي (تجريبي)' : `الالتزام الأسبوعي (الأسبوع ${ds.currentWeek})`,
+      label: ds.isTrialNow
+        ? 'الالتزام الأسبوعي (تجريبي)'
+        : `الالتزام الأسبوعي (الأسبوع ${ds.currentWeek})`,
       valueNum: currentWeekRow?.weeklyCompleted ?? 0,
       pct: currentWeekRow?.weeklyAllPct ?? 0,
-      note: `من ${ds.activeWeeklyTasks.length} مهام أسبوعية مفعّلة (المعتمد فقط: ${currentWeekRow?.weeklyApprovedPct ?? 0}%)`,
+      note: `من إجمالي ${ds.activeWeeklyTasks.length} مهام أسبوعية مفعّلة`,
     },
     {
-      label: 'المهام المعتمدة (مقبولة)',
+      label: 'إجمالي المهام المعتمدة',
       valueNum: ds.approvedNonBonus.length,
       pct:
         ds.nonBonusSubmissions.length > 0
           ? Math.round((ds.approvedNonBonus.length / ds.nonBonusSubmissions.length) * 100)
           : 0,
-      note: 'من إجمالي طلبات المهام المرسلة',
+      note:
+        ds.pendingNonBonus.length > 0
+          ? `قيد المراجعة حالياً: ${ds.pendingNonBonus.length} مشاركة`
+          : 'كل المشاركات تمت مراجعتها',
     },
     {
-      label: 'طلبات الاعتماد المعلقة حالياً',
-      valueNum: ds.pendingNonBonus.length,
-      pct:
-        ds.nonBonusSubmissions.length > 0
-          ? Math.round((ds.pendingNonBonus.length / ds.nonBonusSubmissions.length) * 100)
-          : 0,
-      note: 'بانتظار مراجعة واعتماد خدام التحدي',
-    },
-    {
-      label: 'المهام المرفوضة',
-      valueNum: ds.rejectedNonBonus.length,
-      pct:
-        ds.nonBonusSubmissions.length > 0
-          ? Math.round((ds.rejectedNonBonus.length / ds.nonBonusSubmissions.length) * 100)
-          : 0,
-      note: 'مشاركات تم رفضها من الإدارة',
-    },
-    {
-      label: 'إجمالي النقاط المعتمدة لجميع الشباب',
+      label: 'إجمالي النقاط المعتمدة',
       valueNum: totalApprovedPointsAll,
-      note: `متوسط ${avgPointsPerYouth} نقطة لكل شاب • منها ${totalBonusPointsAll} نقطة بونص يدوي`,
+      note: `متوسط ${avgPointsPerYouth} نقطة لكل شاب • بونص يدوي: ${totalBonusPointsAll}`,
     },
     {
       label: 'المؤهلون لجوائز عيد الميلاد',
       valueNum: prizeEligibleCount,
       pct: Math.min(100, Math.round((prizeEligibleCount / safeUsersCount) * 100)),
       note: topLeader
-        ? `المركز الأول حالياً: ${sanitizeUserText(topLeader.user.fullName)} (${topLeader.totalApprovedPoints} نقطة)`
+        ? `المركز الأول حالياً: ${sanitizeUserText(topLeader.user.fullName)}${topLeader.isTied && (topLeader.tiedCount ?? 1) > 1 ? ` (+${(topLeader.tiedCount ?? 1) - 1} مكرر)` : ''} (${topLeader.totalApprovedPoints} نقطة)`
         : 'أفضل 10 مراكز برصيد نقاط أكبر من صفر',
-    },
-    {
-      label: 'الشباب المتأخرون عن مهام اليوم',
-      valueNum: lateDailyCount,
-      pct: Math.min(100, Math.round((lateDailyCount / safeUsersCount) * 100)),
-      note: `المتأخرون عن مهام الأسبوع الحالي: ${lateWeeklyCount} شاب`,
     },
   ];
 
@@ -1076,14 +1029,14 @@ function buildSummarySheetXml(
       pctCellXml,
       strCell(`D${r}`, textRight, row.note),
     ].join('');
-    rowsXml.push(`<row r="${r}" ht="25" customHeight="1">${cells}</row>`);
+    rowsXml.push(`<row r="${r}" ht="26" customHeight="1">${cells}</row>`);
     r += 1;
   });
 
   pushBlank();
 
-  // Section 3: Frequency Distribution (Analytics Chart 4)
-  pushBanner('توزيع الممارسات الروحية حسب التكرار (المعتمد + قيد المراجعة)');
+  // Section 3: Frequency Distribution
+  pushBanner('توزيع الممارسات الروحية حسب التكرار');
   pushColHeaders('نوع المهمة', 'عدد المشاركات', 'النسبة من الإجمالي', 'النقاط المعتمدة');
 
   const freqBuckets: Array<{ key: TaskFrequency; count: number; approvedPoints: number }> = [
@@ -1115,7 +1068,7 @@ function buildSummarySheetXml(
 
   return wrapWorksheetXml({
     rowsXml,
-    colWidths: [34, 24, 22, 46],
+    colWidths: [34, 24, 22, 44],
     totalRows: r - 1,
     tabSelected: true,
     freezeTopRow: false,
@@ -1128,30 +1081,17 @@ function buildLeaderboardSheetXml(
   input: AdminExcelReportInput,
   ds: ComputedAdminDataset
 ): string {
-  const { leaderboard, submissions } = input;
+  const { leaderboard } = input;
   const headers = [
     'الترتيب',
     'الاسم بالكامل',
-    'رقم الهاتف',
     'إجمالي النقاط المعتمدة',
-    'نقاط المهام المعتمدة',
-    'نقاط البونص اليدوية',
-    'نقاط قيد المراجعة',
+    'نقاط البونص',
     'المهام المعتمدة',
-    'المهام المعلقة',
-    'المهام المرفوضة',
     'التزام اليوم %',
     'التزام الأسبوع %',
-    'حالة المتابعة اليوم',
     'الأهلية للجائزة',
   ];
-
-  const rejectedByUser = new Map<string, number>();
-  submissions.forEach((s) => {
-    if (s.status === 'rejected' && !(s.periodKey || '').startsWith('BONUS_')) {
-      rejectedByUser.set(s.userId, (rejectedByUser.get(s.userId) ?? 0) + 1);
-    }
-  });
 
   const rowsXml: string[] = [buildHeaderRow(headers)];
   const totalDaily = Math.max(ds.activeDailyTasks.length, 1);
@@ -1163,7 +1103,6 @@ function buildLeaderboardSheetXml(
     leaderboard.forEach((item, idx) => {
       const rowNum = idx + 2;
       const isOdd = idx % 2 === 0;
-      const textStyle = isOdd ? 2 : 4;
       const textRight = isOdd ? 14 : 15;
       const numStyle = isOdd ? 3 : 5;
       const pctStyle = isOdd ? 11 : 12;
@@ -1172,17 +1111,6 @@ function buildLeaderboardSheetXml(
       const doneWeekly = ds.weeklyDoneByUserCurrent.get(item.user.id)?.size ?? 0;
       const dailyPct = Math.min(100, Math.round((doneDaily / totalDaily) * 100));
       const weeklyPct = Math.min(100, Math.round((doneWeekly / totalWeekly) * 100));
-      const missingDaily = Math.max(ds.activeDailyTasks.length - doneDaily, 0);
-
-      let todayFollowUp = 'مكتمل اليوم ✓';
-      let todayFollowStyle = 6;
-      if (doneDaily === 0 && ds.activeDailyTasks.length > 0) {
-        todayFollowUp = 'لم يرسل اليوم';
-        todayFollowStyle = 9;
-      } else if (missingDaily > 0) {
-        todayFollowUp = `ناقص ${missingDaily} مهام`;
-        todayFollowStyle = 8;
-      }
 
       const isEligible =
         item.rank >= 1 &&
@@ -1191,35 +1119,33 @@ function buildLeaderboardSheetXml(
       const prizeLabel = isEligible ? 'مؤهل للجائزة' : 'مشارك';
       const prizeStyle = isEligible ? 6 : 7;
 
+      const rankCell = item.isTied
+        ? strCell(`A${rowNum}`, isOdd ? 2 : 4, `${item.rank} مكرر`)
+        : numCell(`A${rowNum}`, numStyle, item.rank);
+
       const cells = [
-        numCell(`A${rowNum}`, numStyle, item.rank),
+        rankCell,
         strCell(`B${rowNum}`, textRight, sanitizeUserText(item.user.fullName)),
-        strCell(`C${rowNum}`, textStyle, sanitizeUserText(item.user.phone)),
-        numCell(`D${rowNum}`, numStyle, item.totalApprovedPoints),
-        numCell(`E${rowNum}`, numStyle, item.approvedTaskPoints),
-        numCell(`F${rowNum}`, numStyle, item.user.bonusPoints),
-        numCell(`G${rowNum}`, numStyle, item.pendingPoints),
-        numCell(`H${rowNum}`, numStyle, item.approvedTasksCount),
-        numCell(`I${rowNum}`, numStyle, item.pendingTasksCount),
-        numCell(`J${rowNum}`, numStyle, rejectedByUser.get(item.user.id) ?? 0),
-        pctCell(`K${rowNum}`, pctStyle, dailyPct),
-        pctCell(`L${rowNum}`, pctStyle, weeklyPct),
-        strCell(`M${rowNum}`, todayFollowStyle, todayFollowUp),
-        strCell(`N${rowNum}`, prizeStyle, prizeLabel),
+        numCell(`C${rowNum}`, numStyle, item.totalApprovedPoints),
+        numCell(`D${rowNum}`, numStyle, item.user.bonusPoints),
+        numCell(`E${rowNum}`, numStyle, item.approvedTasksCount),
+        pctCell(`F${rowNum}`, pctStyle, dailyPct),
+        pctCell(`G${rowNum}`, pctStyle, weeklyPct),
+        strCell(`H${rowNum}`, prizeStyle, prizeLabel),
       ].join('');
 
-      rowsXml.push(`<row r="${rowNum}" ht="24" customHeight="1">${cells}</row>`);
+      rowsXml.push(`<row r="${rowNum}" ht="25" customHeight="1">${cells}</row>`);
     });
   }
 
   return wrapWorksheetXml({
     rowsXml,
-    colWidths: [10, 26, 18, 22, 20, 18, 18, 16, 15, 15, 16, 16, 18, 17],
+    colWidths: [14, 28, 22, 16, 17, 16, 17, 18],
     totalRows: Math.max(leaderboard.length + 1, 2),
     dataBar:
       leaderboard.length > 0
         ? {
-            colLetter: 'D',
+            colLetter: 'C',
             startRow: 2,
             endRow: leaderboard.length + 1,
             guid: 'A1B2C3D4-5678-4A9B-8C7D-202611300002',
@@ -1229,80 +1155,15 @@ function buildLeaderboardSheetXml(
   });
 }
 
-/* ==================== Sheet 3: طلبات الاعتماد المعلقة ==================== */
-function buildPendingApprovalsSheetXml(ds: ComputedAdminDataset): string {
-  const headers = [
-    '#',
-    'اسم الشاب',
-    'رقم الهاتف',
-    'المهمة الروحية',
-    'التكرار',
-    'النقاط',
-    'الفترة',
-    'تاريخ الإرسال',
-    'وقت الإرسال',
-    'ملاحظة الشاب',
-    'إجمالي المعلق للشاب',
-  ];
-
-  const pendingSorted = [...ds.pendingNonBonus].sort((a, b) => b.submittedAt - a.submittedAt);
-  const pendingCountByUser = new Map<string, number>();
-  pendingSorted.forEach((s) => {
-    pendingCountByUser.set(s.userId, (pendingCountByUser.get(s.userId) ?? 0) + 1);
-  });
-
-  const rowsXml: string[] = [buildHeaderRow(headers)];
-  if (pendingSorted.length === 0) {
-    rowsXml.push(
-      buildEmptyNoticeRow(headers.length, 'لا توجد طلبات اعتماد معلقة حالياً — كل المشاركات تمت مراجعتها ✓')
-    );
-  } else {
-    pendingSorted.forEach((sub, idx) => {
-      const rowNum = idx + 2;
-      const isOdd = idx % 2 === 0;
-      const textStyle = isOdd ? 2 : 4;
-      const textRight = isOdd ? 14 : 15;
-      const numStyle = isOdd ? 3 : 5;
-      const user = ds.userById.get(sub.userId);
-      const freq = inferFrequency(sub, ds.taskById);
-
-      const cells = [
-        numCell(`A${rowNum}`, numStyle, idx + 1),
-        strCell(`B${rowNum}`, textRight, sanitizeUserText(user?.fullName || sub.userName)),
-        strCell(`C${rowNum}`, textStyle, sanitizeUserText(user?.phone || '')),
-        strCell(`D${rowNum}`, textRight, sanitizeUserText(sub.taskTitle)),
-        strCell(`E${rowNum}`, textStyle, FREQUENCY_LABELS[freq]),
-        numCell(`F${rowNum}`, numStyle, sub.points),
-        strCell(`G${rowNum}`, textStyle, sanitizeUserText(sub.periodKey)),
-        strCell(`H${rowNum}`, textStyle, sanitizeUserText(extractSubmissionIsoDate(sub))),
-        strCell(`I${rowNum}`, textStyle, formatTimestampArabic(sub.submittedAt)),
-        strCell(`J${rowNum}`, textRight, sanitizeUserText(sub.note)),
-        numCell(`K${rowNum}`, 8, pendingCountByUser.get(sub.userId) ?? 1),
-      ].join('');
-      rowsXml.push(`<row r="${rowNum}" ht="24" customHeight="1">${cells}</row>`);
-    });
-  }
-
-  return wrapWorksheetXml({
-    rowsXml,
-    colWidths: [8, 25, 18, 30, 15, 12, 16, 15, 22, 28, 18],
-    totalRows: Math.max(pendingSorted.length + 1, 2),
-  });
-}
-
-/* ==================== Sheet 4: تطور الالتزام اليومي ==================== */
+/* ==================== Sheet 3: تطور الالتزام اليومي ==================== */
 function buildDailyTrendSheetXml(ds: ComputedAdminDataset): string {
   const headers = [
     'التاريخ',
     'اليوم',
-    'الالتزام اليومي (الكل) %',
-    'الالتزام اليومي (المعتمد) %',
-    'مشاركة الشباب %',
+    'نسبة الالتزام اليومي %',
+    'نسبة تفاعل الشباب %',
     'الشباب المتفاعلون',
-    'الشباب غير المتفاعلين',
-    'المهام المنجزة (الكل)',
-    'المهام المعتمدة',
-    'المهام المعلقة',
+    'المهام المنجزة',
   ];
 
   const rowsXml: string[] = [buildHeaderRow(headers)];
@@ -1317,20 +1178,16 @@ function buildDailyTrendSheetXml(ds: ComputedAdminDataset): string {
       strCell(`A${rowNum}`, textStyle, row.iso),
       strCell(`B${rowNum}`, textStyle, row.label),
       pctCell(`C${rowNum}`, pctStyle, row.allValidPct),
-      pctCell(`D${rowNum}`, pctStyle, row.approvedPct),
-      pctCell(`E${rowNum}`, pctStyle, row.userParticipationPct),
-      numCell(`F${rowNum}`, numStyle, row.activeYouth),
-      numCell(`G${rowNum}`, numStyle, row.inactiveYouth),
-      numCell(`H${rowNum}`, numStyle, row.completedAllValid),
-      numCell(`I${rowNum}`, numStyle, row.completedApproved),
-      numCell(`J${rowNum}`, numStyle, row.completedPending),
+      pctCell(`D${rowNum}`, pctStyle, row.userParticipationPct),
+      numCell(`E${rowNum}`, numStyle, row.activeYouth),
+      numCell(`F${rowNum}`, numStyle, row.completedAllValid),
     ].join('');
-    rowsXml.push(`<row r="${rowNum}" ht="24" customHeight="1">${cells}</row>`);
+    rowsXml.push(`<row r="${rowNum}" ht="25" customHeight="1">${cells}</row>`);
   });
 
   return wrapWorksheetXml({
     rowsXml,
-    colWidths: [15, 16, 22, 23, 18, 18, 20, 20, 17, 16],
+    colWidths: [16, 18, 24, 22, 20, 18],
     totalRows: Math.max(ds.dailyTrendRows.length + 1, 2),
     dataBar:
       ds.dailyTrendRows.length > 0
@@ -1338,25 +1195,22 @@ function buildDailyTrendSheetXml(ds: ComputedAdminDataset): string {
             colLetter: 'C',
             startRow: 2,
             endRow: ds.dailyTrendRows.length + 1,
-            guid: 'A1B2C3D4-5678-4A9B-8C7D-202611300004',
+            guid: 'A1B2C3D4-5678-4A9B-8C7D-202611300003',
             colorArgb: 'FF1E7A4D',
           }
         : null,
   });
 }
 
-/* ==================== Sheet 5: مقارنة الأسابيع ==================== */
+/* ==================== Sheet 4: مقارنة الأسابيع ==================== */
 function buildWeeklyTrendSheetXml(ds: ComputedAdminDataset): string {
   const headers = [
     'الأسبوع',
-    'المهام الأسبوعية (الكل) %',
-    'المهام الأسبوعية (المعتمد) %',
+    'التزام المهام الأسبوعية %',
     'متوسط الالتزام اليومي %',
-    'المهام الأسبوعية المنجزة',
-    'المهام اليومية المنجزة',
-    'الشباب المتفاعلون',
     'نسبة تفاعل الشباب %',
-    'النقاط المعتمدة بالأسبوع',
+    'الشباب المتفاعلون',
+    'النقاط المعتمدة',
   ];
 
   const rowsXml: string[] = [buildHeaderRow(headers)];
@@ -1370,20 +1224,17 @@ function buildWeeklyTrendSheetXml(ds: ComputedAdminDataset): string {
     const cells = [
       strCell(`A${rowNum}`, textStyle, row.label),
       pctCell(`B${rowNum}`, pctStyle, row.weeklyAllPct),
-      pctCell(`C${rowNum}`, pctStyle, row.weeklyApprovedPct),
-      pctCell(`D${rowNum}`, pctStyle, row.dailyAvgPct),
-      numCell(`E${rowNum}`, numStyle, row.weeklyCompleted),
-      numCell(`F${rowNum}`, numStyle, row.dailyCompleted),
-      numCell(`G${rowNum}`, numStyle, row.activeYouth),
-      pctCell(`H${rowNum}`, pctStyle, row.activeYouthPct),
-      numCell(`I${rowNum}`, numStyle, row.approvedPointsInWeek),
+      pctCell(`C${rowNum}`, pctStyle, row.dailyAvgPct),
+      pctCell(`D${rowNum}`, pctStyle, row.activeYouthPct),
+      numCell(`E${rowNum}`, numStyle, row.activeYouth),
+      numCell(`F${rowNum}`, numStyle, row.approvedPointsInWeek),
     ].join('');
-    rowsXml.push(`<row r="${rowNum}" ht="24" customHeight="1">${cells}</row>`);
+    rowsXml.push(`<row r="${rowNum}" ht="25" customHeight="1">${cells}</row>`);
   });
 
   return wrapWorksheetXml({
     rowsXml,
-    colWidths: [18, 24, 24, 22, 22, 20, 18, 20, 22],
+    colWidths: [20, 25, 24, 22, 20, 20],
     totalRows: Math.max(ds.weeklyTrendRows.length + 1, 2),
     dataBar:
       ds.weeklyTrendRows.length > 0
@@ -1391,29 +1242,23 @@ function buildWeeklyTrendSheetXml(ds: ComputedAdminDataset): string {
             colLetter: 'B',
             startRow: 2,
             endRow: ds.weeklyTrendRows.length + 1,
-            guid: 'A1B2C3D4-5678-4A9B-8C7D-202611300005',
+            guid: 'A1B2C3D4-5678-4A9B-8C7D-202611300004',
             colorArgb: 'FFC89D4C',
           }
         : null,
   });
 }
 
-/* ==================== Sheet 6: الالتزام بكل مهمة ==================== */
+/* ==================== Sheet 5: الالتزام بكل مهمة ==================== */
 function buildTasksAnalyticsSheetXml(ds: ComputedAdminDataset): string {
   const headers = [
-    'الترتيب',
     'اسم المهمة الروحية',
     'التكرار',
     'النقاط',
     'الحالة',
-    'التزام الفترة الحالية (الكل) %',
-    'التزام الفترة الحالية (المعتمد) %',
+    'نسبة الالتزام الحالية %',
     'الملتزمون حالياً',
-    'المتأخرون حالياً',
-    'إجمالي المعتمد (منذ البداية)',
-    'إجمالي المعلق',
-    'إجمالي المرفوض',
-    'وصف المهمة',
+    'إجمالي المرات المعتمدة',
   ];
 
   const rowsXml: string[] = [buildHeaderRow(headers)];
@@ -1429,19 +1274,13 @@ function buildTasksAnalyticsSheetXml(ds: ComputedAdminDataset): string {
       const pctStyle = isOdd ? 11 : 12;
 
       const cells = [
-        numCell(`A${rowNum}`, numStyle, row.task.sortOrder),
-        strCell(`B${rowNum}`, textRight, sanitizeUserText(row.task.title)),
-        strCell(`C${rowNum}`, textStyle, FREQUENCY_LABELS[row.task.frequency]),
-        numCell(`D${rowNum}`, numStyle, row.task.points),
-        strCell(`E${rowNum}`, row.task.isActive ? 6 : 7, row.task.isActive ? 'مفعّلة' : 'موقوفة'),
-        pctCell(`F${rowNum}`, pctStyle, row.currentPeriodAllPct),
-        pctCell(`G${rowNum}`, pctStyle, row.currentPeriodApprovedPct),
-        numCell(`H${rowNum}`, numStyle, row.committedCurrentCount),
-        numCell(`I${rowNum}`, numStyle, row.lateCurrentCount),
-        numCell(`J${rowNum}`, numStyle, row.allTimeApproved),
-        numCell(`K${rowNum}`, numStyle, row.allTimePending),
-        numCell(`L${rowNum}`, numStyle, row.allTimeRejected),
-        strCell(`M${rowNum}`, textRight, sanitizeUserText(row.task.description)),
+        strCell(`A${rowNum}`, textRight, sanitizeUserText(row.task.title)),
+        strCell(`B${rowNum}`, textStyle, FREQUENCY_LABELS[row.task.frequency]),
+        numCell(`C${rowNum}`, numStyle, row.task.points),
+        strCell(`D${rowNum}`, row.task.isActive ? 6 : 7, row.task.isActive ? 'مفعّلة' : 'موقوفة'),
+        pctCell(`E${rowNum}`, pctStyle, row.currentPeriodAllPct),
+        numCell(`F${rowNum}`, numStyle, row.committedCurrentCount),
+        numCell(`G${rowNum}`, numStyle, row.allTimeApproved),
       ].join('');
       rowsXml.push(`<row r="${rowNum}" ht="26" customHeight="1">${cells}</row>`);
     });
@@ -1449,137 +1288,313 @@ function buildTasksAnalyticsSheetXml(ds: ComputedAdminDataset): string {
 
   return wrapWorksheetXml({
     rowsXml,
-    colWidths: [10, 30, 16, 11, 12, 24, 24, 16, 16, 22, 15, 15, 40],
+    colWidths: [34, 16, 12, 13, 24, 18, 22],
     totalRows: Math.max(ds.perTaskRows.length + 1, 2),
     dataBar:
       ds.perTaskRows.length > 0
         ? {
-            colLetter: 'F',
+            colLetter: 'E',
             startRow: 2,
             endRow: ds.perTaskRows.length + 1,
-            guid: 'A1B2C3D4-5678-4A9B-8C7D-202611300006',
+            guid: 'A1B2C3D4-5678-4A9B-8C7D-202611300005',
             colorArgb: 'FF13313D',
           }
         : null,
   });
 }
 
-/* ==================== Sheet 7: المتأخرون والتذكير ==================== */
-function buildLateYouthSheetXml(ds: ComputedAdminDataset): string {
-  const headers = [
-    'الاسم بالكامل',
-    'رقم الهاتف',
-    'المنجز اليوم',
-    'الناقص اليوم',
-    'المهام اليومية الناقصة',
-    'المنجز هذا الأسبوع',
-    'الناقص هذا الأسبوع',
-    'المهام الأسبوعية الناقصة',
-    'حالة المتابعة',
-  ];
+/* ==================== Sheet 6: الرسم البياني اليومي (30 نوفمبر - 5 يناير) ==================== */
+const FULL_FAST_CHART_SHEET_NAME = 'الرسم البياني اليومي';
 
-  const rowsXml: string[] = [buildHeaderRow(headers)];
-  if (ds.lateYouthRows.length === 0) {
-    rowsXml.push(buildEmptyNoticeRow(headers.length, 'لا يوجد مشتركين مسجلين بعد'));
-  } else {
-    ds.lateYouthRows.forEach((row, idx) => {
-      const rowNum = idx + 2;
-      const isOdd = idx % 2 === 0;
-      const textStyle = isOdd ? 2 : 4;
-      const textRight = isOdd ? 14 : 15;
-      const numStyle = isOdd ? 3 : 5;
-
-      const cells = [
-        strCell(`A${rowNum}`, textRight, sanitizeUserText(row.user.fullName)),
-        strCell(`B${rowNum}`, textStyle, sanitizeUserText(row.user.phone)),
-        numCell(`C${rowNum}`, numStyle, row.doneDaily),
-        numCell(`D${rowNum}`, row.missingDaily > 0 ? 9 : numStyle, row.missingDaily),
-        strCell(`E${rowNum}`, textRight, sanitizeUserText(row.missingDailyTitles)),
-        numCell(`F${rowNum}`, numStyle, row.doneWeekly),
-        numCell(`G${rowNum}`, row.missingWeekly > 0 ? 8 : numStyle, row.missingWeekly),
-        strCell(`H${rowNum}`, textRight, sanitizeUserText(row.missingWeeklyTitles)),
-        strCell(`I${rowNum}`, row.statusStyle, row.statusLabel),
-      ].join('');
-      rowsXml.push(`<row r="${rowNum}" ht="26" customHeight="1">${cells}</row>`);
-    });
-  }
-
-  return wrapWorksheetXml({
-    rowsXml,
-    colWidths: [26, 18, 14, 14, 38, 18, 18, 38, 22],
-    totalRows: Math.max(ds.lateYouthRows.length + 1, 2),
-  });
-}
-
-/* ==================== Sheet 8: سجل المشاركات الكامل ==================== */
-function buildAllSubmissionsSheetXml(
-  input: AdminExcelReportInput,
-  ds: ComputedAdminDataset
-): string {
+function buildFullFastChartSheetXml(ds: ComputedAdminDataset): string {
   const headers = [
     'التاريخ',
-    'وقت الإرسال',
-    'اسم الشاب',
-    'رقم الهاتف',
-    'المهمة / البيان',
-    'التصنيف',
-    'الفترة',
-    'النقاط',
-    'الحالة',
-    'ملاحظة الشاب',
-    'ملاحظة الخادم',
+    'اليوم',
+    'نسبة المشاركة %',
+    'نسبة الإنجاز %',
+    'الشباب المتفاعلون',
+    'المهام المنجزة',
   ];
 
-  const sorted = [...input.submissions].sort((a, b) => b.submittedAt - a.submittedAt);
   const rowsXml: string[] = [buildHeaderRow(headers)];
+  ds.fullFastDailyRows.forEach((row, idx) => {
+    const rowNum = idx + 2;
+    const isOdd = idx % 2 === 0;
+    const textStyle = isOdd ? 2 : 4;
+    const numStyle = isOdd ? 3 : 5;
+    const pctStyle = isOdd ? 11 : 12;
 
-  if (sorted.length === 0) {
-    rowsXml.push(buildEmptyNoticeRow(headers.length, 'لا توجد مشاركات مسجلة حتى الآن'));
-  } else {
-    sorted.forEach((sub, idx) => {
-      const rowNum = idx + 2;
-      const isOdd = idx % 2 === 0;
-      const textStyle = isOdd ? 2 : 4;
-      const textRight = isOdd ? 14 : 15;
-      const numStyle = isOdd ? 3 : 5;
-      const user = ds.userById.get(sub.userId);
-      const isBonus = (sub.periodKey || '').startsWith('BONUS_');
-      const freqLabel = isBonus ? 'بونص / خصم يدوي' : FREQUENCY_LABELS[inferFrequency(sub, ds.taskById)];
-      const statusStyle = sub.status === 'approved' ? 6 : sub.status === 'pending' ? 8 : 9;
-
-      const cells = [
-        strCell(`A${rowNum}`, textStyle, sanitizeUserText(extractSubmissionIsoDate(sub))),
-        strCell(`B${rowNum}`, textStyle, formatTimestampArabic(sub.submittedAt)),
-        strCell(`C${rowNum}`, textRight, sanitizeUserText(user?.fullName || sub.userName)),
-        strCell(`D${rowNum}`, textStyle, sanitizeUserText(user?.phone || '')),
-        strCell(`E${rowNum}`, textRight, sanitizeUserText(sub.taskTitle)),
-        strCell(`F${rowNum}`, textStyle, freqLabel),
-        strCell(`G${rowNum}`, textStyle, sanitizeUserText(sub.periodKey)),
-        numCell(`H${rowNum}`, numStyle, sub.points),
-        strCell(`I${rowNum}`, statusStyle, STATUS_LABELS[sub.status] ?? sub.status),
-        strCell(`J${rowNum}`, textRight, sanitizeUserText(sub.note)),
-        strCell(`K${rowNum}`, textRight, sanitizeUserText(sub.adminNote)),
-      ].join('');
-      rowsXml.push(`<row r="${rowNum}" ht="24" customHeight="1">${cells}</row>`);
-    });
-  }
+    const cells = [
+      strCell(`A${rowNum}`, textStyle, row.iso),
+      strCell(`B${rowNum}`, textStyle, row.label),
+      pctCell(`C${rowNum}`, pctStyle, row.participationPct),
+      pctCell(`D${rowNum}`, pctStyle, row.completionPct),
+      numCell(`E${rowNum}`, numStyle, row.activeYouth),
+      numCell(`F${rowNum}`, numStyle, row.completedTasks),
+    ].join('');
+    rowsXml.push(`<row r="${rowNum}" ht="24" customHeight="1">${cells}</row>`);
+  });
 
   return wrapWorksheetXml({
     rowsXml,
-    colWidths: [14, 22, 25, 18, 30, 17, 16, 11, 15, 28, 28],
-    totalRows: Math.max(sorted.length + 1, 2),
+    colWidths: [15, 16, 18, 17, 18, 16],
+    totalRows: Math.max(ds.fullFastDailyRows.length + 1, 2),
+    drawingRelId: 'rId1',
   });
 }
+
+function buildFullFastChartXml(ds: ComputedAdminDataset): string {
+  const rows = ds.fullFastDailyRows;
+  const count = rows.length;
+  const endRow = count + 1;
+  const escapedSheetRef = `'${escapeXml(FULL_FAST_CHART_SHEET_NAME)}'`;
+
+  const catPoints = rows
+    .map((row, i) => `            <c:pt idx="${i}"><c:v>${escapeXml(row.label)}</c:v></c:pt>`)
+    .join('\n');
+  const participationPoints = rows
+    .map((row, i) => {
+      const dec = Math.round(Math.max(0, Math.min(100, row.participationPct)) * 10) / 1000;
+      return `            <c:pt idx="${i}"><c:v>${dec}</c:v></c:pt>`;
+    })
+    .join('\n');
+  const completionPoints = rows
+    .map((row, i) => {
+      const dec = Math.round(Math.max(0, Math.min(100, row.completionPct)) * 10) / 1000;
+      return `            <c:pt idx="${i}"><c:v>${dec}</c:v></c:pt>`;
+    })
+    .join('\n');
+
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <c:date1904 val="0"/>
+  <c:lang val="ar-EG"/>
+  <c:roundedCorners val="0"/>
+  <c:chart>
+    <c:title>
+      <c:tx>
+        <c:rich>
+          <a:bodyPr/>
+          <a:lstStyle/>
+          <a:p>
+            <a:pPr>
+              <a:defRPr sz="1400" b="1">
+                <a:solidFill><a:srgbClr val="13313D"/></a:solidFill>
+              </a:defRPr>
+            </a:pPr>
+            <a:r>
+              <a:rPr lang="ar-EG" sz="1400" b="1">
+                <a:solidFill><a:srgbClr val="13313D"/></a:solidFill>
+              </a:rPr>
+              <a:t>تطور نسبة المشاركة والإنجاز يوم بيوم (30 نوفمبر – 5 يناير)</a:t>
+            </a:r>
+          </a:p>
+        </c:rich>
+      </c:tx>
+      <c:overlay val="0"/>
+    </c:title>
+    <c:autoTitleDeleted val="0"/>
+    <c:plotArea>
+      <c:layout/>
+      <c:lineChart>
+        <c:grouping val="standard"/>
+        <c:varyColors val="0"/>
+        <c:ser>
+          <c:idx val="0"/>
+          <c:order val="0"/>
+          <c:tx>
+            <c:strRef>
+              <c:f>${escapedSheetRef}!$C$1</c:f>
+              <c:strCache>
+                <c:ptCount val="1"/>
+                <c:pt idx="0"><c:v>نسبة المشاركة %</c:v></c:pt>
+              </c:strCache>
+            </c:strRef>
+          </c:tx>
+          <c:spPr>
+            <a:ln w="28575" cap="rnd">
+              <a:solidFill><a:srgbClr val="C9933B"/></a:solidFill>
+            </a:ln>
+          </c:spPr>
+          <c:marker>
+            <c:symbol val="circle"/>
+            <c:size val="5"/>
+            <c:spPr>
+              <a:solidFill><a:srgbClr val="C9933B"/></a:solidFill>
+              <a:ln><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:ln>
+            </c:spPr>
+          </c:marker>
+          <c:cat>
+            <c:strRef>
+              <c:f>${escapedSheetRef}!$B$2:$B$${endRow}</c:f>
+              <c:strCache>
+                <c:ptCount val="${count}"/>
+${catPoints}
+              </c:strCache>
+            </c:strRef>
+          </c:cat>
+          <c:val>
+            <c:numRef>
+              <c:f>${escapedSheetRef}!$C$2:$C$${endRow}</c:f>
+              <c:numCache>
+                <c:formatCode>0%</c:formatCode>
+                <c:ptCount val="${count}"/>
+${participationPoints}
+              </c:numCache>
+            </c:numRef>
+          </c:val>
+          <c:smooth val="1"/>
+        </c:ser>
+        <c:ser>
+          <c:idx val="1"/>
+          <c:order val="1"/>
+          <c:tx>
+            <c:strRef>
+              <c:f>${escapedSheetRef}!$D$1</c:f>
+              <c:strCache>
+                <c:ptCount val="1"/>
+                <c:pt idx="0"><c:v>نسبة الإنجاز %</c:v></c:pt>
+              </c:strCache>
+            </c:strRef>
+          </c:tx>
+          <c:spPr>
+            <a:ln w="31750" cap="rnd">
+              <a:solidFill><a:srgbClr val="13313D"/></a:solidFill>
+            </a:ln>
+          </c:spPr>
+          <c:marker>
+            <c:symbol val="circle"/>
+            <c:size val="5"/>
+            <c:spPr>
+              <a:solidFill><a:srgbClr val="13313D"/></a:solidFill>
+              <a:ln><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:ln>
+            </c:spPr>
+          </c:marker>
+          <c:cat>
+            <c:strRef>
+              <c:f>${escapedSheetRef}!$B$2:$B$${endRow}</c:f>
+              <c:strCache>
+                <c:ptCount val="${count}"/>
+${catPoints}
+              </c:strCache>
+            </c:strRef>
+          </c:cat>
+          <c:val>
+            <c:numRef>
+              <c:f>${escapedSheetRef}!$D$2:$D$${endRow}</c:f>
+              <c:numCache>
+                <c:formatCode>0%</c:formatCode>
+                <c:ptCount val="${count}"/>
+${completionPoints}
+              </c:numCache>
+            </c:numRef>
+          </c:val>
+          <c:smooth val="1"/>
+        </c:ser>
+        <c:marker val="1"/>
+        <c:smooth val="1"/>
+        <c:axId val="111111"/>
+        <c:axId val="222222"/>
+      </c:lineChart>
+      <c:catAx>
+        <c:axId val="111111"/>
+        <c:scaling><c:orientation val="minMax"/></c:scaling>
+        <c:delete val="0"/>
+        <c:axPos val="b"/>
+        <c:numFmt formatCode="General" sourceLinked="1"/>
+        <c:majorTickMark val="out"/>
+        <c:minorTickMark val="none"/>
+        <c:tickLblPos val="low"/>
+        <c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr>
+        <c:crossAx val="222222"/>
+        <c:crosses val="autoZero"/>
+        <c:auto val="1"/>
+        <c:lblAlgn val="ctr"/>
+        <c:lblOffset val="100"/>
+      </c:catAx>
+      <c:valAx>
+        <c:axId val="222222"/>
+        <c:scaling>
+          <c:orientation val="minMax"/>
+          <c:max val="1"/>
+          <c:min val="0"/>
+        </c:scaling>
+        <c:delete val="0"/>
+        <c:axPos val="l"/>
+        <c:majorGridlines>
+          <c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="E7DFCF"/></a:solidFill></a:ln></c:spPr>
+        </c:majorGridlines>
+        <c:numFmt formatCode="0%" sourceLinked="0"/>
+        <c:majorTickMark val="none"/>
+        <c:minorTickMark val="none"/>
+        <c:tickLblPos val="nextTo"/>
+        <c:spPr><a:ln><a:noFill/></a:ln></c:spPr>
+        <c:crossAx val="111111"/>
+        <c:crosses val="autoZero"/>
+        <c:crossBetween val="between"/>
+      </c:valAx>
+    </c:plotArea>
+    <c:legend>
+      <c:legendPos val="b"/>
+      <c:overlay val="0"/>
+    </c:legend>
+    <c:plotVisOnly val="1"/>
+    <c:dispBlanksAs val="zero"/>
+  </c:chart>
+</c:chartSpace>`;
+}
+
+const DRAWING_1_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <xdr:twoCellAnchor>
+    <xdr:from>
+      <xdr:col>7</xdr:col>
+      <xdr:colOff>0</xdr:colOff>
+      <xdr:row>1</xdr:row>
+      <xdr:rowOff>0</xdr:rowOff>
+    </xdr:from>
+    <xdr:to>
+      <xdr:col>20</xdr:col>
+      <xdr:colOff>0</xdr:colOff>
+      <xdr:row>24</xdr:row>
+      <xdr:rowOff>0</xdr:rowOff>
+    </xdr:to>
+    <xdr:graphicFrame macro="">
+      <xdr:nvGraphicFramePr>
+        <xdr:cNvPr id="2" name="Chart 1"/>
+        <xdr:cNvGraphicFramePr/>
+      </xdr:nvGraphicFramePr>
+      <xdr:xfrm>
+        <a:off x="0" y="0"/>
+        <a:ext cx="0" cy="0"/>
+      </xdr:xfrm>
+      <a:graphic>
+        <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">
+          <c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"/>
+        </a:graphicData>
+      </a:graphic>
+    </xdr:graphicFrame>
+    <xdr:clientData/>
+  </xdr:twoCellAnchor>
+</xdr:wsDr>`;
+
+const DRAWING_1_RELS_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/>
+</Relationships>`;
+
+const SHEET_6_RELS_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>
+</Relationships>`;
 
 const SHEET_NAMES = [
   'الملخص والمؤشرات',
   'لوحة الأبطال',
-  'طلبات الاعتماد المعلقة',
   'تطور الالتزام اليومي',
   'مقارنة الأسابيع',
   'الالتزام بكل مهمة',
-  'المتأخرون والتذكير',
-  'سجل المشاركات الكامل',
+  FULL_FAST_CHART_SHEET_NAME,
 ];
 
 function buildContentTypesXml(sheetCount: number): string {
@@ -1593,6 +1608,8 @@ function buildContentTypesXml(sheetCount: number): string {
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
 ${sheetOverrides}
   <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  <Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>
+  <Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>
 </Types>`;
 }
 
@@ -1635,12 +1652,10 @@ export const ExcelExporter = {
     const sheetXmls = [
       buildSummarySheetXml(input, ds),
       buildLeaderboardSheetXml(input, ds),
-      buildPendingApprovalsSheetXml(ds),
       buildDailyTrendSheetXml(ds),
       buildWeeklyTrendSheetXml(ds),
       buildTasksAnalyticsSheetXml(ds),
-      buildLateYouthSheetXml(ds),
-      buildAllSubmissionsSheetXml(input, ds),
+      buildFullFastChartSheetXml(ds),
     ];
 
     const entries: ZipEntry[] = [
@@ -1653,6 +1668,10 @@ export const ExcelExporter = {
         name: `xl/worksheets/sheet${idx + 1}.xml`,
         data: encoder.encode(xml),
       })),
+      { name: 'xl/worksheets/_rels/sheet6.xml.rels', data: encoder.encode(SHEET_6_RELS_XML) },
+      { name: 'xl/drawings/drawing1.xml', data: encoder.encode(DRAWING_1_XML) },
+      { name: 'xl/drawings/_rels/drawing1.xml.rels', data: encoder.encode(DRAWING_1_RELS_XML) },
+      { name: 'xl/charts/chart1.xml', data: encoder.encode(buildFullFastChartXml(ds)) },
     ];
 
     return buildZipBytes(entries);
@@ -1673,7 +1692,7 @@ export const ExcelExporter = {
     link.click();
     document.body.removeChild(link);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    return 'تم تنزيل التقرير الشامل للإدارة (8 صفحات Excel منسّقة) بنجاح ✅';
+    return 'تم تنزيل تقرير التقييم المختصر للإدارة (6 صفحات + رسم بياني يومي) بنجاح ✅';
   },
 
   // Backward-compatible wrapper

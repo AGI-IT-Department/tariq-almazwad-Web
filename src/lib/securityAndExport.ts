@@ -145,7 +145,7 @@ export const CsvExporter = {
           : 'مشارك';
       lines.push(
         [
-          String(item.rank),
+          sanitizeCsvCell(item.isTied ? `${item.rank} مكرر` : String(item.rank)),
           sanitizeCsvCell(item.user.fullName),
           sanitizeCsvCell(item.user.phone.trim() || '-'),
           String(item.totalApprovedPoints),

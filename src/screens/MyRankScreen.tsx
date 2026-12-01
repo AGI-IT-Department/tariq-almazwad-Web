@@ -98,6 +98,11 @@ export const MyRankScreen: React.FC<MyRankScreenProps> = ({
               <Trophy className="h-7 w-7" style={{ color: badgeHex }} />
             )}
             <span className="text-3xl font-extrabold leading-tight text-white">#{myRank}</span>
+            {rankEntry?.isTied && (
+              <span className="mt-0.5 rounded-full bg-gold-warm/30 px-2 py-0.5 text-[10px] font-extrabold text-gold-bright">
+                مكرر
+              </span>
+            )}
             <span className="text-[11px] text-white/75">من {totalCount} مشارك</span>
           </div>
         </div>

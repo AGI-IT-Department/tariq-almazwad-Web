@@ -86,7 +86,8 @@ interface AdminDashboardScreenProps {
     scope: AdminReminderScope,
     targetUserIds: string[],
     title: string,
-    message: string
+    message: string,
+    includeMissingTasks?: boolean
   ) => Promise<boolean>;
   onExportCsv: () => void;
   onChangeAdminPin: (currentPin: string, newPin: string) => Promise<boolean>;
@@ -1061,9 +1062,19 @@ const LeaderboardUsersTab: React.FC<{
                     #{entry.rank}
                   </div>
 
-                  <span className="min-w-0 flex-1 truncate text-sm font-bold text-ink-deep">
-                    {entry.user.fullName}
-                  </span>
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                    <span className="truncate text-sm font-bold text-ink-deep">
+                      {entry.user.fullName}
+                    </span>
+                    {entry.isTied && (
+                      <span
+                        data-testid={`tied_rank_badge_${entry.user.id}`}
+                        className="shrink-0 rounded-full border border-gold-warm/60 bg-gold-warm/15 px-2 py-0.5 text-[10px] font-extrabold text-midnight"
+                      >
+                        مكرر
+                      </span>
+                    )}
+                  </div>
 
                   <span className="shrink-0 rounded-lg bg-gold-warm/20 px-2.5 py-1 text-xs font-bold text-midnight">
                     {entry.totalApprovedPoints} نقطة
@@ -1120,7 +1131,7 @@ const LeaderboardUsersTab: React.FC<{
                             } else {
                               openWhatsAppChat(
                                 entry.user.phone,
-                                `سلام ونعمة يا ${entry.user.fullName} ✨\nربنا يبارك جهادك في تحدي طريق المزود (مركزك الحالي #${entry.rank} برصيد ${entry.totalApprovedPoints} نقطة) — اجتماع أبو سيفين للشباب الخريجين`
+                                `سلام ونعمة يا ${entry.user.fullName} ✨\nربنا يبارك جهادك في تحدي طريق المزود (مركزك الحالي #${entry.rank}${entry.isTied ? ' مكرر' : ''} برصيد ${entry.totalApprovedPoints} نقطة) — اجتماع أبو سيفين للشباب الخريجين`
                               );
                             }
                           }}
@@ -1549,12 +1560,12 @@ const ExportAndSetupTab: React.FC<{
     <div className="space-y-3.5">
       <div className="space-y-3 rounded-[20px] border border-gold-warm/60 bg-white p-4 shadow-xs">
         <h3 className="text-base font-bold text-midnight">
-          تصدير التقرير الشامل للوحة الإدارة 🎁
+          تصدير تقرير التقييم للإدارة 🎁
         </h3>
         <p className="text-xs leading-relaxed text-ink-muted">
           عدد المشاركين: {usersCount} • المهام المعتمدة: {approvedCount}.
           <br />
-          يُصدّر ملف Excel (.xlsx) منسّق بالألوان والفلاتر ومؤشرات التقدم يضم <strong>8 صفحات كاملة</strong>: الملخص والمؤشرات، لوحة الأبطال، طلبات الاعتماد المعلقة، تطور الالتزام اليومي، مقارنة الأسابيع، الالتزام بكل مهمة، المتأخرون والتذكير، وسجل المشاركات الكامل.
+          يُصدّر ملف Excel (.xlsx) مبسّط ومنسّق بالألوان ومؤشرات التقدم يضم <strong>6 صفحات واضحة للتقييم</strong>: الملخص والمؤشرات، لوحة الأبطال، تطور الالتزام اليومي، مقارنة الأسابيع، الالتزام بكل مهمة، وصفحة مستقلة للرسم البياني اليومي (30 نوفمبر – 5 يناير).
         </p>
         <button
           type="button"
@@ -1563,7 +1574,7 @@ const ExportAndSetupTab: React.FC<{
           className="flex h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-burgundy text-sm font-bold text-white shadow transition hover:opacity-95"
         >
           <Download className="h-5 w-5" />
-          <span>تصدير التقرير الشامل للإدارة (Excel — 8 صفحات)</span>
+          <span>تصدير تقرير التقييم للإدارة (Excel — 6 صفحات + رسم بياني)</span>
         </button>
       </div>
 

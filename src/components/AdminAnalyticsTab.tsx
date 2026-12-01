@@ -198,6 +198,80 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
     });
   }, [today, validSubmissions, taskById, safeUsersCount, safeDailyCount]);
 
+  // 1B) Full-Fast Daily Progress (30 Nov 2026 -> 5 Jan 2027, all 37 days)
+  const fullFastDailyData = useMemo(() => {
+    const start = FastCalendar.START_DATE;
+    const rows: Array<{
+      dayNum: number;
+      iso: string;
+      label: string;
+      shortLabel: string;
+      participationPct: number | null;
+      completionPct: number | null;
+      activeYouth: number;
+      completedTasks: number;
+      isFuture: boolean;
+    }> = [];
+
+    for (let offset = 0; offset < FastCalendar.FAST_DAYS_COUNT; offset += 1) {
+      const d = addDaysToFastDate(start, offset);
+      const iso = toIsoString(d);
+      const uniquePairs = new Set<string>();
+      const activeUsers = new Set<string>();
+
+      validSubmissions.forEach((s) => {
+        if (inferFrequency(s, taskById) !== 'daily') return;
+        const sIso = extractSubmissionIsoDate(s);
+        if (sIso === iso || s.periodKey === iso || s.periodKey === `TRIAL_${iso}`) {
+          uniquePairs.add(`${s.userId}::${s.taskId}`);
+          activeUsers.add(s.userId);
+        }
+      });
+
+      const isFuture = iso > todayIso && activeUsers.size === 0;
+      const participationPct = isFuture
+        ? null
+        : Math.min(100, Math.round((activeUsers.size / safeUsersCount) * 100));
+      const completionPct = isFuture
+        ? null
+        : Math.min(100, Math.round((uniquePairs.size / (safeUsersCount * safeDailyCount)) * 100));
+
+      rows.push({
+        dayNum: offset + 1,
+        iso,
+        label: toShortArabicLabel(d),
+        shortLabel: `${d.day}/${d.month}`,
+        participationPct,
+        completionPct,
+        activeYouth: activeUsers.size,
+        completedTasks: uniquePairs.size,
+        isFuture,
+      });
+    }
+    return rows;
+  }, [validSubmissions, taskById, todayIso, safeUsersCount, safeDailyCount]);
+
+  const fullFastStats = useMemo(() => {
+    const elapsed = fullFastDailyData.filter((r) => !r.isFuture);
+    const avgParticipation =
+      elapsed.length > 0
+        ? Math.round(
+            elapsed.reduce((acc, r) => acc + (r.participationPct ?? 0), 0) / elapsed.length
+          )
+        : 0;
+    const avgCompletion =
+      elapsed.length > 0
+        ? Math.round(
+            elapsed.reduce((acc, r) => acc + (r.completionPct ?? 0), 0) / elapsed.length
+          )
+        : 0;
+    return {
+      elapsedCount: elapsed.length,
+      avgParticipation,
+      avgCompletion,
+    };
+  }, [fullFastDailyData]);
+
   // 2) Weekly Progression across Weeks 1..5 (+ Trial if trial submissions exist)
   const weeklyProgressionData = useMemo(() => {
     const rows: Array<{
@@ -553,6 +627,155 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
           </p>
         </div>
       </div>
+
+      {/* Chart 0: Full-Fast Daily Participation & Completion (30 Nov – 5 Jan, All 37 Days) */}
+      <section
+        className="rounded-[20px] border border-gold-warm/45 bg-white p-4 shadow-2xs"
+        data-testid="full_fast_daily_chart_section"
+      >
+        <div className="mb-2.5 flex items-start justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-1.5 text-sm font-bold text-midnight">
+              <CalendarDays className="h-4 w-4 text-gold-warm" />
+              <span>تطور المشاركة والإنجاز يومياً (30 نوفمبر – 5 يناير)</span>
+            </h3>
+            <p className="mt-0.5 text-[11px] text-ink-muted">
+              جميع أيام الصوم (37 يوماً) لمتابعة نمو وتطور التزام الشباب • يُصدَّر في شيت مستقل بالتقرير الإكسيل
+            </p>
+          </div>
+          <span className="shrink-0 rounded-full bg-gold-warm/20 px-2.5 py-1 text-[11px] font-bold text-midnight">
+            37 يوم
+          </span>
+        </div>
+
+        {/* Elapsed Summary Chips */}
+        <div className="mb-3 grid grid-cols-3 gap-2">
+          <div className="rounded-xl bg-parchment/70 px-2.5 py-2 text-center">
+            <p className="text-[10px] font-bold text-ink-muted">الأيام المنقضية</p>
+            <p className="mt-0.5 text-sm font-extrabold text-midnight">
+              {fullFastStats.elapsedCount} / {FastCalendar.FAST_DAYS_COUNT}
+            </p>
+          </div>
+          <div className="rounded-xl bg-gold-warm/15 px-2.5 py-2 text-center">
+            <p className="text-[10px] font-bold text-ink-muted">متوسط المشاركة</p>
+            <p className="mt-0.5 text-sm font-extrabold text-gold-warm">
+              {fullFastStats.avgParticipation}%
+            </p>
+          </div>
+          <div className="rounded-xl bg-midnight/10 px-2.5 py-2 text-center">
+            <p className="text-[10px] font-bold text-ink-muted">متوسط الإنجاز</p>
+            <p className="mt-0.5 text-sm font-extrabold text-midnight">
+              {fullFastStats.avgCompletion}%
+            </p>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto pb-1">
+          <div dir="ltr" className="h-[245px] min-w-[1120px]">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+              <AreaChart
+                data={fullFastDailyData}
+                margin={{ top: 10, right: 14, left: -16, bottom: 2 }}
+              >
+                <defs>
+                  <linearGradient id="fullFastPartGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor={COLORS.gold} stopOpacity={0.32} />
+                    <stop offset="95%" stopColor={COLORS.gold} stopOpacity={0.02} />
+                  </linearGradient>
+                  <linearGradient id="fullFastCompGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor={COLORS.midnight} stopOpacity={0.34} />
+                    <stop offset="95%" stopColor={COLORS.midnight} stopOpacity={0.03} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke={COLORS.gridStroke} vertical={false} />
+                <XAxis
+                  dataKey="shortLabel"
+                  interval={0}
+                  tick={{ fontSize: 10, fill: COLORS.slateMuted }}
+                  axisLine={{ stroke: COLORS.gridStroke }}
+                  tickLine={false}
+                />
+                <YAxis
+                  domain={[0, 100]}
+                  tickFormatter={(v: number) => `${v}%`}
+                  tick={{ fontSize: 10, fill: COLORS.slateMuted }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <Tooltip
+                  content={(props: {
+                    active?: boolean;
+                    payload?: ReadonlyArray<{ payload?: (typeof fullFastDailyData)[number] }>;
+                  }) => {
+                    const { active, payload } = props;
+                    if (!active || !payload?.length || !payload[0]?.payload) return null;
+                    const row = payload[0].payload;
+                    return (
+                      <div
+                        dir="rtl"
+                        className="rounded-xl border border-gold-warm/60 bg-white px-3 py-2 text-right shadow-md"
+                      >
+                        <p className="text-xs font-bold text-midnight">
+                          اليوم {row.dayNum} • {row.label}
+                        </p>
+                        {row.isFuture ? (
+                          <p className="mt-1 text-[11px] text-ink-muted">يوم قادم في رحلة الصوم</p>
+                        ) : (
+                          <>
+                            <p className="mt-1 text-[11px] font-semibold text-gold-warm">
+                              نسبة المشاركة: {row.participationPct ?? 0}% ({row.activeYouth} من {allUsersCount} شاب)
+                            </p>
+                            <p className="text-[11px] font-semibold text-midnight">
+                              نسبة الإنجاز: {row.completionPct ?? 0}% ({row.completedTasks} مهمة يومية)
+                            </p>
+                          </>
+                        )}
+                      </div>
+                    );
+                  }}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="participationPct"
+                  name="نسبة المشاركة %"
+                  stroke={COLORS.gold}
+                  strokeWidth={2.5}
+                  fill="url(#fullFastPartGrad)"
+                  dot={{ r: 3, fill: COLORS.gold }}
+                  activeDot={{ r: 5, fill: COLORS.gold }}
+                  connectNulls={false}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="completionPct"
+                  name="نسبة الإنجاز %"
+                  stroke={COLORS.midnight}
+                  strokeWidth={2.5}
+                  fill="url(#fullFastCompGrad)"
+                  dot={{ r: 3, fill: COLORS.midnight }}
+                  activeDot={{ r: 5, fill: COLORS.midnight }}
+                  connectNulls={false}
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <p className="mt-1 text-center text-[10px] text-ink-muted">
+          اسحب أفقياً لعرض كامل الأيام من 30 نوفمبر (30/11) حتى 5 يناير (5/1)
+        </p>
+
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-4 text-[11px] font-semibold text-ink-muted">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-gold-warm" />
+            <span>نسبة المشاركة اليومية %</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-midnight" />
+            <span>نسبة إنجاز المهام اليومية %</span>
+          </span>
+        </div>
+      </section>
 
       {/* Chart 1: Daily Spiritual Commitment Trend (Last 7 Days - Recharts AreaChart) */}
       <section className="rounded-[20px] border border-parchment-border bg-white p-4 shadow-2xs">

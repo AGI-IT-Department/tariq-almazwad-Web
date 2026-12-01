@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -88,6 +90,18 @@ private data class DailyChartPoint(
     val userParticipationPct: Int,
     val completedTasks: Int,
     val activeYouth: Int
+)
+
+private data class FullFastChartPoint(
+    val dayNum: Int,
+    val iso: String,
+    val shortLabel: String,
+    val fullArabicLabel: String,
+    val participationPct: Int?,
+    val completionPct: Int?,
+    val activeYouth: Int,
+    val completedTasks: Int,
+    val isFuture: Boolean
 )
 
 private data class WeeklyChartPoint(
@@ -251,6 +265,55 @@ fun AdminSpiritualAnalyticsTab(
                 activeYouth = users.size
             )
         }
+    }
+
+    // 1B) Full-Fast 37 Days (30 Nov 2026 -> 5 Jan 2027)
+    val fullFastPoints = remember(todayIso, validSubmissions, taskById, safeUsers, safeDaily) {
+        (0 until FastCalendar.FAST_DAYS_COUNT).map { offset ->
+            val d = addDaysToDate(FastCalendar.START_DATE, offset)
+            val iso = d.toIsoString()
+            val pairs = HashSet<String>()
+            val users = HashSet<String>()
+            validSubmissions.forEach { s ->
+                if (inferSubFrequency(s, taskById) != TaskFrequency.DAILY) return@forEach
+                val sIso = extractSubIso(s)
+                if (sIso == iso || s.periodKey == iso || s.periodKey == "TRIAL_$iso") {
+                    pairs.add("${s.userId}::${s.taskId}")
+                    users.add(s.userId)
+                }
+            }
+            val isFuture = iso > todayIso && users.isEmpty()
+            val partPct = if (isFuture) null else min(100, ((users.size.toDouble() / safeUsers) * 100.0).roundToInt())
+            val compPct = if (isFuture) null else min(100, ((pairs.size.toDouble() / (safeUsers * safeDaily)) * 100.0).roundToInt())
+            FullFastChartPoint(
+                dayNum = offset + 1,
+                iso = iso,
+                shortLabel = "${d.day}/${d.month}",
+                fullArabicLabel = d.toShortArabicLabel(),
+                participationPct = partPct,
+                completionPct = compPct,
+                activeYouth = users.size,
+                completedTasks = pairs.size,
+                isFuture = isFuture
+            )
+        }
+    }
+    val elapsedFullFast = remember(fullFastPoints) { fullFastPoints.filter { !it.isFuture } }
+    val avgFullParticipation = remember(elapsedFullFast) {
+        if (elapsedFullFast.isEmpty()) 0
+        else elapsedFullFast.map { it.participationPct ?: 0 }.average().roundToInt()
+    }
+    val avgFullCompletion = remember(elapsedFullFast) {
+        if (elapsedFullFast.isEmpty()) 0
+        else elapsedFullFast.map { it.completionPct ?: 0 }.average().roundToInt()
+    }
+    val defaultSelectedFullDayIdx = remember(fullFastPoints, todayIso) {
+        val todayIdx = fullFastPoints.indexOfFirst { it.iso == todayIso }
+        if (todayIdx >= 0) todayIdx
+        else fullFastPoints.indexOfLast { !it.isFuture }.coerceAtLeast(0)
+    }
+    var selectedFullDayIdx by remember(defaultSelectedFullDayIdx) {
+        mutableStateOf(defaultSelectedFullDayIdx)
     }
 
     // 2) Weekly Progression (Trial if active/present + Weeks 1..5)
@@ -557,6 +620,336 @@ fun AdminSpiritualAnalyticsTab(
                         icon = Icons.Filled.CheckCircle,
                         modifier = Modifier.weight(1f)
                     )
+                }
+            }
+        }
+
+        // Chart 0: Full-Fast Daily Participation & Completion (30 Nov – 5 Jan, All 37 Days)
+        item(key = "analytics_full_fast_chart") {
+            val selectedPoint = fullFastPoints.getOrNull(selectedFullDayIdx)
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, WarmGold.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("full_fast_daily_chart_section")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CalendarMonth,
+                                    contentDescription = null,
+                                    tint = goldChartColor,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "تطور المشاركة والإنجاز (30 نوفمبر – 5 يناير)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = "جميع أيام الصوم الـ 37 يوم بيوم • مُدرج في شيت مستقل بالإكسيل",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Surface(
+                            color = WarmGold.copy(alpha = 0.2f),
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = "37 يوم",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = primaryChartColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
+                    // 3 Summary Chips
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 7.dp, horizontal = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = "الأيام المنقضية",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "${elapsedFullFast.size} / ${FastCalendar.FAST_DAYS_COUNT}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = primaryChartColor
+                                )
+                            }
+                        }
+                        Surface(
+                            color = WarmGold.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 7.dp, horizontal = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = "متوسط المشاركة",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "$avgFullParticipation%",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = goldChartColor
+                                )
+                            }
+                        }
+                        Surface(
+                            color = primaryChartColor.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 7.dp, horizontal = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = "متوسط الإنجاز",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "$avgFullCompletion%",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = primaryChartColor
+                                )
+                            }
+                        }
+                    }
+
+                    // Selected Day Detail Pill
+                    if (selectedPoint != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(0.8.dp, WarmGold.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "اليوم ${selectedPoint.dayNum} • ${selectedPoint.fullArabicLabel}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = primaryChartColor
+                                )
+                                if (selectedPoint.isFuture) {
+                                    Text(
+                                        text = "يوم قادم في الصوم",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    Text(
+                                        text = "مشاركة ${selectedPoint.participationPct ?: 0}% (${selectedPoint.activeYouth}) • إنجاز ${selectedPoint.completionPct ?: 0}%",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Horizontally Scrollable 37-Day Dual-Line Canvas Chart
+                    val dayColWidth = 34.dp
+                    val totalChartWidth = dayColWidth * fullFastPoints.size
+                    val scrollState = rememberScrollState()
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(scrollState)
+                    ) {
+                        Canvas(
+                            modifier = Modifier
+                                .width(totalChartWidth)
+                                .height(175.dp)
+                        ) {
+                            val topPad = 12.dp.toPx()
+                            val bottomPad = 10.dp.toPx()
+                            val chartH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+                            val colW = size.width / fullFastPoints.size.coerceAtLeast(1)
+
+                            listOf(0f, 0.25f, 0.5f, 0.75f, 1f).forEach { frac ->
+                                val y = topPad + chartH * (1f - frac)
+                                drawLine(
+                                    color = gridLineColor,
+                                    start = Offset(0f, y),
+                                    end = Offset(size.width, y),
+                                    strokeWidth = 1.dp.toPx()
+                                )
+                            }
+
+                            // Highlight selected day column
+                            val selX = colW * selectedFullDayIdx + colW / 2f
+                            drawLine(
+                                color = goldChartColor.copy(alpha = 0.45f),
+                                start = Offset(selX, topPad),
+                                end = Offset(selX, topPad + chartH),
+                                strokeWidth = 2.dp.toPx()
+                            )
+
+                            val partPts = fullFastPoints.mapIndexedNotNull { idx, pt ->
+                                val v = pt.participationPct ?: return@mapIndexedNotNull null
+                                Offset(
+                                    x = colW * idx + colW / 2f,
+                                    y = topPad + chartH * (1f - (v.coerceIn(0, 100) / 100f))
+                                )
+                            }
+                            val compPts = fullFastPoints.mapIndexedNotNull { idx, pt ->
+                                val v = pt.completionPct ?: return@mapIndexedNotNull null
+                                Offset(
+                                    x = colW * idx + colW / 2f,
+                                    y = topPad + chartH * (1f - (v.coerceIn(0, 100) / 100f))
+                                )
+                            }
+
+                            if (compPts.size >= 2) {
+                                val compArea = Path().apply {
+                                    moveTo(compPts.first().x, topPad + chartH)
+                                    compPts.forEach { lineTo(it.x, it.y) }
+                                    lineTo(compPts.last().x, topPad + chartH)
+                                    close()
+                                }
+                                drawPath(
+                                    path = compArea,
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            primaryChartColor.copy(alpha = 0.28f),
+                                            primaryChartColor.copy(alpha = 0.02f)
+                                        ),
+                                        startY = topPad,
+                                        endY = topPad + chartH
+                                    )
+                                )
+                                val compLine = Path().apply {
+                                    compPts.forEachIndexed { idx, p ->
+                                        if (idx == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
+                                    }
+                                }
+                                drawPath(
+                                    path = compLine,
+                                    color = primaryChartColor,
+                                    style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                                )
+                            }
+
+                            if (partPts.size >= 2) {
+                                val partLine = Path().apply {
+                                    partPts.forEachIndexed { idx, p ->
+                                        if (idx == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
+                                    }
+                                }
+                                drawPath(
+                                    path = partLine,
+                                    color = goldChartColor,
+                                    style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                                )
+                            }
+
+                            partPts.forEach { p ->
+                                drawCircle(color = goldChartColor, radius = 3.5.dp.toPx(), center = p)
+                            }
+                            compPts.forEach { p ->
+                                drawCircle(color = primaryChartColor, radius = 3.5.dp.toPx(), center = p)
+                            }
+                        }
+
+                        // Tappable X-axis dates (30/11 .. 5/1)
+                        Row(modifier = Modifier.width(totalChartWidth)) {
+                            fullFastPoints.forEachIndexed { idx, pt ->
+                                val isSel = idx == selectedFullDayIdx
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .width(dayColWidth)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(
+                                            if (isSel) WarmGold.copy(alpha = 0.22f)
+                                            else Color.Transparent
+                                        )
+                                        .clickable { selectedFullDayIdx = idx }
+                                        .padding(vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = if (pt.isFuture) "-" else "${pt.completionPct ?: 0}%",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                        color = if (pt.isFuture) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else primaryChartColor,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = pt.shortLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isSel) primaryChartColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "اسحب أفقياً واضغط على أي يوم لعرض نسبته من 30 نوفمبر حتى 5 يناير",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        LegendDot(color = goldChartColor, label = "نسبة المشاركة %")
+                        Spacer(modifier = Modifier.width(14.dp))
+                        LegendDot(color = primaryChartColor, label = "نسبة الإنجاز %")
+                    }
                 }
             }
         }
