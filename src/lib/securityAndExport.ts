@@ -220,19 +220,22 @@ export function openSafeExternalUrl(url: string): void {
   window.open(url.trim(), '_blank', 'noopener,noreferrer');
 }
 
-export async function shareOrCopyText(text: string, title = 'تحدي طريق المزود'): Promise<string> {
+export async function shareOrCopyText(text: string, title = 'تحدي طريق المزود ✨'): Promise<string> {
   if (typeof navigator !== 'undefined' && navigator.share) {
     try {
       await navigator.share({ title, text });
-      return 'تمت المشاركة بنجاح';
-    } catch {
-      // User dismissed share sheet or share failed; fall back to clipboard
+      return 'تمت المشاركة بنجاح ✨';
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return '';
+      }
+      // Share failed on unsupported desktop browser; fall back to clipboard
     }
   }
   if (typeof navigator !== 'undefined' && navigator.clipboard) {
     try {
       await navigator.clipboard.writeText(text);
-      return 'تم نسخ النص للمشاركة!';
+      return 'تم نسخ الآية ورابط التطبيق للمشاركة! ✨';
     } catch {
       // ignore
     }

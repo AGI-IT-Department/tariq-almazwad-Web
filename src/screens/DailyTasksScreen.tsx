@@ -570,8 +570,8 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
         fatherName={todayDevotion.fatherName}
         chapterLabel={todayDevotion.chapterLabel}
         onShare={async (text) => {
-          const msg = await shareOrCopyText(text, 'آية وقول آبائي لليوم');
-          onFeedback(msg);
+          const msg = await shareOrCopyText(text, 'تحدي طريق المزود ✨');
+          if (msg) onFeedback(msg);
         }}
       />
 

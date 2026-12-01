@@ -33,8 +33,26 @@ function pwaIconsPlugin(): Plugin {
   };
 }
 
+function ogMetaUrlPlugin(): Plugin {
+  const rawHost =
+    process.env.VITE_PUBLIC_APP_URL ||
+    process.env.VERCEL_PROJECT_PRODUCTION_URL ||
+    process.env.VERCEL_URL ||
+    'https://tariq-almazwad-web.vercel.app';
+  const siteOrigin = rawHost.startsWith('http')
+    ? rawHost.replace(/\/+$/, '')
+    : `https://${rawHost.replace(/\/+$/, '')}`;
+
+  return {
+    name: 'tariq-og-meta-url',
+    transformIndexHtml(html) {
+      return html.replace(/%OG_SITE_ORIGIN%/g, siteOrigin);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), pwaIconsPlugin()],
+  plugins: [react(), pwaIconsPlugin(), ogMetaUrlPlugin()],
   // Allow standard Vite, Supabase, and Vercel/Next.js Supabase integration env prefixes
   envPrefix: ['VITE_', 'SUPABASE_', 'NEXT_PUBLIC_'],
   build: {

@@ -95,9 +95,16 @@ export const DailyVerseBanner: React.FC<DailyVerseBannerProps> = ({
   if (!verseText.trim()) return null;
 
   const hasPatristic = Boolean(fatherQuote.trim());
+  const appUrl =
+    typeof window !== 'undefined' && /^https?:\/\//i.test(window.location.origin)
+      ? window.location.origin
+      : 'https://tariq-almazwad-web.vercel.app';
+  const inviteFooter = `🌟 لو حابب تخش معانا التحدي وتشاركنا رحلة صوم الميلاد المجيد، سجّل دلوقتي في تطبيق «تحدي طريق المزود»:\n${appUrl}`;
   const shareBody = hasPatristic
-    ? `${verseText}\n(${reference})\n\n«${fatherQuote}»\n— ${fatherName}\n— تحدي طريق المزود • اجتماع أبو سيفين للشباب الخريجين`
-    : `${verseText}\n(${reference})\n${encouragement}\n— تحدي طريق المزود • اجتماع أبو سيفين للشباب الخريجين`;
+    ? `✨ آية وقول آبائي اليوم\n\n${verseText}\n📖 ${reference}\n\n💬 «${fatherQuote}»\n— ${fatherName}\n\n${inviteFooter}`
+    : `✨ آية اليوم — تحدي طريق المزود\n\n${verseText}\n📖 ${reference}${
+        encouragement.trim() ? `\n\n${encouragement.trim()}` : ''
+      }\n\n${inviteFooter}`;
 
   return (
     <section className="relative overflow-hidden rounded-[22px] border border-gold-warm/55 bg-gradient-to-b from-white via-[#FFFDF8] to-[#FBF5E8] shadow-sm">

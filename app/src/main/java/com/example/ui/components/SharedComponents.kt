@@ -174,9 +174,12 @@ fun openSafeExternalUrl(context: Context, url: String) {
     }
 }
 
-fun sharePlainText(context: Context, text: String, title: String = "مشاركة") {
+const val APP_PUBLIC_SHARE_URL = "https://tariq-almazwad-web.vercel.app"
+
+fun sharePlainText(context: Context, text: String, title: String = "تحدي طريق المزود ✨") {
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, title)
         putExtra(Intent.EXTRA_TEXT, text)
     }
     runCatching {
@@ -425,10 +428,12 @@ fun DailyVerseBanner(
     }
 
     val hasPatristic = fatherQuote.isNotBlank()
+    val inviteFooter = "🌟 لو حابب تخش معانا التحدي وتشاركنا رحلة صوم الميلاد المجيد، سجّل دلوقتي في تطبيق «تحدي طريق المزود»:\n$APP_PUBLIC_SHARE_URL"
     val shareText = if (hasPatristic) {
-        "$verseText\n($reference)\n\n«$fatherQuote»\n— $fatherName\n— تحدي طريق المزود • اجتماع أبو سيفين للشباب الخريجين"
+        "✨ آية وقول آبائي اليوم\n\n$verseText\n📖 $reference\n\n💬 «$fatherQuote»\n— $fatherName\n\n$inviteFooter"
     } else {
-        "$verseText\n($reference)\n$encouragement\n— تحدي طريق المزود • اجتماع أبو سيفين للشباب الخريجين"
+        val encLine = if (encouragement.isNotBlank()) "\n\n${encouragement.trim()}" else ""
+        "✨ آية اليوم — تحدي طريق المزود\n\n$verseText\n📖 $reference$encLine\n\n$inviteFooter"
     }
 
     Card(
