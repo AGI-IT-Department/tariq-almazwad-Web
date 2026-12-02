@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -674,6 +676,7 @@ fun AdminDashboardScreen(
                 )
                 1 -> AdminLeaderboardAndUsersTab(
                     entries = uiState.leaderboard,
+                    allTasks = uiState.allTasks,
                     allSubmissions = uiState.allSubmissions,
                     onUpdateSubmissionStatus = { id, status ->
                         onUpdateSubmissionStatus(id, status, "")
@@ -1421,9 +1424,37 @@ private fun AdminPendingQueueTab(
     }
 }
 
+private fun normalizeArabicSearch(input: String): String {
+    return input
+        .trim()
+        .lowercase()
+        .replace(Regex("[\\u064B-\\u065F\\u0670]"), "")
+        .replace('أ', 'ا')
+        .replace('إ', 'ا')
+        .replace('آ', 'ا')
+        .replace('ة', 'ه')
+        .replace('ى', 'ي')
+}
+
+private fun shortAdminTaskChipLabel(title: String): String = when {
+    title.contains("قراءة الإنجيل") -> "الإنجيل اليومي"
+    title.contains("الأجبية") -> "صلاة الأجبية"
+    title.contains("صلاة يسوع") -> "صلاة يسوع"
+    title.contains("الصوم الانقطاعي") -> "الصوم والميطانيات"
+    title.contains("القداس") -> "القداس والتناول"
+    title.contains("كيهك") -> "تسبحة كيهك"
+    title.contains("الاجتماع") -> "الاجتماع"
+    title.contains("تجسد الكلمة") && title.contains("قراءة") -> "كتاب تجسد الكلمة"
+    title.contains("المسابقة") -> "المسابقة الأسبوعية"
+    title.contains("الاعتراف") -> "سر الاعتراف"
+    title.length > 20 -> title.take(19) + "…"
+    else -> title
+}
+
 @Composable
 private fun AdminLeaderboardAndUsersTab(
     entries: List<LeaderboardEntry>,
+    allTasks: List<ChallengeTask>,
     allSubmissions: List<TaskSubmission>,
     onUpdateSubmissionStatus: (String, SubmissionStatus) -> Unit,
     onAddUserClick: () -> Unit,
@@ -1440,8 +1471,14 @@ private fun AdminLeaderboardAndUsersTab(
     val deleteAccentColor = if (isDark) Color(0xFFFF8A96) else RejectedRed
 
     var query by remember { mutableStateOf("") }
+    var selectedTaskId by remember { mutableStateOf<String?>(null) }
     var expandedUserId by remember { mutableStateOf<String?>(null) }
     var statusFilter by remember { mutableStateOf("approved") }
+
+    val activeTasks = remember(allTasks) {
+        allTasks.filter { it.isActive }.sortedBy { it.sortOrder }
+    }
+    val taskTitleById = remember(allTasks) { allTasks.associate { it.id to it.title } }
 
     val submissionsByUser = remember(allSubmissions) {
         val isTrialNow = FastCalendar.isTrialMode()
@@ -1456,13 +1493,47 @@ private fun AdminLeaderboardAndUsersTab(
             .groupBy { it.userId }
     }
 
-    val filtered = remember(entries, query) {
-        if (query.isBlank()) entries
-        else entries.filter {
-            it.user.fullName.contains(query.trim(), ignoreCase = true) ||
-                it.user.phone.contains(query.trim())
+    val normalizedQuery = remember(query) { normalizeArabicSearch(query) }
+    val selectedTask = remember(activeTasks, selectedTaskId) {
+        selectedTaskId?.let { id -> activeTasks.firstOrNull { it.id == id } }
+    }
+
+    val filteredWithMatches = remember(entries, submissionsByUser, selectedTaskId, normalizedQuery, query, taskTitleById) {
+        val rawQ = query.trim()
+        entries.mapNotNull { entry ->
+            val userSubs = submissionsByUser[entry.user.id].orEmpty()
+            val validTaskSubs = userSubs.filter {
+                it.status != SubmissionStatus.REJECTED.key && !it.periodKey.startsWith("BONUS_")
+            }
+
+            val chipMatchedSubs = if (selectedTaskId != null) {
+                validTaskSubs.filter { it.taskId == selectedTaskId }
+            } else {
+                emptyList()
+            }
+            if (selectedTaskId != null && chipMatchedSubs.isEmpty()) return@mapNotNull null
+
+            if (normalizedQuery.isEmpty()) {
+                return@mapNotNull entry to chipMatchedSubs
+            }
+
+            val nameOrPhoneMatch =
+                normalizeArabicSearch(entry.user.fullName).contains(normalizedQuery) ||
+                    entry.user.phone.contains(rawQ)
+
+            val queryPool = if (selectedTaskId != null) chipMatchedSubs else validTaskSubs
+            val queryTaskSubs = queryPool.filter { s ->
+                val liveTitle = taskTitleById[s.taskId].orEmpty()
+                normalizeArabicSearch(s.taskTitle).contains(normalizedQuery) ||
+                    normalizeArabicSearch(liveTitle).contains(normalizedQuery)
+            }
+
+            if (!nameOrPhoneMatch && queryTaskSubs.isEmpty()) return@mapNotNull null
+
+            entry to (if (queryTaskSubs.isNotEmpty()) queryTaskSubs else chipMatchedSubs)
         }
     }
+    val hasActiveFilter = normalizedQuery.isNotEmpty() || selectedTaskId != null
 
     LazyColumn(
         modifier = Modifier
@@ -1566,8 +1637,15 @@ private fun AdminLeaderboardAndUsersTab(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                label = { Text("بحث بالاسم أو رقم الموبايل...") },
+                label = { Text("بحث بالاسم أو الموبايل أو اسم المهمة...") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Filled.Close, contentDescription = "مسح البحث")
+                        }
+                    }
+                },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1575,7 +1653,107 @@ private fun AdminLeaderboardAndUsersTab(
             )
         }
 
-        if (filtered.isEmpty()) {
+        if (activeTasks.isNotEmpty()) {
+            item(key = "admin_task_filter_chips") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val allSelected = selectedTaskId == null
+                    Surface(
+                        color = if (allSelected) MidnightTeal else MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (allSelected) MidnightTeal else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { selectedTaskId = null }
+                    ) {
+                        Text(
+                            text = "الكل (${entries.size})",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (allSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                    activeTasks.forEach { task ->
+                        val active = selectedTaskId == task.id
+                        Surface(
+                            color = if (active) MidnightTeal else WarmGold.copy(alpha = if (isDark) 0.16f else 0.12f),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (active) WarmGold else WarmGold.copy(alpha = 0.55f)
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable { selectedTaskId = if (active) null else task.id }
+                                .testTag("task_filter_chip_${task.id}")
+                        ) {
+                            Text(
+                                text = shortAdminTaskChipLabel(task.title),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (active) BrightGold else pointsTextColor,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (hasActiveFilter) {
+            item(key = "admin_search_summary") {
+                Surface(
+                    color = WarmGold.copy(alpha = if (isDark) 0.16f else 0.12f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(0.8.dp, WarmGold.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (selectedTask != null) {
+                                "أتمّوا «${shortAdminTaskChipLabel(selectedTask.title)}»: ${filteredWithMatches.size} من ${entries.size} مشارك"
+                            } else {
+                                "نتائج البحث: ${filteredWithMatches.size} من ${entries.size} مشارك"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = pointsTextColor,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                query = ""
+                                selectedTaskId = null
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "مسح",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = pointsTextColor
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (filteredWithMatches.isEmpty()) {
             item {
                 Card(
                     shape = RoundedCornerShape(16.dp),
@@ -1590,7 +1768,7 @@ private fun AdminLeaderboardAndUsersTab(
                 }
             }
         } else {
-            items(filtered, key = { it.user.id }) { entry ->
+            items(filteredWithMatches, key = { it.first.user.id }) { (entry, matchedTaskSubs) ->
                 val isTop10 = entry.rank in 1..FastCalendar.TOP_PRIZE_RANKS
                 val isExpanded = expandedUserId == entry.user.id
                 val medalColor = when (entry.rank) {
@@ -1598,6 +1776,17 @@ private fun AdminLeaderboardAndUsersTab(
                     2 -> MedalSilver
                     3 -> MedalBronze
                     else -> if (isTop10) MidnightTeal else MaterialTheme.colorScheme.outline
+                }
+                val matchedTaskSummary = remember(matchedTaskSubs, taskTitleById) {
+                    if (matchedTaskSubs.isEmpty()) null
+                    else {
+                        val counts = LinkedHashMap<String, Int>()
+                        matchedTaskSubs.forEach { s ->
+                            val title = shortAdminTaskChipLabel(taskTitleById[s.taskId] ?: s.taskTitle)
+                            counts[title] = (counts[title] ?: 0) + 1
+                        }
+                        counts.entries.joinToString(" • ") { (t, c) -> if (c > 1) "$t (${c}×)" else t }
+                    }
                 }
 
                 Card(
@@ -1633,7 +1822,7 @@ private fun AdminLeaderboardAndUsersTab(
                         .testTag("admin_user_row_${entry.user.id}")
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        // Compact Single-Line Summary Row
+                        // Compact Summary Row
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1656,35 +1845,46 @@ private fun AdminLeaderboardAndUsersTab(
                                 )
                             }
 
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = entry.user.fullName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                if (entry.isTied) {
-                                    Surface(
-                                        color = WarmGold.copy(alpha = if (isDark) 0.24f else 0.16f),
-                                        shape = RoundedCornerShape(50),
-                                        border = BorderStroke(0.8.dp, WarmGold.copy(alpha = 0.65f)),
-                                        modifier = Modifier.testTag("tied_rank_badge_${entry.user.id}")
-                                    ) {
-                                        Text(
-                                            text = "مكرر",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = pointsTextColor,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                        )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = entry.user.fullName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (entry.isTied) {
+                                        Surface(
+                                            color = WarmGold.copy(alpha = if (isDark) 0.24f else 0.16f),
+                                            shape = RoundedCornerShape(50),
+                                            border = BorderStroke(0.8.dp, WarmGold.copy(alpha = 0.65f)),
+                                            modifier = Modifier.testTag("tied_rank_badge_${entry.user.id}")
+                                        ) {
+                                            Text(
+                                                text = "مكرر",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = pointsTextColor,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
                                     }
+                                }
+                                if (matchedTaskSummary != null) {
+                                    Text(
+                                        text = "✓ $matchedTaskSummary",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = ApprovedEmerald,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
 

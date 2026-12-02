@@ -265,6 +265,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
         {selectedTab === 1 && (
           <LeaderboardUsersTab
             entries={leaderboard}
+            allTasks={allTasks}
             allSubmissions={allSubmissions}
             onUpdateSubmissionStatus={onUpdateSubmissionStatus}
             onAddUserClick={() => setShowAddUser(true)}
@@ -908,8 +909,33 @@ const PendingQueueTab: React.FC<{
 /* ---------------- Tab 1: Leaderboard & Youth Management ---------------- */
 type SubmissionFilterKey = 'approved' | 'pending' | 'rejected' | 'all';
 
+function normalizeArabicSearch(input: string): string {
+  return input
+    .trim()
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي');
+}
+
+function shortAdminTaskChipLabel(title: string): string {
+  if (title.includes('قراءة الإنجيل')) return 'الإنجيل اليومي';
+  if (title.includes('الأجبية')) return 'صلاة الأجبية';
+  if (title.includes('صلاة يسوع')) return 'صلاة يسوع';
+  if (title.includes('الصوم الانقطاعي')) return 'الصوم والميطانيات';
+  if (title.includes('القداس')) return 'القداس والتناول';
+  if (title.includes('كيهك')) return 'تسبحة كيهك';
+  if (title.includes('الاجتماع')) return 'الاجتماع';
+  if (title.includes('تجسد الكلمة') && title.includes('قراءة')) return 'كتاب تجسد الكلمة';
+  if (title.includes('المسابقة')) return 'المسابقة الأسبوعية';
+  if (title.includes('الاعتراف')) return 'سر الاعتراف';
+  return title.length > 20 ? `${title.slice(0, 19)}…` : title;
+}
+
 const LeaderboardUsersTab: React.FC<{
   entries: LeaderboardEntry[];
+  allTasks: ChallengeTask[];
   allSubmissions: TaskSubmission[];
   onUpdateSubmissionStatus: (
     id: string,
@@ -924,6 +950,7 @@ const LeaderboardUsersTab: React.FC<{
   onNoPhoneFeedback: () => void;
 }> = ({
   entries,
+  allTasks,
   allSubmissions,
   onUpdateSubmissionStatus,
   onAddUserClick,
@@ -934,8 +961,20 @@ const LeaderboardUsersTab: React.FC<{
   onNoPhoneFeedback,
 }) => {
   const [query, setQuery] = useState('');
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<SubmissionFilterKey>('approved');
+
+  const activeTasks = useMemo(
+    () => allTasks.filter((t) => t.isActive).sort((a, b) => a.sortOrder - b.sortOrder),
+    [allTasks]
+  );
+
+  const taskTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    allTasks.forEach((t) => map.set(t.id, t.title));
+    return map;
+  }, [allTasks]);
 
   const submissionsByUser = useMemo(() => {
     const isTrialNow = FastCalendar.isTrialMode();
@@ -956,13 +995,61 @@ const LeaderboardUsersTab: React.FC<{
     return map;
   }, [allSubmissions]);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return entries;
-    return entries.filter(
-      (e) => e.user.fullName.toLowerCase().includes(q) || e.user.phone.includes(q)
-    );
-  }, [entries, query]);
+  const normalizedQuery = useMemo(() => normalizeArabicSearch(query), [query]);
+  const selectedTask = useMemo(
+    () => (selectedTaskId ? activeTasks.find((t) => t.id === selectedTaskId) ?? null : null),
+    [activeTasks, selectedTaskId]
+  );
+
+  const filteredWithMatches = useMemo(() => {
+    const rawQ = query.trim();
+    return entries
+      .map((entry) => {
+        const userSubs = submissionsByUser.get(entry.user.id) ?? [];
+        const validTaskSubs = userSubs.filter(
+          (s) => s.status !== 'rejected' && !s.periodKey.startsWith('BONUS_')
+        );
+
+        // If a specific task chip is selected, user MUST have done that task
+        let chipMatchedSubs: TaskSubmission[] = [];
+        if (selectedTaskId) {
+          chipMatchedSubs = validTaskSubs.filter((s) => s.taskId === selectedTaskId);
+          if (chipMatchedSubs.length === 0) return null;
+        }
+
+        if (!normalizedQuery) {
+          return {
+            entry,
+            matchedTaskSubs: chipMatchedSubs,
+          };
+        }
+
+        const nameOrPhoneMatch =
+          normalizeArabicSearch(entry.user.fullName).includes(normalizedQuery) ||
+          entry.user.phone.includes(rawQ);
+
+        const queryTaskSubs = (selectedTaskId ? chipMatchedSubs : validTaskSubs).filter((s) => {
+          const liveTitle = taskTitleById.get(s.taskId) ?? '';
+          return (
+            normalizeArabicSearch(s.taskTitle).includes(normalizedQuery) ||
+            normalizeArabicSearch(liveTitle).includes(normalizedQuery)
+          );
+        });
+
+        if (!nameOrPhoneMatch && queryTaskSubs.length === 0) return null;
+
+        return {
+          entry,
+          matchedTaskSubs: queryTaskSubs.length > 0 ? queryTaskSubs : chipMatchedSubs,
+        };
+      })
+      .filter(
+        (item): item is { entry: LeaderboardEntry; matchedTaskSubs: TaskSubmission[] } =>
+          item !== null
+      );
+  }, [entries, submissionsByUser, selectedTaskId, normalizedQuery, query, taskTitleById]);
+
+  const hasActiveFilter = Boolean(normalizedQuery || selectedTaskId);
 
   return (
     <div className="space-y-2.5">
@@ -996,24 +1083,92 @@ const LeaderboardUsersTab: React.FC<{
         </div>
       </div>
 
+      {/* Search by Name, Phone, or Task Name */}
       <div className="relative">
         <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
         <input
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="بحث بالاسم أو رقم الموبايل..."
-          className="h-11 w-full rounded-xl border border-parchment-outline bg-white pr-10 pl-3.5 text-sm outline-none focus:border-midnight"
+          data-testid="admin_search_users_input"
+          placeholder="بحث بالاسم أو الموبايل أو اسم المهمة..."
+          className="h-11 w-full rounded-xl border border-parchment-outline bg-white pr-10 pl-9 text-sm outline-none focus:border-midnight"
         />
+        {query && (
+          <button
+            type="button"
+            onClick={() => setQuery('')}
+            aria-label="مسح البحث"
+            className="absolute left-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-ink-muted hover:bg-parchment"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
       </div>
 
-      {filtered.length === 0 ? (
+      {/* Quick-Pick Task Filter Chips */}
+      {activeTasks.length > 0 && (
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <button
+            type="button"
+            onClick={() => setSelectedTaskId(null)}
+            className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+              selectedTaskId === null
+                ? 'border-midnight bg-midnight text-white'
+                : 'border-parchment-outline bg-white text-ink-muted hover:bg-parchment/70'
+            }`}
+          >
+            الكل ({entries.length})
+          </button>
+          {activeTasks.map((task) => {
+            const active = selectedTaskId === task.id;
+            return (
+              <button
+                key={task.id}
+                type="button"
+                data-testid={`task_filter_chip_${task.id}`}
+                onClick={() => setSelectedTaskId(active ? null : task.id)}
+                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+                  active
+                    ? 'border-midnight bg-midnight text-gold-bright shadow-2xs'
+                    : 'border-gold-warm/50 bg-gold-warm/10 text-midnight hover:bg-gold-warm/20'
+                }`}
+              >
+                {shortAdminTaskChipLabel(task.title)}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Active Search / Task Filter Summary */}
+      {hasActiveFilter && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-gold-warm/50 bg-gold-warm/10 px-3 py-2 text-xs">
+          <span className="font-bold text-midnight">
+            {selectedTask
+              ? `أتمّوا «${shortAdminTaskChipLabel(selectedTask.title)}»: ${filteredWithMatches.length} من ${entries.length} مشارك`
+              : `نتائج البحث: ${filteredWithMatches.length} من ${entries.length} مشارك`}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setQuery('');
+              setSelectedTaskId(null);
+            }}
+            className="shrink-0 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-midnight shadow-2xs hover:bg-parchment"
+          >
+            مسح
+          </button>
+        </div>
+      )}
+
+      {filteredWithMatches.length === 0 ? (
         <div className="rounded-2xl border border-parchment-border bg-white p-6 text-center text-sm text-ink-muted">
           لا يوجد مشاركون مطابقون للبحث.
         </div>
       ) : (
         <div className="space-y-2">
-          {filtered.map((entry) => {
+          {filteredWithMatches.map(({ entry, matchedTaskSubs }) => {
             const isTop10 = entry.rank >= 1 && entry.rank <= FastCalendar.TOP_PRIZE_RANKS;
             const isExpanded = expandedUserId === entry.user.id;
             const medalBg =
@@ -1036,12 +1191,24 @@ const LeaderboardUsersTab: React.FC<{
                     ? 'border-medal-bronze'
                     : 'border-parchment-border';
 
+            const matchedTaskSummary = (() => {
+              if (matchedTaskSubs.length === 0) return null;
+              const countsByTitle = new Map<string, number>();
+              matchedTaskSubs.forEach((s) => {
+                const title = shortAdminTaskChipLabel(taskTitleById.get(s.taskId) ?? s.taskTitle);
+                countsByTitle.set(title, (countsByTitle.get(title) ?? 0) + 1);
+              });
+              return Array.from(countsByTitle.entries())
+                .map(([t, c]) => (c > 1 ? `${t} (${c}×)` : t))
+                .join(' • ');
+            })();
+
             return (
               <div
                 key={entry.user.id}
                 className={`overflow-hidden rounded-[16px] border bg-white transition ${borderClass}`}
               >
-                {/* Compact Single-Line Summary Row */}
+                {/* Compact Summary Row */}
                 <button
                   type="button"
                   onClick={() => {
@@ -1062,17 +1229,24 @@ const LeaderboardUsersTab: React.FC<{
                     #{entry.rank}
                   </div>
 
-                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                    <span className="truncate text-sm font-bold text-ink-deep">
-                      {entry.user.fullName}
-                    </span>
-                    {entry.isTied && (
-                      <span
-                        data-testid={`tied_rank_badge_${entry.user.id}`}
-                        className="shrink-0 rounded-full border border-gold-warm/60 bg-gold-warm/15 px-2 py-0.5 text-[10px] font-extrabold text-midnight"
-                      >
-                        مكرر
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-sm font-bold text-ink-deep">
+                        {entry.user.fullName}
                       </span>
+                      {entry.isTied && (
+                        <span
+                          data-testid={`tied_rank_badge_${entry.user.id}`}
+                          className="shrink-0 rounded-full border border-gold-warm/60 bg-gold-warm/15 px-2 py-0.5 text-[10px] font-extrabold text-midnight"
+                        >
+                          مكرر
+                        </span>
+                      )}
+                    </div>
+                    {matchedTaskSummary && (
+                      <p className="mt-0.5 truncate text-[11px] font-semibold text-status-approved">
+                        ✓ {matchedTaskSummary}
+                      </p>
                     )}
                   </div>
 
