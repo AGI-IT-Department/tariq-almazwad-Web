@@ -85,7 +85,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           <div>
             <h2 className="text-lg font-bold text-midnight">تسجيل الدخول أو حساب جديد</h2>
             <p className="mt-1 text-xs leading-relaxed text-ink-muted">
-              اكتب اسمك بالكامل ورقم سري من 4 أرقام لتبدأ فوراً بدون إيميل أو تعقيد.
+              اكتب اسمك بالكامل ورقم سري من 4 أرقام ورقم موبايلك لتبدأ فوراً بدون إيميل أو تعقيد.
             </p>
           </div>
 
@@ -127,7 +127,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
           <div>
             <label className="mb-1 block text-xs font-semibold text-ink-deep">
-              رقم الموبايل / واتساب (اختياري)
+              رقم الموبايل / واتساب *
             </label>
             <div className="relative">
               <Phone className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
@@ -137,9 +137,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="0501234567"
+                data-testid="login_phone_input"
                 className="h-12 w-full rounded-xl border border-parchment-outline bg-parchment/30 pr-10 pl-3.5 text-right text-sm text-ink-deep outline-none transition focus:border-midnight focus:bg-white focus:ring-2 focus:ring-midnight/15"
               />
             </div>
+            <p className="mt-1 text-[11px] text-ink-muted">
+              إلزامي للاشتراك الجديد للتواصل والتذكير بالمهام
+            </p>
           </div>
 
           <button

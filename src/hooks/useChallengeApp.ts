@@ -434,8 +434,15 @@ export function useChallengeApp() {
   const loginOrRegister = useCallback(
     async (fullName: string, pin: string, phone: string) => {
       const cleanName = fullName.trim();
-      const cleanPin = pin.trim();
-      const cleanPhone = phone.trim();
+      const cleanPin = pin
+        .trim()
+        .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+        .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+      const cleanPhone = phone
+        .trim()
+        .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+        .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+      const phoneDigits = cleanPhone.replace(/\D/g, '');
 
       if (cleanName.length < 3) {
         showToast('يرجى كتابة الاسم بالكامل (3 أحرف على الأقل)');
@@ -465,17 +472,45 @@ export function useChallengeApp() {
 
       if (existing) {
         const matched = await PinHasher.matches(cleanPin, existing.pinHash);
-        setIsSyncing(false);
         if (matched) {
+          // If an existing user previously had no phone and just provided a valid one, save it
+          if (!existing.phone.trim() && phoneDigits.length >= 8 && cleanPhone.length <= 20) {
+            const updatedExisting: YouthUser = { ...existing, phone: cleanPhone };
+            if (supabaseClient.isConfigured) {
+              try {
+                await supabaseClient.upsertUser(updatedExisting);
+              } catch {
+                // non-blocking backfill
+              }
+            }
+            const nextUsers = currentUsers.map((u) =>
+              u.id === existing.id ? updatedExisting : u
+            );
+            setUsers(nextUsers);
+            localStore.saveUsers(nextUsers);
+          }
+          setIsSyncing(false);
           localStore.setActiveUserId(existing.id);
           activeUserIdRef.current = existing.id;
           setActiveUserId(existing.id);
           showToast(`مرحباً بعودتك يا ${existing.fullName}!`);
           if (supabaseClient.isConfigured) void syncFromSupabase(true);
         } else {
+          setIsSyncing(false);
           showToast('الرقم السري غير صحيح لهذا الاسم. تواصل مع الخادم لإعادة تعيينه.');
         }
       } else {
+        if (!cleanPhone) {
+          setIsSyncing(false);
+          showToast('رقم الموبايل / واتساب إلزامي لإتمام الاشتراك');
+          return;
+        }
+        if (phoneDigits.length < 8 || cleanPhone.length > 20) {
+          setIsSyncing(false);
+          showToast('يرجى إدخال رقم موبايل / واتساب صحيح (8 أرقام على الأقل)');
+          return;
+        }
+
         const pinHash = await PinHasher.hashPin(cleanPin);
         const newUser: YouthUser = {
           id: generateUuid(),
@@ -533,18 +568,19 @@ export function useChallengeApp() {
       }
 
       const cleanName = fullName.trim();
-      const cleanPhone = phone.trim();
+      const cleanPhone = phone
+        .trim()
+        .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+        .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
       const cleanCurrentPin = currentPin.trim();
       const cleanNewPin = newPin.trim();
 
       if (cleanName.length < 3 || cleanName.length > 80) {
         return { ok: false, message: 'الاسم بالكامل يجب أن يكون بين 3 و 80 حرفاً.' };
       }
-      if (cleanPhone.length > 0) {
-        const digitsOnly = cleanPhone.replace(/\D/g, '');
-        if (digitsOnly.length < 7 || cleanPhone.length > 20) {
-          return { ok: false, message: 'يرجى إدخال رقم هاتف صحيح أو تركه فارغاً.' };
-        }
+      const digitsOnly = cleanPhone.replace(/\D/g, '');
+      if (digitsOnly.length < 8 || cleanPhone.length > 20) {
+        return { ok: false, message: 'يرجى إدخال رقم موبايل / واتساب صحيح (8 أرقام على الأقل).' };
       }
 
       let latestUsers = users;

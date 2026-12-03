@@ -269,19 +269,32 @@ class ChallengeRepository(
         )
     }
 
+    private fun normalizeDigitsToAscii(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        raw.trim().forEach { ch ->
+            when (ch) {
+                in '٠'..'٩' -> sb.append(('0'.code + (ch.code - '٠'.code)).toChar())
+                in '۰'..'۹' -> sb.append(('0'.code + (ch.code - '۰'.code)).toChar())
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
     suspend fun loginOrRegisterYouth(
         fullName: String,
         pin: String,
         phone: String
     ): Result<String> {
         val cleanName = fullName.trim()
-        val cleanPin = pin.trim()
-        val cleanPhone = phone.trim()
+        val cleanPin = normalizeDigitsToAscii(pin)
+        val cleanPhone = normalizeDigitsToAscii(phone)
+        val phoneDigitsCount = cleanPhone.count { it in '0'..'9' }
 
         if (cleanName.length < 3) {
             return Result.failure(IllegalArgumentException("يرجى كتابة الاسم بالكامل (3 أحرف على الأقل)"))
         }
-        if (cleanPin.length != 4 || !cleanPin.all { it.isDigit() }) {
+        if (cleanPin.length != 4 || !cleanPin.all { it in '0'..'9' }) {
             return Result.failure(IllegalArgumentException("الرقم السري (PIN) يجب أن يتكون من 4 أرقام فقط"))
         }
 
@@ -292,12 +305,27 @@ class ChallengeRepository(
         val existing = userDao.findByName(cleanName)
         return if (existing != null) {
             if (PinHasher.matches(cleanPin, existing.pinHash)) {
+                // If an existing user previously had no phone and just provided a valid one, save it
+                if (existing.phone.isBlank() && phoneDigitsCount >= 8 && cleanPhone.length <= 20) {
+                    val updatedExisting = existing.copy(phone = cleanPhone)
+                    if (supabase.isConfigured) {
+                        supabase.upsertUser(updatedExisting)
+                    }
+                    userDao.upsert(updatedExisting)
+                }
                 preferences.setActiveUserId(existing.id)
                 Result.success("مرحباً بعودتك يا ${existing.fullName}!")
             } else {
                 Result.failure(IllegalArgumentException("الرقم السري غير صحيح لهذا الاسم. تواصل مع الخادم لإعادة تعيينه."))
             }
         } else {
+            if (cleanPhone.isEmpty()) {
+                return Result.failure(IllegalArgumentException("رقم الموبايل / واتساب إلزامي لإتمام الاشتراك"))
+            }
+            if (phoneDigitsCount < 8 || cleanPhone.length > 20) {
+                return Result.failure(IllegalArgumentException("يرجى إدخال رقم موبايل / واتساب صحيح (8 أرقام على الأقل)"))
+            }
+
             val newUser = YouthUser(
                 id = UUID.randomUUID().toString(),
                 fullName = cleanName,
@@ -333,18 +361,16 @@ class ChallengeRepository(
         newPin: String
     ): Result<String> {
         val cleanName = fullName.trim()
-        val cleanPhone = phone.trim()
-        val cleanCurrentPin = currentPin.trim()
-        val cleanNewPin = newPin.trim()
+        val cleanPhone = normalizeDigitsToAscii(phone)
+        val cleanCurrentPin = normalizeDigitsToAscii(currentPin)
+        val cleanNewPin = normalizeDigitsToAscii(newPin)
 
         if (cleanName.length < 3 || cleanName.length > 80) {
             return Result.failure(IllegalArgumentException("الاسم بالكامل يجب أن يكون بين 3 و 80 حرفاً."))
         }
-        if (cleanPhone.isNotEmpty()) {
-            val digitsCount = cleanPhone.count { it.isDigit() }
-            if (digitsCount < 7 || cleanPhone.length > 20) {
-                return Result.failure(IllegalArgumentException("يرجى إدخال رقم هاتف صحيح أو تركه فارغاً."))
-            }
+        val digitsCount = cleanPhone.count { it in '0'..'9' }
+        if (digitsCount < 8 || cleanPhone.length > 20) {
+            return Result.failure(IllegalArgumentException("يرجى إدخال رقم موبايل / واتساب صحيح (8 أرقام على الأقل)."))
         }
 
         if (supabase.isConfigured) {

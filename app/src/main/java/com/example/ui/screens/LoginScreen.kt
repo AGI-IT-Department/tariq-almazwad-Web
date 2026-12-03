@@ -230,7 +230,7 @@ fun LoginScreen(
                         color = MidnightTeal
                     )
                     Text(
-                        text = "اكتب اسمك بالكامل ورقم سري من 4 أرقام لتبدأ فوراً بدون إيميل أو تعقيد.",
+                        text = "اكتب اسمك بالكامل ورقم سري من 4 أرقام ورقم موبايلك لتبدأ فوراً بدون إيميل أو تعقيد.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -267,8 +267,14 @@ fun LoginScreen(
                     OutlinedTextField(
                         value = phone,
                         onValueChange = { phone = it },
-                        label = { Text("رقم الموبايل / واتساب (اختياري)") },
+                        label = { Text("رقم الموبايل / واتساب *") },
                         placeholder = { Text("مثال: 0501234567") },
+                        supportingText = {
+                            Text(
+                                text = "إلزامي للاشتراك الجديد للتواصل والتذكير بالمهام",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
                         leadingIcon = { Icon(Icons.Filled.Phone, contentDescription = null) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                         singleLine = true,
