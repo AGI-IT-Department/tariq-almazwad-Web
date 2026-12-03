@@ -131,6 +131,8 @@ import com.example.ui.theme.RejectedRed
 import com.example.ui.theme.RejectedRedBg
 import com.example.ui.theme.WarmGold
 import com.example.ui.theme.WhatsAppGreen
+import java.util.Calendar
+import java.util.Locale
 
 @Composable
 fun AdminDashboardScreen(
@@ -1425,16 +1427,143 @@ private fun AdminPendingQueueTab(
 }
 
 private fun normalizeArabicSearch(input: String): String {
-    return input
-        .trim()
-        .lowercase()
-        .replace(Regex("[\\u064B-\\u065F\\u0670]"), "")
-        .replace('أ', 'ا')
-        .replace('إ', 'ا')
-        .replace('آ', 'ا')
-        .replace('ة', 'ه')
-        .replace('ى', 'ي')
+    val sb = StringBuilder(input.length)
+    input.trim().lowercase(Locale.ROOT).forEach { ch ->
+        when (ch) {
+            in '٠'..'٩' -> sb.append(('0'.code + (ch.code - '٠'.code)).toChar())
+            in '۰'..'۹' -> sb.append(('0'.code + (ch.code - '۰'.code)).toChar())
+            in '\u064B'..'\u065F', '\u0670' -> Unit
+            'أ', 'إ', 'آ' -> sb.append('ا')
+            'ة' -> sb.append('ه')
+            'ى' -> sb.append('ي')
+            else -> sb.append(ch)
+        }
+    }
+    return sb.toString()
 }
+
+private val arabicMonthSearchAliases: List<Pair<Int, List<String>>> = listOf(
+    1 to listOf("يناير", "جانفي", "jan", "january"),
+    2 to listOf("فبراير", "فيفري", "feb", "february"),
+    3 to listOf("مارس", "mar", "march"),
+    4 to listOf("ابريل", "افريل", "apr", "april"),
+    5 to listOf("مايو", "ماي", "may"),
+    6 to listOf("يونيو", "جوان", "jun", "june"),
+    7 to listOf("يوليو", "جويلية", "jul", "july"),
+    8 to listOf("اغسطس", "اوت", "aug", "august"),
+    9 to listOf("سبتمبر", "sep", "sept", "september"),
+    10 to listOf("اكتوبر", "oct", "october"),
+    11 to listOf("نوفمبر", "nov", "november"),
+    12 to listOf("ديسمبر", "dec", "december")
+)
+
+private data class ParsedRegistrationDateQuery(
+    val day: Int? = null,
+    val month: Int? = null,
+    val year: Int? = null
+)
+
+private fun formatRegistrationDateShort(epochMillis: Long): String {
+    if (epochMillis <= 0L) return "—"
+    val cal = Calendar.getInstance().apply { timeInMillis = epochMillis }
+    return String.format(
+        Locale.US,
+        "%02d/%02d/%04d",
+        cal.get(Calendar.DAY_OF_MONTH),
+        cal.get(Calendar.MONTH) + 1,
+        cal.get(Calendar.YEAR)
+    )
+}
+
+private fun parseRegistrationDateQuery(rawQuery: String): ParsedRegistrationDateQuery? {
+    val norm = normalizeArabicSearch(rawQuery).replace(Regex("\\s+"), " ")
+    if (norm.isEmpty()) return null
+
+    // 1) yyyy-mm-dd or yyyy/mm/dd
+    Regex("^(\\d{4})[/\\-.](\\d{1,2})[/\\-.](\\d{1,2})$").matchEntire(norm)?.let { m ->
+        val year = m.groupValues[1].toIntOrNull()
+        val month = m.groupValues[2].toIntOrNull()
+        val day = m.groupValues[3].toIntOrNull()
+        if (year != null && month != null && day != null && month in 1..12 && day in 1..31) {
+            return ParsedRegistrationDateQuery(day = day, month = month, year = year)
+        }
+    }
+
+    // 2) d/m or d/m/yy or d/m/yyyy
+    Regex("^(\\d{1,2})[/\\-.](\\d{1,2})(?:[/\\-.](\\d{2,4}))?$").matchEntire(norm)?.let { m ->
+        val day = m.groupValues[1].toIntOrNull()
+        val month = m.groupValues[2].toIntOrNull()
+        val rawYear = m.groupValues[3].takeIf { it.isNotEmpty() }?.toIntOrNull()
+        val year = rawYear?.let { if (it < 100) it + 2000 else it }
+        if (month != null && day != null && month in 1..12 && day in 1..31) {
+            return ParsedRegistrationDateQuery(day = day, month = month, year = year)
+        }
+    }
+
+    // 3) yyyy-mm or mm/yyyy
+    Regex("^(\\d{4})[/\\-.](\\d{1,2})$").matchEntire(norm)?.let { m ->
+        val year = m.groupValues[1].toIntOrNull()
+        val month = m.groupValues[2].toIntOrNull()
+        if (year != null && month != null && month in 1..12) {
+            return ParsedRegistrationDateQuery(month = month, year = year)
+        }
+    }
+    Regex("^(\\d{1,2})[/\\-.](\\d{4})$").matchEntire(norm)?.let { m ->
+        val month = m.groupValues[1].toIntOrNull()
+        val year = m.groupValues[2].toIntOrNull()
+        if (year != null && month != null && month in 1..12) {
+            return ParsedRegistrationDateQuery(month = month, year = year)
+        }
+    }
+
+    // 4) "3 ديسمبر" or "3 ديسمبر 2026"
+    Regex("^(\\d{1,2})\\s+([^\\d\\s]+)(?:\\s+(\\d{2,4}))?$").matchEntire(norm)?.let { m ->
+        val day = m.groupValues[1].toIntOrNull()
+        val word = m.groupValues[2]
+        val rawYear = m.groupValues[3].takeIf { it.isNotEmpty() }?.toIntOrNull()
+        val year = rawYear?.let { if (it < 100) it + 2000 else it }
+        val foundMonth = arabicMonthSearchAliases.firstOrNull { (_, aliases) ->
+            aliases.any { a -> a == word || (word.length >= 3 && a.startsWith(word)) }
+        }?.first
+        if (foundMonth != null && day != null && day in 1..31) {
+            return ParsedRegistrationDateQuery(day = day, month = foundMonth, year = year)
+        }
+    }
+
+    // 5) "ديسمبر" or "ديسمبر 2026"
+    Regex("^([^\\d\\s]+)(?:\\s+(\\d{4}))?$").matchEntire(norm)?.let { m ->
+        val word = m.groupValues[1]
+        if (word.length >= 3) {
+            val year = m.groupValues[2].takeIf { it.isNotEmpty() }?.toIntOrNull()
+            val foundMonth = arabicMonthSearchAliases.firstOrNull { (_, aliases) ->
+                aliases.any { a -> a == word || a.startsWith(word) }
+            }?.first
+            if (foundMonth != null) {
+                return ParsedRegistrationDateQuery(month = foundMonth, year = year)
+            }
+        }
+    }
+
+    return null
+}
+
+private fun matchesRegistrationDate(epochMillis: Long, parsed: ParsedRegistrationDateQuery?): Boolean {
+    if (parsed == null || epochMillis <= 0L) return false
+    val cal = Calendar.getInstance().apply { timeInMillis = epochMillis }
+    val day = cal.get(Calendar.DAY_OF_MONTH)
+    val month = cal.get(Calendar.MONTH) + 1
+    val year = cal.get(Calendar.YEAR)
+    if (parsed.day != null && day != parsed.day) return false
+    if (parsed.month != null && month != parsed.month) return false
+    if (parsed.year != null && year != parsed.year) return false
+    return true
+}
+
+private data class LeaderboardFilteredRow(
+    val entry: LeaderboardEntry,
+    val matchedTaskSubs: List<TaskSubmission>,
+    val matchedByDate: Boolean
+)
 
 private fun shortAdminTaskChipLabel(title: String): String = when {
     title.contains("قراءة الإنجيل") -> "الإنجيل اليومي"
@@ -1494,12 +1623,14 @@ private fun AdminLeaderboardAndUsersTab(
     }
 
     val normalizedQuery = remember(query) { normalizeArabicSearch(query) }
+    val parsedDateQuery = remember(query) { parseRegistrationDateQuery(query) }
     val selectedTask = remember(activeTasks, selectedTaskId) {
         selectedTaskId?.let { id -> activeTasks.firstOrNull { it.id == id } }
     }
 
-    val filteredWithMatches = remember(entries, submissionsByUser, selectedTaskId, normalizedQuery, query, taskTitleById) {
+    val filteredWithMatches = remember(entries, submissionsByUser, selectedTaskId, normalizedQuery, parsedDateQuery, query, taskTitleById) {
         val rawQ = query.trim()
+        val digitsQ = normalizeSearchDigits(rawQ)
         entries.mapNotNull { entry ->
             val userSubs = submissionsByUser[entry.user.id].orEmpty()
             val validTaskSubs = userSubs.filter {
@@ -1514,12 +1645,19 @@ private fun AdminLeaderboardAndUsersTab(
             if (selectedTaskId != null && chipMatchedSubs.isEmpty()) return@mapNotNull null
 
             if (normalizedQuery.isEmpty()) {
-                return@mapNotNull entry to chipMatchedSubs
+                return@mapNotNull LeaderboardFilteredRow(
+                    entry = entry,
+                    matchedTaskSubs = chipMatchedSubs,
+                    matchedByDate = false
+                )
             }
 
             val nameOrPhoneMatch =
                 normalizeArabicSearch(entry.user.fullName).contains(normalizedQuery) ||
-                    entry.user.phone.contains(rawQ)
+                    entry.user.phone.contains(rawQ) ||
+                    (digitsQ.isNotEmpty() && normalizeSearchDigits(entry.user.phone).contains(digitsQ))
+
+            val dateMatch = matchesRegistrationDate(entry.user.createdAt, parsedDateQuery)
 
             val queryPool = if (selectedTaskId != null) chipMatchedSubs else validTaskSubs
             val queryTaskSubs = queryPool.filter { s ->
@@ -1528,9 +1666,13 @@ private fun AdminLeaderboardAndUsersTab(
                     normalizeArabicSearch(liveTitle).contains(normalizedQuery)
             }
 
-            if (!nameOrPhoneMatch && queryTaskSubs.isEmpty()) return@mapNotNull null
+            if (!nameOrPhoneMatch && !dateMatch && queryTaskSubs.isEmpty()) return@mapNotNull null
 
-            entry to (if (queryTaskSubs.isNotEmpty()) queryTaskSubs else chipMatchedSubs)
+            LeaderboardFilteredRow(
+                entry = entry,
+                matchedTaskSubs = if (queryTaskSubs.isNotEmpty()) queryTaskSubs else chipMatchedSubs,
+                matchedByDate = dateMatch
+            )
         }
     }
     val hasActiveFilter = normalizedQuery.isNotEmpty() || selectedTaskId != null
@@ -1637,7 +1779,7 @@ private fun AdminLeaderboardAndUsersTab(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                label = { Text("بحث بالاسم أو الموبايل أو اسم المهمة...") },
+                label = { Text("بحث بالاسم أو الموبايل أو المهمة أو تاريخ الاشتراك...") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
@@ -1724,10 +1866,13 @@ private fun AdminLeaderboardAndUsersTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (selectedTask != null) {
-                                "أتمّوا «${shortAdminTaskChipLabel(selectedTask.title)}»: ${filteredWithMatches.size} من ${entries.size} مشارك"
-                            } else {
-                                "نتائج البحث: ${filteredWithMatches.size} من ${entries.size} مشارك"
+                            text = when {
+                                selectedTask != null ->
+                                    "أتمّوا «${shortAdminTaskChipLabel(selectedTask.title)}»: ${filteredWithMatches.size} من ${entries.size} مشارك"
+                                parsedDateQuery != null ->
+                                    "المشتركون في «${query.trim()}»: ${filteredWithMatches.size} من ${entries.size} مشارك"
+                                else ->
+                                    "نتائج البحث: ${filteredWithMatches.size} من ${entries.size} مشارك"
                             },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
@@ -1768,7 +1913,10 @@ private fun AdminLeaderboardAndUsersTab(
                 }
             }
         } else {
-            items(filteredWithMatches, key = { it.first.user.id }) { (entry, matchedTaskSubs) ->
+            items(filteredWithMatches, key = { it.entry.user.id }) { row ->
+                val entry = row.entry
+                val matchedTaskSubs = row.matchedTaskSubs
+                val matchedByDate = row.matchedByDate
                 val isTop10 = entry.rank in 1..FastCalendar.TOP_PRIZE_RANKS
                 val isExpanded = expandedUserId == entry.user.id
                 val medalColor = when (entry.rank) {
@@ -1787,6 +1935,9 @@ private fun AdminLeaderboardAndUsersTab(
                         }
                         counts.entries.joinToString(" • ") { (t, c) -> if (c > 1) "$t (${c}×)" else t }
                     }
+                }
+                val joinedShortDate = remember(entry.user.createdAt) {
+                    formatRegistrationDateShort(entry.user.createdAt)
                 }
 
                 Card(
@@ -1876,6 +2027,16 @@ private fun AdminLeaderboardAndUsersTab(
                                         }
                                     }
                                 }
+                                Text(
+                                    text = "اشتراك: $joinedShortDate",
+                                    fontSize = 11.sp,
+                                    lineHeight = 14.sp,
+                                    fontWeight = if (matchedByDate) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (matchedByDate) prizeAccentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("user_joined_date_${entry.user.id}")
+                                )
                                 if (matchedTaskSummary != null) {
                                     Text(
                                         text = "✓ $matchedTaskSummary",
@@ -1928,6 +2089,11 @@ private fun AdminLeaderboardAndUsersTab(
                                         Text(
                                             text = if (entry.user.phone.isNotBlank()) "📱 ${entry.user.phone}" else "بدون رقم واتساب",
                                             style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "تاريخ الاشتراك: ${formatTimestampArabic(entry.user.createdAt)}",
+                                            style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         Text(

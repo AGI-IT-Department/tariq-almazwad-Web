@@ -7,6 +7,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.zip.ZipEntry
@@ -359,7 +360,8 @@ object ExcelExporter {
         val participationPct: Int,
         val completionPct: Int,
         val activeYouth: Int,
-        val completedTasks: Int
+        val completedTasks: Int,
+        val registeredUsers: Int
     )
 
     private data class ComputedDataset(
@@ -625,6 +627,20 @@ object ExcelExporter {
         }
 
         // 4) Full Fast Daily Progress (30 Nov 2026 -> 5 Jan 2027, all 37 days)
+        val userCreatedIsos = input.users.map { u ->
+            if (u.createdAt <= 0L) {
+                FastCalendar.START_DATE.toIsoString()
+            } else {
+                val cal = Calendar.getInstance().apply { timeInMillis = u.createdAt }
+                String.format(
+                    Locale.US,
+                    "%04d-%02d-%02d",
+                    cal.get(Calendar.YEAR),
+                    cal.get(Calendar.MONTH) + 1,
+                    cal.get(Calendar.DAY_OF_MONTH)
+                )
+            }
+        }
         val fullFastDailyRows = mutableListOf<FullFastDailyRow>()
         for (dayOffset in 0 until FastCalendar.FAST_DAYS_COUNT) {
             val d = FastCalendar.START_DATE.plusDays(dayOffset)
@@ -641,6 +657,9 @@ object ExcelExporter {
                 }
             }
 
+            val isFutureDay = iso > todayIso && activeYouthSet.isEmpty()
+            val registeredUsers = if (isFutureDay) 0 else userCreatedIsos.count { it <= iso }
+
             fullFastDailyRows.add(
                 FullFastDailyRow(
                     iso = iso,
@@ -648,7 +667,8 @@ object ExcelExporter {
                     participationPct = ((activeYouthSet.size * 100.0) / safeUsersCount).roundToInt().coerceIn(0, 100),
                     completionPct = ((validPairs.size * 100.0) / (safeUsersCount * safeDailyCount)).roundToInt().coerceIn(0, 100),
                     activeYouth = activeYouthSet.size,
-                    completedTasks = validPairs.size
+                    completedTasks = validPairs.size,
+                    registeredUsers = registeredUsers
                 )
             )
         }
@@ -1071,7 +1091,8 @@ object ExcelExporter {
             "نسبة المشاركة %",
             "نسبة الإنجاز %",
             "الشباب المتفاعلون",
-            "المهام المنجزة"
+            "المهام المنجزة",
+            "عدد المشتركين"
         )
         val rows = mutableListOf(buildHeaderRow(headers))
         ds.fullFastDailyRows.forEachIndexed { idx, row ->
@@ -1086,13 +1107,14 @@ object ExcelExporter {
                 pctCell("C$rowNum", pctStyle, row.participationPct) +
                 pctCell("D$rowNum", pctStyle, row.completionPct) +
                 numCell("E$rowNum", numStyle, row.activeYouth) +
-                numCell("F$rowNum", numStyle, row.completedTasks)
+                numCell("F$rowNum", numStyle, row.completedTasks) +
+                numCell("G$rowNum", numStyle, row.registeredUsers)
             rows.add("""<row r="$rowNum" ht="24" customHeight="1">$cells</row>""")
         }
 
         return wrapWorksheetXml(
             rowsXml = rows,
-            colWidths = listOf(15, 16, 18, 17, 18, 16),
+            colWidths = listOf(15, 16, 18, 17, 18, 16, 16),
             totalRows = max(ds.fullFastDailyRows.size + 1, 2),
             drawingRelId = "rId1"
         )
@@ -1118,6 +1140,10 @@ object ExcelExporter {
             val dec = String.format(Locale.US, "%.3f", row.completionPct.coerceIn(0, 100) / 100.0)
                 .trimEnd('0').trimEnd('.')
             """            <c:pt idx="$i"><c:v>$dec</c:v></c:pt>"""
+        }.joinToString("\n")
+
+        val subscribersPoints = rows.mapIndexed { i, row ->
+            """            <c:pt idx="$i"><c:v>${row.registeredUsers}</c:v></c:pt>"""
         }.joinToString("\n")
 
         return """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -1251,6 +1277,60 @@ $completionPoints
         <c:axId val="111111"/>
         <c:axId val="222222"/>
       </c:lineChart>
+      <c:lineChart>
+        <c:grouping val="standard"/>
+        <c:varyColors val="0"/>
+        <c:ser>
+          <c:idx val="2"/>
+          <c:order val="2"/>
+          <c:tx>
+            <c:strRef>
+              <c:f>$escapedSheetRef!${'$'}G${'$'}1</c:f>
+              <c:strCache>
+                <c:ptCount val="1"/>
+                <c:pt idx="0"><c:v>عدد المشتركين</c:v></c:pt>
+              </c:strCache>
+            </c:strRef>
+          </c:tx>
+          <c:spPr>
+            <a:ln w="28575" cap="rnd">
+              <a:solidFill><a:srgbClr val="7A1F2E"/></a:solidFill>
+            </a:ln>
+          </c:spPr>
+          <c:marker>
+            <c:symbol val="circle"/>
+            <c:size val="5"/>
+            <c:spPr>
+              <a:solidFill><a:srgbClr val="7A1F2E"/></a:solidFill>
+              <a:ln><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:ln>
+            </c:spPr>
+          </c:marker>
+          <c:cat>
+            <c:strRef>
+              <c:f>$escapedSheetRef!${'$'}B${'$'}2:${'$'}B${'$'}$endRow</c:f>
+              <c:strCache>
+                <c:ptCount val="$count"/>
+$catPoints
+              </c:strCache>
+            </c:strRef>
+          </c:cat>
+          <c:val>
+            <c:numRef>
+              <c:f>$escapedSheetRef!${'$'}G${'$'}2:${'$'}G${'$'}$endRow</c:f>
+              <c:numCache>
+                <c:formatCode>0</c:formatCode>
+                <c:ptCount val="$count"/>
+$subscribersPoints
+              </c:numCache>
+            </c:numRef>
+          </c:val>
+          <c:smooth val="1"/>
+        </c:ser>
+        <c:marker val="1"/>
+        <c:smooth val="1"/>
+        <c:axId val="333333"/>
+        <c:axId val="444444"/>
+      </c:lineChart>
       <c:catAx>
         <c:axId val="111111"/>
         <c:scaling><c:orientation val="minMax"/></c:scaling>
@@ -1288,6 +1368,38 @@ $completionPoints
         <c:crosses val="autoZero"/>
         <c:crossBetween val="between"/>
       </c:valAx>
+      <c:catAx>
+        <c:axId val="333333"/>
+        <c:scaling><c:orientation val="minMax"/></c:scaling>
+        <c:delete val="1"/>
+        <c:axPos val="t"/>
+        <c:numFmt formatCode="General" sourceLinked="1"/>
+        <c:majorTickMark val="none"/>
+        <c:minorTickMark val="none"/>
+        <c:tickLblPos val="none"/>
+        <c:crossAx val="444444"/>
+        <c:crosses val="autoZero"/>
+        <c:auto val="1"/>
+        <c:lblAlgn val="ctr"/>
+        <c:lblOffset val="100"/>
+      </c:catAx>
+      <c:valAx>
+        <c:axId val="444444"/>
+        <c:scaling>
+          <c:orientation val="minMax"/>
+          <c:min val="0"/>
+        </c:scaling>
+        <c:delete val="0"/>
+        <c:axPos val="r"/>
+        <c:numFmt formatCode="0" sourceLinked="0"/>
+        <c:majorTickMark val="none"/>
+        <c:minorTickMark val="none"/>
+        <c:tickLblPos val="nextTo"/>
+        <c:spPr><a:ln><a:noFill/></a:ln></c:spPr>
+        <c:crossAx val="333333"/>
+        <c:crosses val="max"/>
+        <c:crossBetween val="between"/>
+      </c:valAx>
     </c:plotArea>
     <c:legend>
       <c:legendPos val="b"/>
@@ -1303,13 +1415,13 @@ $completionPoints
 <xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <xdr:twoCellAnchor>
     <xdr:from>
-      <xdr:col>7</xdr:col>
+      <xdr:col>8</xdr:col>
       <xdr:colOff>0</xdr:colOff>
       <xdr:row>1</xdr:row>
       <xdr:rowOff>0</xdr:rowOff>
     </xdr:from>
     <xdr:to>
-      <xdr:col>20</xdr:col>
+      <xdr:col>21</xdr:col>
       <xdr:colOff>0</xdr:colOff>
       <xdr:row>24</xdr:row>
       <xdr:rowOff>0</xdr:rowOff>

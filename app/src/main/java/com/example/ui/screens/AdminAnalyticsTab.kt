@@ -99,6 +99,8 @@ private data class FullFastChartPoint(
     val fullArabicLabel: String,
     val participationPct: Int?,
     val completionPct: Int?,
+    val registeredUsers: Int?,
+    val newRegistrations: Int,
     val activeYouth: Int,
     val completedTasks: Int,
     val isFuture: Boolean
@@ -164,6 +166,27 @@ private fun extractSubIso(sub: TaskSubmission): String {
         cal.get(Calendar.MONTH) + 1,
         cal.get(Calendar.DAY_OF_MONTH)
     )
+}
+
+private fun timestampToIsoDate(epochMillis: Long): String {
+    if (epochMillis <= 0L) return FastCalendar.START_DATE.toIsoString()
+    val cal = Calendar.getInstance().apply { timeInMillis = epochMillis }
+    return String.format(
+        Locale.US,
+        "%04d-%02d-%02d",
+        cal.get(Calendar.YEAR),
+        cal.get(Calendar.MONTH) + 1,
+        cal.get(Calendar.DAY_OF_MONTH)
+    )
+}
+
+private fun niceCountAxisMax(maxCount: Int): Int {
+    val target = kotlin.math.ceil(maxCount * 1.08).toInt().coerceAtLeast(4)
+    return when {
+        target <= 12 -> ((target + 3) / 4) * 4
+        target <= 40 -> ((target + 7) / 8) * 8
+        else -> ((target + 19) / 20) * 20
+    }
 }
 
 private fun inferSubFrequency(sub: TaskSubmission, taskById: Map<String, ChallengeTask>): TaskFrequency {
@@ -267,8 +290,12 @@ fun AdminSpiritualAnalyticsTab(
         }
     }
 
+    val userCreatedIsos = remember(allUsers) {
+        allUsers.map { timestampToIsoDate(it.createdAt) }
+    }
+
     // 1B) Full-Fast 37 Days (30 Nov 2026 -> 5 Jan 2027)
-    val fullFastPoints = remember(todayIso, validSubmissions, taskById, safeUsers, safeDaily) {
+    val fullFastPoints = remember(todayIso, validSubmissions, taskById, safeUsers, safeDaily, userCreatedIsos) {
         (0 until FastCalendar.FAST_DAYS_COUNT).map { offset ->
             val d = addDaysToDate(FastCalendar.START_DATE, offset)
             val iso = d.toIsoString()
@@ -282,7 +309,13 @@ fun AdminSpiritualAnalyticsTab(
                     users.add(s.userId)
                 }
             }
-            val isFuture = iso > todayIso && users.isEmpty()
+            var registeredCount = 0
+            var newRegsCount = 0
+            userCreatedIsos.forEach { cIso ->
+                if (cIso <= iso) registeredCount++
+                if (cIso == iso) newRegsCount++
+            }
+            val isFuture = iso > todayIso && users.isEmpty() && newRegsCount == 0
             val partPct = if (isFuture) null else min(100, ((users.size.toDouble() / safeUsers) * 100.0).roundToInt())
             val compPct = if (isFuture) null else min(100, ((pairs.size.toDouble() / (safeUsers * safeDaily)) * 100.0).roundToInt())
             FullFastChartPoint(
@@ -292,6 +325,8 @@ fun AdminSpiritualAnalyticsTab(
                 fullArabicLabel = d.toShortArabicLabel(),
                 participationPct = partPct,
                 completionPct = compPct,
+                registeredUsers = if (isFuture) null else registeredCount,
+                newRegistrations = newRegsCount,
                 activeYouth = users.size,
                 completedTasks = pairs.size,
                 isFuture = isFuture
@@ -306,6 +341,10 @@ fun AdminSpiritualAnalyticsTab(
     val avgFullCompletion = remember(elapsedFullFast) {
         if (elapsedFullFast.isEmpty()) 0
         else elapsedFullFast.map { it.completionPct ?: 0 }.average().roundToInt()
+    }
+    val usersAxisMax = remember(elapsedFullFast, usersCount) {
+        val maxReg = maxOf(usersCount, elapsedFullFast.maxOfOrNull { it.registeredUsers ?: 0 } ?: 0, 1)
+        niceCountAxisMax(maxReg)
     }
     val defaultSelectedFullDayIdx = remember(fullFastPoints, todayIso) {
         val todayIdx = fullFastPoints.indexOfFirst { it.iso == todayIso }
@@ -656,13 +695,13 @@ fun AdminSpiritualAnalyticsTab(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "تطور المشاركة والإنجاز (30 نوفمبر – 5 يناير)",
+                                    text = "تطور المشاركة والإنجاز وعدد المشتركين (30 نوفمبر – 5 يناير)",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                             Text(
-                                text = "جميع أيام الصوم الـ 37 يوم بيوم • مُدرج في شيت مستقل بالإكسيل",
+                                text = "جميع أيام الصوم الـ 37 مع خط عدد المشتركين يومياً • مُدرج في الإكسيل",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -681,75 +720,104 @@ fun AdminSpiritualAnalyticsTab(
                         }
                     }
 
-                    // 3 Summary Chips
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
+                    // 4 Summary Chips (2x2)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(vertical = 7.dp, horizontal = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Text(
-                                    text = "الأيام المنقضية",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "${elapsedFullFast.size} / ${FastCalendar.FAST_DAYS_COUNT}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = primaryChartColor
-                                )
+                                Column(
+                                    modifier = Modifier.padding(vertical = 7.dp, horizontal = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = "الأيام المنقضية",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "${elapsedFullFast.size} / ${FastCalendar.FAST_DAYS_COUNT}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = primaryChartColor
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = burgundyChartColor.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 7.dp, horizontal = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = "إجمالي المشتركين",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "$usersCount مشترك",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = burgundyChartColor
+                                    )
+                                }
                             }
                         }
-                        Surface(
-                            color = WarmGold.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(vertical = 7.dp, horizontal = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                            Surface(
+                                color = WarmGold.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Text(
-                                    text = "متوسط المشاركة",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "$avgFullParticipation%",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = goldChartColor
-                                )
+                                Column(
+                                    modifier = Modifier.padding(vertical = 7.dp, horizontal = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = "متوسط المشاركة",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "$avgFullParticipation%",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = goldChartColor
+                                    )
+                                }
                             }
-                        }
-                        Surface(
-                            color = primaryChartColor.copy(alpha = 0.12f),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(vertical = 7.dp, horizontal = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                            Surface(
+                                color = primaryChartColor.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Text(
-                                    text = "متوسط الإنجاز",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "$avgFullCompletion%",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = primaryChartColor
-                                )
+                                Column(
+                                    modifier = Modifier.padding(vertical = 7.dp, horizontal = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = "متوسط الإنجاز",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "$avgFullCompletion%",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = primaryChartColor
+                                    )
+                                }
                             }
                         }
                     }
@@ -762,19 +830,37 @@ fun AdminSpiritualAnalyticsTab(
                             border = BorderStroke(0.8.dp, WarmGold.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 10.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                Text(
-                                    text = "اليوم ${selectedPoint.dayNum} • ${selectedPoint.fullArabicLabel}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = primaryChartColor
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "اليوم ${selectedPoint.dayNum} • ${selectedPoint.fullArabicLabel}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = primaryChartColor
+                                    )
+                                    if (!selectedPoint.isFuture) {
+                                        val newBadge = if (selectedPoint.newRegistrations > 0) {
+                                            " (+${selectedPoint.newRegistrations} جدد)"
+                                        } else {
+                                            ""
+                                        }
+                                        Text(
+                                            text = "${selectedPoint.registeredUsers ?: 0} مشترك$newBadge",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = burgundyChartColor
+                                        )
+                                    }
+                                }
                                 if (selectedPoint.isFuture) {
                                     Text(
                                         text = "يوم قادم في الصوم",
@@ -783,9 +869,9 @@ fun AdminSpiritualAnalyticsTab(
                                     )
                                 } else {
                                     Text(
-                                        text = "مشاركة ${selectedPoint.participationPct ?: 0}% (${selectedPoint.activeYouth}) • إنجاز ${selectedPoint.completionPct ?: 0}%",
+                                        text = "مشاركة ${selectedPoint.participationPct ?: 0}% (${selectedPoint.activeYouth}) • إنجاز ${selectedPoint.completionPct ?: 0}% (${selectedPoint.completedTasks} مهمة)",
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
@@ -793,162 +879,249 @@ fun AdminSpiritualAnalyticsTab(
                         }
                     }
 
-                    // Horizontally Scrollable 37-Day Dual-Line Canvas Chart
-                    val dayColWidth = 34.dp
+                    // Horizontally Scrollable 37-Day Triple-Line Canvas Chart with Dual Y-Axis Labels
+                    val dayColWidth = 36.dp
                     val totalChartWidth = dayColWidth * fullFastPoints.size
                     val scrollState = rememberScrollState()
+                    val chartHeight = 180.dp
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(scrollState)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top
                     ) {
-                        Canvas(
+                        // Start Y-Axis: Percentage (100% -> 0%)
+                        Column(
                             modifier = Modifier
-                                .width(totalChartWidth)
-                                .height(175.dp)
+                                .height(chartHeight)
+                                .padding(top = 6.dp, bottom = 4.dp, end = 4.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
+                            horizontalAlignment = Alignment.End
                         ) {
-                            val topPad = 12.dp.toPx()
-                            val bottomPad = 10.dp.toPx()
-                            val chartH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
-                            val colW = size.width / fullFastPoints.size.coerceAtLeast(1)
-
-                            listOf(0f, 0.25f, 0.5f, 0.75f, 1f).forEach { frac ->
-                                val y = topPad + chartH * (1f - frac)
-                                drawLine(
-                                    color = gridLineColor,
-                                    start = Offset(0f, y),
-                                    end = Offset(size.width, y),
-                                    strokeWidth = 1.dp.toPx()
+                            listOf("100%", "75%", "50%", "25%", "0%").forEach { lbl ->
+                                Text(
+                                    text = lbl,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
                                 )
-                            }
-
-                            // Highlight selected day column
-                            val selX = colW * selectedFullDayIdx + colW / 2f
-                            drawLine(
-                                color = goldChartColor.copy(alpha = 0.45f),
-                                start = Offset(selX, topPad),
-                                end = Offset(selX, topPad + chartH),
-                                strokeWidth = 2.dp.toPx()
-                            )
-
-                            val partPts = fullFastPoints.mapIndexedNotNull { idx, pt ->
-                                val v = pt.participationPct ?: return@mapIndexedNotNull null
-                                Offset(
-                                    x = colW * idx + colW / 2f,
-                                    y = topPad + chartH * (1f - (v.coerceIn(0, 100) / 100f))
-                                )
-                            }
-                            val compPts = fullFastPoints.mapIndexedNotNull { idx, pt ->
-                                val v = pt.completionPct ?: return@mapIndexedNotNull null
-                                Offset(
-                                    x = colW * idx + colW / 2f,
-                                    y = topPad + chartH * (1f - (v.coerceIn(0, 100) / 100f))
-                                )
-                            }
-
-                            if (compPts.size >= 2) {
-                                val compArea = Path().apply {
-                                    moveTo(compPts.first().x, topPad + chartH)
-                                    compPts.forEach { lineTo(it.x, it.y) }
-                                    lineTo(compPts.last().x, topPad + chartH)
-                                    close()
-                                }
-                                drawPath(
-                                    path = compArea,
-                                    brush = Brush.verticalGradient(
-                                        colors = listOf(
-                                            primaryChartColor.copy(alpha = 0.28f),
-                                            primaryChartColor.copy(alpha = 0.02f)
-                                        ),
-                                        startY = topPad,
-                                        endY = topPad + chartH
-                                    )
-                                )
-                                val compLine = Path().apply {
-                                    compPts.forEachIndexed { idx, p ->
-                                        if (idx == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
-                                    }
-                                }
-                                drawPath(
-                                    path = compLine,
-                                    color = primaryChartColor,
-                                    style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
-                                )
-                            }
-
-                            if (partPts.size >= 2) {
-                                val partLine = Path().apply {
-                                    partPts.forEachIndexed { idx, p ->
-                                        if (idx == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
-                                    }
-                                }
-                                drawPath(
-                                    path = partLine,
-                                    color = goldChartColor,
-                                    style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
-                                )
-                            }
-
-                            partPts.forEach { p ->
-                                drawCircle(color = goldChartColor, radius = 3.5.dp.toPx(), center = p)
-                            }
-                            compPts.forEach { p ->
-                                drawCircle(color = primaryChartColor, radius = 3.5.dp.toPx(), center = p)
                             }
                         }
 
-                        // Tappable X-axis dates (30/11 .. 5/1)
-                        Row(modifier = Modifier.width(totalChartWidth)) {
-                            fullFastPoints.forEachIndexed { idx, pt ->
-                                val isSel = idx == selectedFullDayIdx
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier
-                                        .width(dayColWidth)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(
-                                            if (isSel) WarmGold.copy(alpha = 0.22f)
-                                            else Color.Transparent
-                                        )
-                                        .clickable { selectedFullDayIdx = idx }
-                                        .padding(vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = if (pt.isFuture) "-" else "${pt.completionPct ?: 0}%",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                        color = if (pt.isFuture) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else primaryChartColor,
-                                        maxLines = 1
-                                    )
-                                    Text(
-                                        text = pt.shortLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isSel) primaryChartColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(scrollState)
+                        ) {
+                            Canvas(
+                                modifier = Modifier
+                                    .width(totalChartWidth)
+                                    .height(chartHeight)
+                            ) {
+                                val topPad = 12.dp.toPx()
+                                val bottomPad = 10.dp.toPx()
+                                val chartH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+                                val colW = size.width / fullFastPoints.size.coerceAtLeast(1)
+
+                                listOf(0f, 0.25f, 0.5f, 0.75f, 1f).forEach { frac ->
+                                    val y = topPad + chartH * (1f - frac)
+                                    drawLine(
+                                        color = gridLineColor,
+                                        start = Offset(0f, y),
+                                        end = Offset(size.width, y),
+                                        strokeWidth = 1.dp.toPx()
                                     )
                                 }
+
+                                // Highlight selected day column
+                                val selX = colW * selectedFullDayIdx + colW / 2f
+                                drawLine(
+                                    color = goldChartColor.copy(alpha = 0.45f),
+                                    start = Offset(selX, topPad),
+                                    end = Offset(selX, topPad + chartH),
+                                    strokeWidth = 2.dp.toPx()
+                                )
+
+                                val partPts = fullFastPoints.mapIndexedNotNull { idx, pt ->
+                                    val v = pt.participationPct ?: return@mapIndexedNotNull null
+                                    Offset(
+                                        x = colW * idx + colW / 2f,
+                                        y = topPad + chartH * (1f - (v.coerceIn(0, 100) / 100f))
+                                    )
+                                }
+                                val compPts = fullFastPoints.mapIndexedNotNull { idx, pt ->
+                                    val v = pt.completionPct ?: return@mapIndexedNotNull null
+                                    Offset(
+                                        x = colW * idx + colW / 2f,
+                                        y = topPad + chartH * (1f - (v.coerceIn(0, 100) / 100f))
+                                    )
+                                }
+                                val regPts = fullFastPoints.mapIndexedNotNull { idx, pt ->
+                                    val v = pt.registeredUsers ?: return@mapIndexedNotNull null
+                                    val frac = (v.toFloat() / usersAxisMax.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    Offset(
+                                        x = colW * idx + colW / 2f,
+                                        y = topPad + chartH * (1f - frac)
+                                    )
+                                }
+
+                                if (compPts.size >= 2) {
+                                    val compArea = Path().apply {
+                                        moveTo(compPts.first().x, topPad + chartH)
+                                        compPts.forEach { lineTo(it.x, it.y) }
+                                        lineTo(compPts.last().x, topPad + chartH)
+                                        close()
+                                    }
+                                    drawPath(
+                                        path = compArea,
+                                        brush = Brush.verticalGradient(
+                                            colors = listOf(
+                                                primaryChartColor.copy(alpha = 0.28f),
+                                                primaryChartColor.copy(alpha = 0.02f)
+                                            ),
+                                            startY = topPad,
+                                            endY = topPad + chartH
+                                        )
+                                    )
+                                    val compLine = Path().apply {
+                                        compPts.forEachIndexed { idx, p ->
+                                            if (idx == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
+                                        }
+                                    }
+                                    drawPath(
+                                        path = compLine,
+                                        color = primaryChartColor,
+                                        style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                                    )
+                                }
+
+                                if (partPts.size >= 2) {
+                                    val partLine = Path().apply {
+                                        partPts.forEachIndexed { idx, p ->
+                                            if (idx == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
+                                        }
+                                    }
+                                    drawPath(
+                                        path = partLine,
+                                        color = goldChartColor,
+                                        style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                                    )
+                                }
+
+                                if (regPts.size >= 2) {
+                                    val regLine = Path().apply {
+                                        regPts.forEachIndexed { idx, p ->
+                                            if (idx == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
+                                        }
+                                    }
+                                    drawPath(
+                                        path = regLine,
+                                        color = burgundyChartColor,
+                                        style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                                    )
+                                }
+
+                                partPts.forEach { p ->
+                                    drawCircle(color = goldChartColor, radius = 3.5.dp.toPx(), center = p)
+                                }
+                                compPts.forEach { p ->
+                                    drawCircle(color = primaryChartColor, radius = 3.5.dp.toPx(), center = p)
+                                }
+                                regPts.forEach { p ->
+                                    drawCircle(color = Color.White, radius = 4.6.dp.toPx(), center = p)
+                                    drawCircle(color = burgundyChartColor, radius = 3.4.dp.toPx(), center = p)
+                                }
+                            }
+
+                            // Tappable X-axis dates (30/11 .. 5/1)
+                            Row(modifier = Modifier.width(totalChartWidth)) {
+                                fullFastPoints.forEachIndexed { idx, pt ->
+                                    val isSel = idx == selectedFullDayIdx
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .width(dayColWidth)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(
+                                                if (isSel) WarmGold.copy(alpha = 0.22f)
+                                                else Color.Transparent
+                                            )
+                                            .clickable { selectedFullDayIdx = idx }
+                                            .padding(vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = if (pt.isFuture) "-" else "${pt.registeredUsers ?: 0}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (pt.isFuture) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f) else burgundyChartColor,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = if (pt.isFuture) "-" else "${pt.completionPct ?: 0}%",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                            color = if (pt.isFuture) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f) else primaryChartColor,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = pt.shortLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (isSel) primaryChartColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // End Y-Axis: Registered Subscribers Count (usersAxisMax -> 0)
+                        Column(
+                            modifier = Modifier
+                                .height(chartHeight)
+                                .padding(top = 6.dp, bottom = 4.dp, start = 4.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
+                            horizontalAlignment = Alignment.Start
+                        ) {
+                            listOf(
+                                usersAxisMax,
+                                (usersAxisMax * 3) / 4,
+                                usersAxisMax / 2,
+                                usersAxisMax / 4,
+                                0
+                            ).forEach { countTick ->
+                                Text(
+                                    text = "$countTick",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = burgundyChartColor,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }
 
                     Text(
-                        text = "اسحب أفقياً واضغط على أي يوم لعرض نسبته من 30 نوفمبر حتى 5 يناير",
+                        text = "اسحب أفقياً واضغط على أي يوم لعرض نسبته وعدد المشتركين من 30 نوفمبر حتى 5 يناير",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        LegendDot(color = goldChartColor, label = "نسبة المشاركة %")
-                        Spacer(modifier = Modifier.width(14.dp))
-                        LegendDot(color = primaryChartColor, label = "نسبة الإنجاز %")
+                        Row(
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            LegendDot(color = goldChartColor, label = "نسبة المشاركة %")
+                            Spacer(modifier = Modifier.width(12.dp))
+                            LegendDot(color = primaryChartColor, label = "نسبة الإنجاز %")
+                        }
+                        LegendDot(color = burgundyChartColor, label = "عدد المشتركين يومياً (المحور الجانبي)")
                     }
                 }
             }

@@ -6,6 +6,8 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  ComposedChart,
+  Line,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -28,6 +30,7 @@ import {
   type FastDate,
   type TaskFrequency,
   type TaskSubmission,
+  type YouthUser,
   FREQUENCY_LABELS,
 } from '../types';
 import {
@@ -40,6 +43,7 @@ import {
 interface AdminAnalyticsTabProps {
   allSubmissions: TaskSubmission[];
   allTasks: ChallengeTask[];
+  allUsers?: YouthUser[];
   allUsersCount: number;
 }
 
@@ -110,9 +114,27 @@ function inferFrequency(sub: TaskSubmission, taskById: Map<string, ChallengeTask
   return 'daily';
 }
 
+function timestampToIsoDate(epochMillis: number): string {
+  if (!epochMillis || epochMillis <= 0) return toIsoString(FastCalendar.START_DATE);
+  const dt = new Date(epochMillis);
+  return toIsoString({
+    year: dt.getFullYear(),
+    month: dt.getMonth() + 1,
+    day: dt.getDate(),
+  });
+}
+
+function niceCountAxisMax(maxCount: number): number {
+  const target = Math.max(4, Math.ceil(maxCount * 1.08));
+  if (target <= 12) return Math.ceil(target / 4) * 4;
+  if (target <= 40) return Math.ceil(target / 8) * 8;
+  return Math.ceil(target / 20) * 20;
+}
+
 export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
   allSubmissions,
   allTasks,
+  allUsers = [],
   allUsersCount,
 }) => {
   const [inclusionMode, setInclusionMode] = useState<InclusionMode>('all_valid');
@@ -198,6 +220,11 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
     });
   }, [today, validSubmissions, taskById, safeUsersCount, safeDailyCount]);
 
+  const userCreatedIsos = useMemo(
+    () => allUsers.map((u) => timestampToIsoDate(u.createdAt)),
+    [allUsers]
+  );
+
   // 1B) Full-Fast Daily Progress (30 Nov 2026 -> 5 Jan 2027, all 37 days)
   const fullFastDailyData = useMemo(() => {
     const start = FastCalendar.START_DATE;
@@ -208,6 +235,8 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
       shortLabel: string;
       participationPct: number | null;
       completionPct: number | null;
+      registeredUsers: number | null;
+      newRegistrations: number;
       activeYouth: number;
       completedTasks: number;
       isFuture: boolean;
@@ -228,7 +257,18 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
         }
       });
 
-      const isFuture = iso > todayIso && activeUsers.size === 0;
+      let registeredCount = 0;
+      let newRegsCount = 0;
+      if (userCreatedIsos.length > 0) {
+        for (const cIso of userCreatedIsos) {
+          if (cIso <= iso) registeredCount += 1;
+          if (cIso === iso) newRegsCount += 1;
+        }
+      } else {
+        registeredCount = allUsersCount;
+      }
+
+      const isFuture = iso > todayIso && activeUsers.size === 0 && newRegsCount === 0;
       const participationPct = isFuture
         ? null
         : Math.min(100, Math.round((activeUsers.size / safeUsersCount) * 100));
@@ -243,13 +283,15 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
         shortLabel: `${d.day}/${d.month}`,
         participationPct,
         completionPct,
+        registeredUsers: isFuture ? null : registeredCount,
+        newRegistrations: newRegsCount,
         activeYouth: activeUsers.size,
         completedTasks: uniquePairs.size,
         isFuture,
       });
     }
     return rows;
-  }, [validSubmissions, taskById, todayIso, safeUsersCount, safeDailyCount]);
+  }, [validSubmissions, taskById, todayIso, safeUsersCount, safeDailyCount, userCreatedIsos, allUsersCount]);
 
   const fullFastStats = useMemo(() => {
     const elapsed = fullFastDailyData.filter((r) => !r.isFuture);
@@ -265,12 +307,26 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
             elapsed.reduce((acc, r) => acc + (r.completionPct ?? 0), 0) / elapsed.length
           )
         : 0;
+    const maxRegistered = Math.max(
+      allUsersCount,
+      ...elapsed.map((r) => r.registeredUsers ?? 0),
+      1
+    );
+    const usersAxisMax = niceCountAxisMax(maxRegistered);
     return {
       elapsedCount: elapsed.length,
       avgParticipation,
       avgCompletion,
+      usersAxisMax,
+      usersAxisTicks: [
+        0,
+        Math.round(usersAxisMax / 4),
+        Math.round(usersAxisMax / 2),
+        Math.round((usersAxisMax * 3) / 4),
+        usersAxisMax,
+      ],
     };
-  }, [fullFastDailyData]);
+  }, [fullFastDailyData, allUsersCount]);
 
   // 2) Weekly Progression across Weeks 1..5 (+ Trial if trial submissions exist)
   const weeklyProgressionData = useMemo(() => {
@@ -637,10 +693,10 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
           <div>
             <h3 className="flex items-center gap-1.5 text-sm font-bold text-midnight">
               <CalendarDays className="h-4 w-4 text-gold-warm" />
-              <span>تطور المشاركة والإنجاز يومياً (30 نوفمبر – 5 يناير)</span>
+              <span>تطور المشاركة والإنجاز وعدد المشتركين (30 نوفمبر – 5 يناير)</span>
             </h3>
             <p className="mt-0.5 text-[11px] text-ink-muted">
-              جميع أيام الصوم (37 يوماً) لمتابعة نمو وتطور التزام الشباب • يُصدَّر في شيت مستقل بالتقرير الإكسيل
+              جميع أيام الصوم (37 يوماً) مع متابعة عدد المشتركين يومياً • يُصدَّر في شيت مستقل بالتقرير الإكسيل
             </p>
           </div>
           <span className="shrink-0 rounded-full bg-gold-warm/20 px-2.5 py-1 text-[11px] font-bold text-midnight">
@@ -649,11 +705,17 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
         </div>
 
         {/* Elapsed Summary Chips */}
-        <div className="mb-3 grid grid-cols-3 gap-2">
+        <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
           <div className="rounded-xl bg-parchment/70 px-2.5 py-2 text-center">
             <p className="text-[10px] font-bold text-ink-muted">الأيام المنقضية</p>
             <p className="mt-0.5 text-sm font-extrabold text-midnight">
               {fullFastStats.elapsedCount} / {FastCalendar.FAST_DAYS_COUNT}
+            </p>
+          </div>
+          <div className="rounded-xl bg-burgundy/10 px-2.5 py-2 text-center">
+            <p className="text-[10px] font-bold text-ink-muted">إجمالي المشتركين</p>
+            <p className="mt-0.5 text-sm font-extrabold text-burgundy">
+              {allUsersCount} مشترك
             </p>
           </div>
           <div className="rounded-xl bg-gold-warm/15 px-2.5 py-2 text-center">
@@ -671,11 +733,11 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
         </div>
 
         <div className="overflow-x-auto pb-1">
-          <div dir="ltr" className="h-[245px] min-w-[1120px]">
+          <div dir="ltr" className="h-[255px] min-w-[1140px]">
             <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-              <AreaChart
+              <ComposedChart
                 data={fullFastDailyData}
-                margin={{ top: 10, right: 14, left: -16, bottom: 2 }}
+                margin={{ top: 10, right: 8, left: -16, bottom: 2 }}
               >
                 <defs>
                   <linearGradient id="fullFastPartGrad" x1="0" y1="0" x2="0" y2="1">
@@ -696,11 +758,24 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
                   tickLine={false}
                 />
                 <YAxis
+                  yAxisId="pct"
                   domain={[0, 100]}
+                  ticks={[0, 25, 50, 75, 100]}
                   tickFormatter={(v: number) => `${v}%`}
                   tick={{ fontSize: 10, fill: COLORS.slateMuted }}
                   axisLine={false}
                   tickLine={false}
+                />
+                <YAxis
+                  yAxisId="users"
+                  orientation="right"
+                  domain={[0, fullFastStats.usersAxisMax]}
+                  ticks={fullFastStats.usersAxisTicks}
+                  allowDecimals={false}
+                  tick={{ fontSize: 10, fill: COLORS.burgundy, fontWeight: 700 }}
+                  axisLine={false}
+                  tickLine={false}
+                  width={34}
                 />
                 <Tooltip
                   content={(props: {
@@ -722,7 +797,11 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
                           <p className="mt-1 text-[11px] text-ink-muted">يوم قادم في رحلة الصوم</p>
                         ) : (
                           <>
-                            <p className="mt-1 text-[11px] font-semibold text-gold-warm">
+                            <p className="mt-1 text-[11px] font-bold text-burgundy">
+                              عدد المشتركين: {row.registeredUsers ?? 0} مشترك
+                              {row.newRegistrations > 0 ? ` (+${row.newRegistrations} جدد)` : ''}
+                            </p>
+                            <p className="text-[11px] font-semibold text-gold-warm">
                               نسبة المشاركة: {row.participationPct ?? 0}% ({row.activeYouth} من {allUsersCount} شاب)
                             </p>
                             <p className="text-[11px] font-semibold text-midnight">
@@ -735,6 +814,7 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
                   }}
                 />
                 <Area
+                  yAxisId="pct"
                   type="monotone"
                   dataKey="participationPct"
                   name="نسبة المشاركة %"
@@ -746,6 +826,7 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
                   connectNulls={false}
                 />
                 <Area
+                  yAxisId="pct"
                   type="monotone"
                   dataKey="completionPct"
                   name="نسبة الإنجاز %"
@@ -756,7 +837,18 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
                   activeDot={{ r: 5, fill: COLORS.midnight }}
                   connectNulls={false}
                 />
-              </AreaChart>
+                <Line
+                  yAxisId="users"
+                  type="monotone"
+                  dataKey="registeredUsers"
+                  name="عدد المشتركين"
+                  stroke={COLORS.burgundy}
+                  strokeWidth={2.5}
+                  dot={{ r: 3.5, fill: COLORS.burgundy, stroke: '#FFFFFF', strokeWidth: 1.2 }}
+                  activeDot={{ r: 5.5, fill: COLORS.burgundy }}
+                  connectNulls={false}
+                />
+              </ComposedChart>
             </ResponsiveContainer>
           </div>
         </div>
@@ -765,7 +857,7 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
           اسحب أفقياً لعرض كامل الأيام من 30 نوفمبر (30/11) حتى 5 يناير (5/1)
         </p>
 
-        <div className="mt-2 flex flex-wrap items-center justify-center gap-4 text-[11px] font-semibold text-ink-muted">
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-3.5 text-[11px] font-semibold text-ink-muted">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full bg-gold-warm" />
             <span>نسبة المشاركة اليومية %</span>
@@ -773,6 +865,10 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full bg-midnight" />
             <span>نسبة إنجاز المهام اليومية %</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-burgundy" />
+            <span>عدد المشتركين يومياً</span>
           </span>
         </div>
       </section>

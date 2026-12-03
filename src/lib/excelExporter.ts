@@ -511,6 +511,7 @@ interface ComputedAdminDataset {
     completionPct: number;
     activeYouth: number;
     completedTasks: number;
+    registeredUsers: number;
   }>;
 }
 
@@ -788,6 +789,16 @@ function computeAdminDataset(input: AdminExcelReportInput): ComputedAdminDataset
   });
 
   // 4) Full Fast Daily Progress (30 Nov 2026 -> 5 Jan 2027, all 37 days)
+  const userCreatedIsos = users.map((u) => {
+    if (!u.createdAt || u.createdAt <= 0) return toIsoString(FastCalendar.START_DATE);
+    const dt = new Date(u.createdAt);
+    return toIsoString({
+      year: dt.getFullYear(),
+      month: dt.getMonth() + 1,
+      day: dt.getDate(),
+    });
+  });
+
   const fullFastDailyRows: ComputedAdminDataset['fullFastDailyRows'] = [];
   for (let dayOffset = 0; dayOffset < FastCalendar.FAST_DAYS_COUNT; dayOffset += 1) {
     const d = addDaysToFastDate(FastCalendar.START_DATE, dayOffset);
@@ -803,6 +814,11 @@ function computeAdminDataset(input: AdminExcelReportInput): ComputedAdminDataset
         activeYouthSet.add(s.userId);
       }
     });
+
+    const isFutureDay = iso > todayIso && activeYouthSet.size === 0;
+    const registeredUsers = isFutureDay
+      ? 0
+      : userCreatedIsos.filter((cIso) => cIso <= iso).length;
 
     const completionPct = Math.min(
       100,
@@ -820,6 +836,7 @@ function computeAdminDataset(input: AdminExcelReportInput): ComputedAdminDataset
       completionPct,
       activeYouth: activeYouthSet.size,
       completedTasks: validPairs.size,
+      registeredUsers,
     });
   }
 
@@ -1314,6 +1331,7 @@ function buildFullFastChartSheetXml(ds: ComputedAdminDataset): string {
     'نسبة الإنجاز %',
     'الشباب المتفاعلون',
     'المهام المنجزة',
+    'عدد المشتركين',
   ];
 
   const rowsXml: string[] = [buildHeaderRow(headers)];
@@ -1331,13 +1349,14 @@ function buildFullFastChartSheetXml(ds: ComputedAdminDataset): string {
       pctCell(`D${rowNum}`, pctStyle, row.completionPct),
       numCell(`E${rowNum}`, numStyle, row.activeYouth),
       numCell(`F${rowNum}`, numStyle, row.completedTasks),
+      numCell(`G${rowNum}`, numStyle, row.registeredUsers),
     ].join('');
     rowsXml.push(`<row r="${rowNum}" ht="24" customHeight="1">${cells}</row>`);
   });
 
   return wrapWorksheetXml({
     rowsXml,
-    colWidths: [15, 16, 18, 17, 18, 16],
+    colWidths: [15, 16, 18, 17, 18, 16, 16],
     totalRows: Math.max(ds.fullFastDailyRows.length + 1, 2),
     drawingRelId: 'rId1',
   });
@@ -1363,6 +1382,9 @@ function buildFullFastChartXml(ds: ComputedAdminDataset): string {
       const dec = Math.round(Math.max(0, Math.min(100, row.completionPct)) * 10) / 1000;
       return `            <c:pt idx="${i}"><c:v>${dec}</c:v></c:pt>`;
     })
+    .join('\n');
+  const subscribersPoints = rows
+    .map((row, i) => `            <c:pt idx="${i}"><c:v>${row.registeredUsers}</c:v></c:pt>`)
     .join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -1496,6 +1518,60 @@ ${completionPoints}
         <c:axId val="111111"/>
         <c:axId val="222222"/>
       </c:lineChart>
+      <c:lineChart>
+        <c:grouping val="standard"/>
+        <c:varyColors val="0"/>
+        <c:ser>
+          <c:idx val="2"/>
+          <c:order val="2"/>
+          <c:tx>
+            <c:strRef>
+              <c:f>${escapedSheetRef}!$G$1</c:f>
+              <c:strCache>
+                <c:ptCount val="1"/>
+                <c:pt idx="0"><c:v>عدد المشتركين</c:v></c:pt>
+              </c:strCache>
+            </c:strRef>
+          </c:tx>
+          <c:spPr>
+            <a:ln w="28575" cap="rnd">
+              <a:solidFill><a:srgbClr val="7A1F2E"/></a:solidFill>
+            </a:ln>
+          </c:spPr>
+          <c:marker>
+            <c:symbol val="circle"/>
+            <c:size val="5"/>
+            <c:spPr>
+              <a:solidFill><a:srgbClr val="7A1F2E"/></a:solidFill>
+              <a:ln><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:ln>
+            </c:spPr>
+          </c:marker>
+          <c:cat>
+            <c:strRef>
+              <c:f>${escapedSheetRef}!$B$2:$B$${endRow}</c:f>
+              <c:strCache>
+                <c:ptCount val="${count}"/>
+${catPoints}
+              </c:strCache>
+            </c:strRef>
+          </c:cat>
+          <c:val>
+            <c:numRef>
+              <c:f>${escapedSheetRef}!$G$2:$G$${endRow}</c:f>
+              <c:numCache>
+                <c:formatCode>0</c:formatCode>
+                <c:ptCount val="${count}"/>
+${subscribersPoints}
+              </c:numCache>
+            </c:numRef>
+          </c:val>
+          <c:smooth val="1"/>
+        </c:ser>
+        <c:marker val="1"/>
+        <c:smooth val="1"/>
+        <c:axId val="333333"/>
+        <c:axId val="444444"/>
+      </c:lineChart>
       <c:catAx>
         <c:axId val="111111"/>
         <c:scaling><c:orientation val="minMax"/></c:scaling>
@@ -1533,6 +1609,38 @@ ${completionPoints}
         <c:crosses val="autoZero"/>
         <c:crossBetween val="between"/>
       </c:valAx>
+      <c:catAx>
+        <c:axId val="333333"/>
+        <c:scaling><c:orientation val="minMax"/></c:scaling>
+        <c:delete val="1"/>
+        <c:axPos val="t"/>
+        <c:numFmt formatCode="General" sourceLinked="1"/>
+        <c:majorTickMark val="none"/>
+        <c:minorTickMark val="none"/>
+        <c:tickLblPos val="none"/>
+        <c:crossAx val="444444"/>
+        <c:crosses val="autoZero"/>
+        <c:auto val="1"/>
+        <c:lblAlgn val="ctr"/>
+        <c:lblOffset val="100"/>
+      </c:catAx>
+      <c:valAx>
+        <c:axId val="444444"/>
+        <c:scaling>
+          <c:orientation val="minMax"/>
+          <c:min val="0"/>
+        </c:scaling>
+        <c:delete val="0"/>
+        <c:axPos val="r"/>
+        <c:numFmt formatCode="0" sourceLinked="0"/>
+        <c:majorTickMark val="none"/>
+        <c:minorTickMark val="none"/>
+        <c:tickLblPos val="nextTo"/>
+        <c:spPr><a:ln><a:noFill/></a:ln></c:spPr>
+        <c:crossAx val="333333"/>
+        <c:crosses val="max"/>
+        <c:crossBetween val="between"/>
+      </c:valAx>
     </c:plotArea>
     <c:legend>
       <c:legendPos val="b"/>
@@ -1548,13 +1656,13 @@ const DRAWING_1_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <xdr:twoCellAnchor>
     <xdr:from>
-      <xdr:col>7</xdr:col>
+      <xdr:col>8</xdr:col>
       <xdr:colOff>0</xdr:colOff>
       <xdr:row>1</xdr:row>
       <xdr:rowOff>0</xdr:rowOff>
     </xdr:from>
     <xdr:to>
-      <xdr:col>20</xdr:col>
+      <xdr:col>21</xdr:col>
       <xdr:colOff>0</xdr:colOff>
       <xdr:row>24</xdr:row>
       <xdr:rowOff>0</xdr:rowOff>

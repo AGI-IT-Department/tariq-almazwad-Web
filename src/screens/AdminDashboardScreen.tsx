@@ -282,6 +282,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           <AdminAnalyticsTab
             allSubmissions={allSubmissions}
             allTasks={allTasks}
+            allUsers={allUsers}
             allUsersCount={allUsersCount}
           />
         )}
@@ -913,10 +914,125 @@ function normalizeArabicSearch(input: string): string {
   return input
     .trim()
     .toLowerCase()
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
     .replace(/[\u064B-\u065F\u0670]/g, '')
     .replace(/[أإآ]/g, 'ا')
     .replace(/ة/g, 'ه')
     .replace(/ى/g, 'ي');
+}
+
+const ARABIC_MONTH_SEARCH_MAP: Array<{ month: number; aliases: string[] }> = [
+  { month: 1, aliases: ['يناير', 'جانفي', 'jan', 'january'] },
+  { month: 2, aliases: ['فبراير', 'فيفري', 'feb', 'february'] },
+  { month: 3, aliases: ['مارس', 'mar', 'march'] },
+  { month: 4, aliases: ['ابريل', 'افريل', 'apr', 'april'] },
+  { month: 5, aliases: ['مايو', 'ماي', 'may'] },
+  { month: 6, aliases: ['يونيو', 'جوان', 'jun', 'june'] },
+  { month: 7, aliases: ['يوليو', 'جويلية', 'jul', 'july'] },
+  { month: 8, aliases: ['اغسطس', 'اوت', 'aug', 'august'] },
+  { month: 9, aliases: ['سبتمبر', 'sep', 'sept', 'september'] },
+  { month: 10, aliases: ['اكتوبر', 'oct', 'october'] },
+  { month: 11, aliases: ['نوفمبر', 'nov', 'november'] },
+  { month: 12, aliases: ['ديسمبر', 'dec', 'december'] },
+];
+
+function formatRegistrationDateShort(epochMillis: number): string {
+  if (!epochMillis || epochMillis <= 0) return '—';
+  const dt = new Date(epochMillis);
+  const dd = String(dt.getDate()).padStart(2, '0');
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const yyyy = dt.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+interface ParsedDateSearchQuery {
+  day?: number;
+  month?: number;
+  year?: number;
+}
+
+function parseRegistrationDateQuery(rawQuery: string): ParsedDateSearchQuery | null {
+  const norm = normalizeArabicSearch(rawQuery).replace(/\s+/g, ' ');
+  if (!norm) return null;
+
+  // 1) yyyy-mm-dd or yyyy/mm/dd
+  const isoFull = /^(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})$/.exec(norm);
+  if (isoFull) {
+    const year = Number(isoFull[1]);
+    const month = Number(isoFull[2]);
+    const day = Number(isoFull[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return { day, month, year };
+    }
+  }
+
+  // 2) d/m or d/m/yy or d/m/yyyy (supports / - .)
+  const dmy = /^(\d{1,2})[/\-.](\d{1,2})(?:[/\-.](\d{2,4}))?$/.exec(norm);
+  if (dmy) {
+    const day = Number(dmy[1]);
+    const month = Number(dmy[2]);
+    let year = dmy[3] ? Number(dmy[3]) : undefined;
+    if (year !== undefined && year < 100) year += 2000;
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return { day, month, year };
+    }
+  }
+
+  // 3) yyyy-mm or mm/yyyy
+  const ym = /^(\d{4})[/\-.](\d{1,2})$/.exec(norm);
+  if (ym) {
+    const year = Number(ym[1]);
+    const month = Number(ym[2]);
+    if (month >= 1 && month <= 12) return { month, year };
+  }
+  const my = /^(\d{1,2})[/\-.](\d{4})$/.exec(norm);
+  if (my) {
+    const month = Number(my[1]);
+    const year = Number(my[2]);
+    if (month >= 1 && month <= 12) return { month, year };
+  }
+
+  // 4) "3 ديسمبر" or "3 ديسمبر 2026" or "ديسمبر 2026" or "ديسمبر"
+  const dayMonthYear = /^(\d{1,2})\s+([^\d\s]+)(?:\s+(\d{2,4}))?$/.exec(norm);
+  if (dayMonthYear) {
+    const day = Number(dayMonthYear[1]);
+    const word = dayMonthYear[2];
+    let year = dayMonthYear[3] ? Number(dayMonthYear[3]) : undefined;
+    if (year !== undefined && year < 100) year += 2000;
+    const foundMonth = ARABIC_MONTH_SEARCH_MAP.find((m) =>
+      m.aliases.some((a) => a === word || (word.length >= 3 && a.startsWith(word)))
+    );
+    if (foundMonth && day >= 1 && day <= 31) {
+      return { day, month: foundMonth.month, year };
+    }
+  }
+
+  const monthOnlyOrYear = /^([^\d\s]+)(?:\s+(\d{4}))?$/.exec(norm);
+  if (monthOnlyOrYear && monthOnlyOrYear[1].length >= 3) {
+    const word = monthOnlyOrYear[1];
+    const year = monthOnlyOrYear[2] ? Number(monthOnlyOrYear[2]) : undefined;
+    const foundMonth = ARABIC_MONTH_SEARCH_MAP.find((m) =>
+      m.aliases.some((a) => a === word || a.startsWith(word))
+    );
+    if (foundMonth) {
+      return { month: foundMonth.month, year };
+    }
+  }
+
+  return null;
+}
+
+function matchesRegistrationDate(epochMillis: number, parsed: ParsedDateSearchQuery | null): boolean {
+  if (!parsed || !epochMillis || epochMillis <= 0) return false;
+  const dt = new Date(epochMillis);
+  const day = dt.getDate();
+  const month = dt.getMonth() + 1;
+  const year = dt.getFullYear();
+  if (parsed.day !== undefined && day !== parsed.day) return false;
+  if (parsed.month !== undefined && month !== parsed.month) return false;
+  if (parsed.year !== undefined && year !== parsed.year) return false;
+  return true;
 }
 
 function shortAdminTaskChipLabel(title: string): string {
@@ -996,6 +1112,7 @@ const LeaderboardUsersTab: React.FC<{
   }, [allSubmissions]);
 
   const normalizedQuery = useMemo(() => normalizeArabicSearch(query), [query]);
+  const parsedDateQuery = useMemo(() => parseRegistrationDateQuery(query), [query]);
   const selectedTask = useMemo(
     () => (selectedTaskId ? activeTasks.find((t) => t.id === selectedTaskId) ?? null : null),
     [activeTasks, selectedTaskId]
@@ -1003,6 +1120,7 @@ const LeaderboardUsersTab: React.FC<{
 
   const filteredWithMatches = useMemo(() => {
     const rawQ = query.trim();
+    const digitsQ = normalizeDigits(rawQ);
     return entries
       .map((entry) => {
         const userSubs = submissionsByUser.get(entry.user.id) ?? [];
@@ -1021,12 +1139,16 @@ const LeaderboardUsersTab: React.FC<{
           return {
             entry,
             matchedTaskSubs: chipMatchedSubs,
+            matchedByDate: false,
           };
         }
 
         const nameOrPhoneMatch =
           normalizeArabicSearch(entry.user.fullName).includes(normalizedQuery) ||
-          entry.user.phone.includes(rawQ);
+          entry.user.phone.includes(rawQ) ||
+          (digitsQ.length > 0 && normalizeDigits(entry.user.phone).includes(digitsQ));
+
+        const dateMatch = matchesRegistrationDate(entry.user.createdAt, parsedDateQuery);
 
         const queryTaskSubs = (selectedTaskId ? chipMatchedSubs : validTaskSubs).filter((s) => {
           const liveTitle = taskTitleById.get(s.taskId) ?? '';
@@ -1036,18 +1158,32 @@ const LeaderboardUsersTab: React.FC<{
           );
         });
 
-        if (!nameOrPhoneMatch && queryTaskSubs.length === 0) return null;
+        if (!nameOrPhoneMatch && !dateMatch && queryTaskSubs.length === 0) return null;
 
         return {
           entry,
           matchedTaskSubs: queryTaskSubs.length > 0 ? queryTaskSubs : chipMatchedSubs,
+          matchedByDate: dateMatch,
         };
       })
       .filter(
-        (item): item is { entry: LeaderboardEntry; matchedTaskSubs: TaskSubmission[] } =>
-          item !== null
+        (
+          item
+        ): item is {
+          entry: LeaderboardEntry;
+          matchedTaskSubs: TaskSubmission[];
+          matchedByDate: boolean;
+        } => item !== null
       );
-  }, [entries, submissionsByUser, selectedTaskId, normalizedQuery, query, taskTitleById]);
+  }, [
+    entries,
+    submissionsByUser,
+    selectedTaskId,
+    normalizedQuery,
+    parsedDateQuery,
+    query,
+    taskTitleById,
+  ]);
 
   const hasActiveFilter = Boolean(normalizedQuery || selectedTaskId);
 
@@ -1083,7 +1219,7 @@ const LeaderboardUsersTab: React.FC<{
         </div>
       </div>
 
-      {/* Search by Name, Phone, or Task Name */}
+      {/* Search by Name, Phone, Task Name, or Registration Date */}
       <div className="relative">
         <Search className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
         <input
@@ -1091,7 +1227,7 @@ const LeaderboardUsersTab: React.FC<{
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           data-testid="admin_search_users_input"
-          placeholder="بحث بالاسم أو الموبايل أو اسم المهمة..."
+          placeholder="بحث بالاسم أو الموبايل أو المهمة أو تاريخ الاشتراك..."
           className="h-11 w-full rounded-xl border border-parchment-outline bg-white pr-10 pl-9 text-sm outline-none focus:border-midnight"
         />
         {query && (
@@ -1147,7 +1283,9 @@ const LeaderboardUsersTab: React.FC<{
           <span className="font-bold text-midnight">
             {selectedTask
               ? `أتمّوا «${shortAdminTaskChipLabel(selectedTask.title)}»: ${filteredWithMatches.length} من ${entries.length} مشارك`
-              : `نتائج البحث: ${filteredWithMatches.length} من ${entries.length} مشارك`}
+              : parsedDateQuery
+                ? `المشتركون في «${query.trim()}»: ${filteredWithMatches.length} من ${entries.length} مشارك`
+                : `نتائج البحث: ${filteredWithMatches.length} من ${entries.length} مشارك`}
           </span>
           <button
             type="button"
@@ -1168,7 +1306,7 @@ const LeaderboardUsersTab: React.FC<{
         </div>
       ) : (
         <div className="space-y-2">
-          {filteredWithMatches.map(({ entry, matchedTaskSubs }) => {
+          {filteredWithMatches.map(({ entry, matchedTaskSubs, matchedByDate }) => {
             const isTop10 = entry.rank >= 1 && entry.rank <= FastCalendar.TOP_PRIZE_RANKS;
             const isExpanded = expandedUserId === entry.user.id;
             const medalBg =
@@ -1202,6 +1340,8 @@ const LeaderboardUsersTab: React.FC<{
                 .map(([t, c]) => (c > 1 ? `${t} (${c}×)` : t))
                 .join(' • ');
             })();
+
+            const joinedShortDate = formatRegistrationDateShort(entry.user.createdAt);
 
             return (
               <div
@@ -1243,6 +1383,16 @@ const LeaderboardUsersTab: React.FC<{
                         </span>
                       )}
                     </div>
+                    <p
+                      data-testid={`user_joined_date_${entry.user.id}`}
+                      className={`mt-0.5 truncate text-[10.5px] ${
+                        matchedByDate
+                          ? 'font-bold text-burgundy'
+                          : 'font-medium text-ink-muted/85'
+                      }`}
+                    >
+                      اشتراك: {joinedShortDate}
+                    </p>
                     {matchedTaskSummary && (
                       <p className="mt-0.5 truncate text-[11px] font-semibold text-status-approved">
                         ✓ {matchedTaskSummary}
@@ -1282,6 +1432,9 @@ const LeaderboardUsersTab: React.FC<{
                         <div>
                           <p className="text-xs font-medium text-ink-deep">
                             {entry.user.phone.trim() ? `📱 ${entry.user.phone}` : 'بدون رقم واتساب'}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-ink-muted">
+                            تاريخ الاشتراك: {formatTimestampArabic(entry.user.createdAt)}
                           </p>
                           <p className="mt-0.5 text-[11px] text-ink-muted">
                             بونص: {entry.user.bonusPoints} • معلق: {entry.pendingPoints} • مهام معتمدة:{' '}
