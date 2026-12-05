@@ -57,8 +57,11 @@ class ReminderReceiver : BroadcastReceiver() {
                         val allTasks = db.challengeTaskDao().observeAllTasks().first()
                         val allSubs = db.taskSubmissionDao().observeAllSubmissions().first()
 
+                        val isWeekendLiturgical = FastCalendar.isSaturdayOrSunday(today)
                         val dailyTasks = allTasks.filter {
-                            it.isActive && TaskFrequency.fromKey(it.frequency) == TaskFrequency.DAILY
+                            it.isActive &&
+                                TaskFrequency.fromKey(it.frequency) == TaskFrequency.DAILY &&
+                                !FastCalendar.isTaskLiturgicallySuspended(it, today)
                         }
                         val periodKey = FastCalendar.periodKeyForTask(TaskFrequency.DAILY, today)
                         val remaining = if (activeUid != null) {
@@ -79,8 +82,12 @@ class ReminderReceiver : BroadcastReceiver() {
                         val (title, body) = if (remaining > 0) {
                             val activeWeek = WeeklySyllabusSchedule.getActiveWeek(today).activeWeek
                             val fastingMetanias = SpiritualGuides.formatFastingAndMetaniasReminderAr(activeWeek.weekNumber)
-                            "تذكير بإنجازاتك اليومية ✨" to
+                            val bodyText = if (isWeekendLiturgical) {
+                                "متبقي لك $remaining من المهام اليومية اليوم! سجّل إنجازاتك ونقاطك الآن في تحدي طريق المزود."
+                            } else {
                                 "متبقي لك $remaining من المهام اليومية اليوم! تذكير ${activeWeek.titleAr}: $fastingMetanias — سجّل إنجازاتك ونقاطك الآن."
+                            }
+                            "تذكير بإنجازاتك اليومية ✨" to bodyText
                         } else {
                             "أحسنت! أتممت إنجازاتك اليومية 🎉" to
                                 "رائع! سجلت جميع مهامك اليومية اليوم. تابع مركزك واستعد لورد الغد في تحدي طريق المزود."
@@ -102,6 +109,12 @@ class ReminderReceiver : BroadcastReceiver() {
 
         if (id == ReminderScheduler.ID_MORNING_PRAYER) {
             val today = FastDate.today()
+            if (FastCalendar.isSaturdayOrSunday(today)) {
+                val title = "صباح الخير • صلاة باكر ☀️"
+                val message = "ابدأ يومك في صوم الميلاد بصلاة باكر (لا يوجد صوم انقطاعي أو مطانيات يومَي السبت والأحد بحسب طقس الكنيسة القبطية الأرثوذكسية)."
+                ReminderScheduler.showNotificationNow(appContext, id, title, message)
+                return
+            }
             val activeWeek = WeeklySyllabusSchedule.getActiveWeek(today).activeWeek
             val fastingMetanias = SpiritualGuides.formatFastingAndMetaniasReminderAr(activeWeek.weekNumber)
             val title = "صباح الخير • صلاة باكر والصوم الانقطاعي ☀️"

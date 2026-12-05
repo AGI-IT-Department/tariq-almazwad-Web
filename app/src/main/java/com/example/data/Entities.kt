@@ -261,6 +261,39 @@ object FastCalendar {
             TaskFrequency.ONCE -> "تمت بالصوم ✓"
         }
     }
+
+    fun isSaturdayOrSunday(date: FastDate = FastDate.today()): Boolean {
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.YEAR, date.year)
+            set(Calendar.MONTH, date.month - 1)
+            set(Calendar.DAY_OF_MONTH, date.day)
+            set(Calendar.HOUR_OF_DAY, 12)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        return dow == Calendar.SATURDAY || dow == Calendar.SUNDAY
+    }
+
+    fun isFastingMetanoiasTask(task: ChallengeTask): Boolean =
+        task.id == "task_fasting_metanoias" ||
+            task.title.contains("ميطان") ||
+            task.title.contains("مطان") ||
+            task.title.contains("الصوم الانقطاعي")
+
+    fun isTaskLiturgicallySuspended(
+        task: ChallengeTask,
+        date: FastDate = FastDate.today()
+    ): Boolean = isFastingMetanoiasTask(task) && isSaturdayOrSunday(date)
+
+    const val WEEKEND_FASTING_SUSPENDED_BADGE_AR: String = "موقوفة طقسياً"
+    const val WEEKEND_FASTING_SUSPENDED_TITLE_AR: String = "طقس يومَي السبت والأحد ⛪"
+    const val WEEKEND_FASTING_SUSPENDED_SHORT_AR: String =
+        "لا يوجد صوم انقطاعي أو مطانيات يومَي السبت والأحد بحسب طقس الكنيسة القبطية الأرثوذكسية — تُفعَّل تلقائياً يوم الاثنين."
+    const val WEEKEND_FASTING_SUSPENDED_NOTICE_AR: String =
+        "بحسب طقس الكنيسة القبطية الأرثوذكسية، لا يوجد صوم انقطاعي أو مطانيات يومَي السبت والأحد فرحاً بيوم الرب والقيامة؛ لذلك تم إيقاف تفعيل هذه المهمة تلقائياً وستُفعَّل من جديد يوم الاثنين."
+    const val WEEKEND_FASTING_SUSPENDED_BUTTON_AR: String = "تُفعَّل يوم الاثنين ⛪"
 }
 
 enum class TaskFrequency(val key: String, val labelAr: String) {

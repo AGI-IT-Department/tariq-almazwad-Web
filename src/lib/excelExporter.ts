@@ -592,13 +592,17 @@ function computeAdminDataset(input: AdminExcelReportInput): ComputedAdminDataset
       }
     });
 
+    const dayActiveDailyCount = Math.max(
+      activeDailyTasks.filter((t) => !FastCalendar.isTaskLiturgicallySuspended(t, d)).length,
+      1
+    );
     const allValidPct = Math.min(
       100,
-      Math.round((validPairs.size / (safeUsersCount * safeDailyCount)) * 100)
+      Math.round((validPairs.size / (safeUsersCount * dayActiveDailyCount)) * 100)
     );
     const approvedPct = Math.min(
       100,
-      Math.round((approvedPairs.size / (safeUsersCount * safeDailyCount)) * 100)
+      Math.round((approvedPairs.size / (safeUsersCount * dayActiveDailyCount)) * 100)
     );
     const userParticipationPct = Math.min(
       100,
@@ -820,9 +824,13 @@ function computeAdminDataset(input: AdminExcelReportInput): ComputedAdminDataset
       ? 0
       : userCreatedIsos.filter((cIso) => cIso <= iso).length;
 
+    const dayActiveDailyCount = Math.max(
+      activeDailyTasks.filter((t) => !FastCalendar.isTaskLiturgicallySuspended(t, d)).length,
+      1
+    );
     const completionPct = Math.min(
       100,
-      Math.round((validPairs.size / (safeUsersCount * safeDailyCount)) * 100)
+      Math.round((validPairs.size / (safeUsersCount * dayActiveDailyCount)) * 100)
     );
     const participationPct = Math.min(
       100,

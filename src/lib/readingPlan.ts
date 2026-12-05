@@ -343,7 +343,12 @@ export function getUserMissingTaskTitles(
   const dailyKey = FastCalendar.periodKeyForTask('daily', date);
   const weeklyKey = FastCalendar.periodKeyForTask('weekly', date);
   const activeDaily = allTasks
-    .filter((t) => t.isActive && t.frequency === 'daily')
+    .filter(
+      (t) =>
+        t.isActive &&
+        t.frequency === 'daily' &&
+        !FastCalendar.isTaskLiturgicallySuspended(t, date)
+    )
     .sort((a, b) => a.sortOrder - b.sortOrder);
   const activeWeekly = allTasks
     .filter((t) => t.isActive && t.frequency === 'weekly')

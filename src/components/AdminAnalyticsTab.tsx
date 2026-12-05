@@ -200,9 +200,13 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
         }
       });
 
+      const dayActiveDailyCount = Math.max(
+        dailyTasks.filter((t) => !FastCalendar.isTaskLiturgicallySuspended(t, d)).length,
+        1
+      );
       const pct = Math.min(
         100,
-        Math.round((uniquePairs.size / (safeUsersCount * safeDailyCount)) * 100)
+        Math.round((uniquePairs.size / (safeUsersCount * dayActiveDailyCount)) * 100)
       );
       const userParticipationPct = Math.min(
         100,
@@ -218,7 +222,7 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
         activeYouth: activeUsers.size,
       };
     });
-  }, [today, validSubmissions, taskById, safeUsersCount, safeDailyCount]);
+  }, [today, validSubmissions, taskById, safeUsersCount, dailyTasks]);
 
   const userCreatedIsos = useMemo(
     () => allUsers.map((u) => timestampToIsoDate(u.createdAt)),
@@ -272,9 +276,13 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
       const participationPct = isFuture
         ? null
         : Math.min(100, Math.round((activeUsers.size / safeUsersCount) * 100));
+      const dayActiveDailyCount = Math.max(
+        dailyTasks.filter((t) => !FastCalendar.isTaskLiturgicallySuspended(t, d)).length,
+        1
+      );
       const completionPct = isFuture
         ? null
-        : Math.min(100, Math.round((uniquePairs.size / (safeUsersCount * safeDailyCount)) * 100));
+        : Math.min(100, Math.round((uniquePairs.size / (safeUsersCount * dayActiveDailyCount)) * 100));
 
       rows.push({
         dayNum: offset + 1,
@@ -291,7 +299,7 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
       });
     }
     return rows;
-  }, [validSubmissions, taskById, todayIso, safeUsersCount, safeDailyCount, userCreatedIsos, allUsersCount]);
+  }, [validSubmissions, taskById, todayIso, safeUsersCount, dailyTasks, userCreatedIsos, allUsersCount]);
 
   const fullFastStats = useMemo(() => {
     const elapsed = fullFastDailyData.filter((r) => !r.isFuture);

@@ -221,6 +221,35 @@ export const FastCalendar = {
     if (frequency === 'weekly') return 'الأسبوع القادم ✓';
     return 'تمت بالصوم ✓';
   },
+
+  isSaturdayOrSunday(date: FastDate = todayFastDate()): boolean {
+    const dow = new Date(date.year, date.month - 1, date.day).getDay();
+    return dow === 6 || dow === 0;
+  },
+
+  isFastingMetanoiasTask(task: { id: string; title: string }): boolean {
+    return (
+      task.id === 'task_fasting_metanoias' ||
+      task.title.includes('ميطان') ||
+      task.title.includes('مطان') ||
+      task.title.includes('الصوم الانقطاعي')
+    );
+  },
+
+  isTaskLiturgicallySuspended(
+    task: { id: string; title: string },
+    date: FastDate = todayFastDate()
+  ): boolean {
+    return this.isFastingMetanoiasTask(task) && this.isSaturdayOrSunday(date);
+  },
+
+  WEEKEND_FASTING_SUSPENDED_BADGE_AR: 'موقوفة طقسياً',
+  WEEKEND_FASTING_SUSPENDED_TITLE_AR: 'طقس يومَي السبت والأحد ⛪',
+  WEEKEND_FASTING_SUSPENDED_SHORT_AR:
+    'لا يوجد صوم انقطاعي أو مطانيات يومَي السبت والأحد بحسب طقس الكنيسة القبطية الأرثوذكسية — تُفعَّل تلقائياً يوم الاثنين.',
+  WEEKEND_FASTING_SUSPENDED_NOTICE_AR:
+    'بحسب طقس الكنيسة القبطية الأرثوذكسية، لا يوجد صوم انقطاعي أو مطانيات يومَي السبت والأحد فرحاً بيوم الرب والقيامة؛ لذلك تم إيقاف تفعيل هذه المهمة تلقائياً وستُفعَّل من جديد يوم الاثنين.',
+  WEEKEND_FASTING_SUSPENDED_BUTTON_AR: 'تُفعَّل يوم الاثنين ⛪',
 };
 
 export function formatTimestampArabic(epochMillis: number): string {

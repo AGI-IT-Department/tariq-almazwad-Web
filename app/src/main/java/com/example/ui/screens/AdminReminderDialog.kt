@@ -201,9 +201,13 @@ fun AdminReminderDialog(
     val dailyPeriodKey = remember(today) { FastCalendar.periodKeyForTask(TaskFrequency.DAILY, today) }
     val weeklyPeriodKey = remember(today) { FastCalendar.periodKeyForTask(TaskFrequency.WEEKLY, today) }
 
-    val activeDailyTasks = remember(allTasks) {
+    val activeDailyTasks = remember(allTasks, today) {
         allTasks
-            .filter { it.isActive && TaskFrequency.fromKey(it.frequency) == TaskFrequency.DAILY }
+            .filter {
+                it.isActive &&
+                    TaskFrequency.fromKey(it.frequency) == TaskFrequency.DAILY &&
+                    !FastCalendar.isTaskLiturgicallySuspended(it, today)
+            }
             .sortedBy { it.sortOrder }
     }
     val activeWeeklyTasks = remember(allTasks) {

@@ -140,9 +140,14 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
   const activeDailyTasks = useMemo(
     () =>
       allTasks
-        .filter((t) => t.isActive && t.frequency === 'daily')
+        .filter(
+          (t) =>
+            t.isActive &&
+            t.frequency === 'daily' &&
+            !FastCalendar.isTaskLiturgicallySuspended(t, today)
+        )
         .sort((a, b) => a.sortOrder - b.sortOrder),
-    [allTasks]
+    [allTasks, today]
   );
   const activeWeeklyTasks = useMemo(
     () =>

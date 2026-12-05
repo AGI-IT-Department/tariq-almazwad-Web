@@ -11,6 +11,9 @@ interface YouthUserDao {
     @Query("SELECT * FROM users ORDER BY createdAt ASC")
     fun observeAllUsers(): Flow<List<YouthUser>>
 
+    @Query("SELECT * FROM users ORDER BY createdAt ASC")
+    suspend fun getAllUsersOnce(): List<YouthUser>
+
     @Query("SELECT * FROM users WHERE LOWER(TRIM(fullName)) = LOWER(TRIM(:name)) LIMIT 1")
     suspend fun findByName(name: String): YouthUser?
 

@@ -263,7 +263,7 @@ fun AdminSpiritualAnalyticsTab(
     val safeWeekly = weeklyTasks.size.coerceAtLeast(1)
 
     // 1) Last 7 Days Trend
-    val dailyTrend = remember(today, validSubmissions, taskById, safeUsers, safeDaily) {
+    val dailyTrend = remember(today, validSubmissions, taskById, safeUsers, dailyTasks) {
         (-6..0).map { offset ->
             val d = addDaysToDate(today, offset)
             val iso = d.toIsoString()
@@ -277,7 +277,8 @@ fun AdminSpiritualAnalyticsTab(
                     users.add(s.userId)
                 }
             }
-            val pct = min(100, ((pairs.size.toDouble() / (safeUsers * safeDaily)) * 100.0).roundToInt())
+            val dayActiveDaily = dailyTasks.count { !FastCalendar.isTaskLiturgicallySuspended(it, d) }.coerceAtLeast(1)
+            val pct = min(100, ((pairs.size.toDouble() / (safeUsers * dayActiveDaily)) * 100.0).roundToInt())
             val userPct = min(100, ((users.size.toDouble() / safeUsers) * 100.0).roundToInt())
             DailyChartPoint(
                 iso = iso,
@@ -295,7 +296,7 @@ fun AdminSpiritualAnalyticsTab(
     }
 
     // 1B) Full-Fast 37 Days (30 Nov 2026 -> 5 Jan 2027)
-    val fullFastPoints = remember(todayIso, validSubmissions, taskById, safeUsers, safeDaily, userCreatedIsos) {
+    val fullFastPoints = remember(todayIso, validSubmissions, taskById, safeUsers, dailyTasks, userCreatedIsos) {
         (0 until FastCalendar.FAST_DAYS_COUNT).map { offset ->
             val d = addDaysToDate(FastCalendar.START_DATE, offset)
             val iso = d.toIsoString()
@@ -315,9 +316,10 @@ fun AdminSpiritualAnalyticsTab(
                 if (cIso <= iso) registeredCount++
                 if (cIso == iso) newRegsCount++
             }
+            val dayActiveDaily = dailyTasks.count { !FastCalendar.isTaskLiturgicallySuspended(it, d) }.coerceAtLeast(1)
             val isFuture = iso > todayIso && users.isEmpty() && newRegsCount == 0
             val partPct = if (isFuture) null else min(100, ((users.size.toDouble() / safeUsers) * 100.0).roundToInt())
-            val compPct = if (isFuture) null else min(100, ((pairs.size.toDouble() / (safeUsers * safeDaily)) * 100.0).roundToInt())
+            val compPct = if (isFuture) null else min(100, ((pairs.size.toDouble() / (safeUsers * dayActiveDaily)) * 100.0).roundToInt())
             FullFastChartPoint(
                 dayNum = offset + 1,
                 iso = iso,

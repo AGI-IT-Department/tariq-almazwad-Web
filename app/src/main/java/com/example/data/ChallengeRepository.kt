@@ -281,6 +281,19 @@ class ChallengeRepository(
         return sb.toString()
     }
 
+    private fun canonicalPhoneKey(raw: String): String {
+        var digits = normalizeDigitsToAscii(raw).filter { it in '0'..'9' }
+        if (digits.startsWith("00")) {
+            digits = digits.drop(2)
+        }
+        val national = when {
+            digits.startsWith("971") && digits.length >= 11 -> digits.drop(3).trimStart('0')
+            digits.startsWith("20") && digits.length >= 11 -> digits.drop(2).trimStart('0')
+            else -> digits.trimStart('0')
+        }
+        return if (national.length >= 7) national else ""
+    }
+
     suspend fun loginOrRegisterYouth(
         fullName: String,
         pin: String,
@@ -290,6 +303,7 @@ class ChallengeRepository(
         val cleanPin = normalizeDigitsToAscii(pin)
         val cleanPhone = normalizeDigitsToAscii(phone)
         val phoneDigitsCount = cleanPhone.count { it in '0'..'9' }
+        val newPhoneKey = canonicalPhoneKey(cleanPhone)
 
         if (cleanName.length < 3) {
             return Result.failure(IllegalArgumentException("يرجى كتابة الاسم بالكامل (3 أحرف على الأقل)"))
@@ -302,11 +316,15 @@ class ChallengeRepository(
             syncFromSupabase()
         }
 
+        val allUsers = userDao.getAllUsersOnce()
         val existing = userDao.findByName(cleanName)
         return if (existing != null) {
             if (PinHasher.matches(cleanPin, existing.pinHash)) {
-                // If an existing user previously had no phone and just provided a valid one, save it
-                if (existing.phone.isBlank() && phoneDigitsCount >= 8 && cleanPhone.length <= 20) {
+                // If an existing user previously had no phone and just provided a valid unique one, save it
+                val phoneTakenByOther = newPhoneKey.isNotEmpty() && allUsers.any {
+                    it.id != existing.id && canonicalPhoneKey(it.phone) == newPhoneKey
+                }
+                if (existing.phone.isBlank() && phoneDigitsCount >= 8 && cleanPhone.length <= 20 && !phoneTakenByOther) {
                     val updatedExisting = existing.copy(phone = cleanPhone)
                     if (supabase.isConfigured) {
                         supabase.upsertUser(updatedExisting)
@@ -324,6 +342,16 @@ class ChallengeRepository(
             }
             if (phoneDigitsCount < 8 || cleanPhone.length > 20) {
                 return Result.failure(IllegalArgumentException("يرجى إدخال رقم موبايل / واتساب صحيح (8 أرقام على الأقل)"))
+            }
+            if (newPhoneKey.isNotEmpty()) {
+                val phoneOwner = allUsers.firstOrNull { canonicalPhoneKey(it.phone) == newPhoneKey }
+                if (phoneOwner != null) {
+                    return Result.failure(
+                        IllegalArgumentException(
+                            "رقم الموبايل مسجل بالفعل باسم «${phoneOwner.fullName}». يرجى تسجيل الدخول بنفس الاسم والرقم السري لعدم تكرار الحساب."
+                        )
+                    )
+                }
             }
 
             val newUser = YouthUser(
@@ -387,6 +415,18 @@ class ChallengeRepository(
             )
         }
 
+        val newPhoneKey = canonicalPhoneKey(cleanPhone)
+        if (newPhoneKey.isNotEmpty()) {
+            val phoneConflict = userDao.getAllUsersOnce().firstOrNull {
+                it.id != existing.id && canonicalPhoneKey(it.phone) == newPhoneKey
+            }
+            if (phoneConflict != null) {
+                return Result.failure(
+                    IllegalArgumentException("رقم الموبايل مسجل بالفعل لمشارك آخر، يرجى استخدام رقم مختلف.")
+                )
+            }
+        }
+
         val nextPinHash = if (cleanNewPin.isNotEmpty()) {
             if (cleanCurrentPin.length != 4 || !cleanCurrentPin.all { it.isDigit() }) {
                 return Result.failure(IllegalArgumentException("يرجى إدخال الرقم السري الحالي (4 أرقام)."))
@@ -444,6 +484,11 @@ class ChallengeRepository(
         if (FastCalendar.isAfterEnd(date)) {
             return Result.failure(
                 IllegalStateException("انتهت فترة التحدي يوم 5 يناير 2027 — تم إغلاق تسجيل المهام")
+            )
+        }
+        if (FastCalendar.isTaskLiturgicallySuspended(task, date)) {
+            return Result.failure(
+                IllegalStateException(FastCalendar.WEEKEND_FASTING_SUSPENDED_NOTICE_AR)
             )
         }
 
@@ -758,16 +803,30 @@ class ChallengeRepository(
         initialBonus: Int
     ): Result<String> {
         val cleanName = fullName.trim()
-        val cleanPin = pin.trim()
-        val cleanPhone = phone.trim()
+        val cleanPin = normalizeDigitsToAscii(pin)
+        val cleanPhone = normalizeDigitsToAscii(phone)
         if (cleanName.length < 3) {
             return Result.failure(IllegalArgumentException("يرجى إدخال الاسم بالكامل (3 أحرف على الأقل)"))
         }
         if (cleanPin.length != 4 || !cleanPin.all { it.isDigit() }) {
             return Result.failure(IllegalArgumentException("الرقم السري (PIN) يجب أن يتكون من 4 أرقام"))
         }
+        if (supabase.isConfigured) {
+            syncFromSupabase()
+        }
         if (userDao.findByName(cleanName) != null) {
             return Result.failure(IllegalArgumentException("يوجد مشارك مسجل بنفس الاسم بالفعل"))
+        }
+        val newPhoneKey = canonicalPhoneKey(cleanPhone)
+        if (newPhoneKey.isNotEmpty()) {
+            val phoneOwner = userDao.getAllUsersOnce().firstOrNull {
+                canonicalPhoneKey(it.phone) == newPhoneKey
+            }
+            if (phoneOwner != null) {
+                return Result.failure(
+                    IllegalArgumentException("رقم الموبايل مسجل بالفعل باسم «${phoneOwner.fullName}» لعدم تكرار الحساب")
+                )
+            }
         }
         val newUser = YouthUser(
             id = UUID.randomUUID().toString(),
@@ -793,16 +852,31 @@ class ChallengeRepository(
         newPinOptional: String
     ): Result<String> {
         val cleanName = fullName.trim()
-        val cleanPhone = phone.trim()
-        val cleanPin = newPinOptional.trim()
+        val cleanPhone = normalizeDigitsToAscii(phone)
+        val cleanPin = normalizeDigitsToAscii(newPinOptional)
         if (cleanName.length < 3) {
             return Result.failure(IllegalArgumentException("الاسم بالكامل يجب أن يكون 3 أحرف على الأقل"))
         }
         if (cleanPin.isNotEmpty() && (cleanPin.length != 4 || !cleanPin.all { it.isDigit() })) {
             return Result.failure(IllegalArgumentException("الرقم السري الجديد يجب أن يكون 4 أرقام"))
         }
+        if (supabase.isConfigured) {
+            syncFromSupabase()
+        }
         val existing = userDao.findById(userId)
             ?: return Result.failure(IllegalStateException("المستخدم غير موجود"))
+
+        val newPhoneKey = canonicalPhoneKey(cleanPhone)
+        if (newPhoneKey.isNotEmpty()) {
+            val phoneOwner = userDao.getAllUsersOnce().firstOrNull {
+                it.id != existing.id && canonicalPhoneKey(it.phone) == newPhoneKey
+            }
+            if (phoneOwner != null) {
+                return Result.failure(
+                    IllegalArgumentException("رقم الموبايل مسجل بالفعل باسم «${phoneOwner.fullName}»")
+                )
+            }
+        }
 
         val updated = existing.copy(
             fullName = cleanName,

@@ -454,12 +454,16 @@ object ExcelExporter {
                 }
             }
 
+            val dayActiveDailyCount = max(
+                activeDailyTasks.count { !FastCalendar.isTaskLiturgicallySuspended(it, d) },
+                1
+            )
             dailyTrendRows.add(
                 DailyTrendRow(
                     iso = iso,
                     label = d.toShortArabicLabel(),
-                    allValidPct = ((validPairs.size * 100.0) / (safeUsersCount * safeDailyCount)).roundToInt().coerceIn(0, 100),
-                    approvedPct = ((approvedPairs.size * 100.0) / (safeUsersCount * safeDailyCount)).roundToInt().coerceIn(0, 100),
+                    allValidPct = ((validPairs.size * 100.0) / (safeUsersCount * dayActiveDailyCount)).roundToInt().coerceIn(0, 100),
+                    approvedPct = ((approvedPairs.size * 100.0) / (safeUsersCount * dayActiveDailyCount)).roundToInt().coerceIn(0, 100),
                     userParticipationPct = ((activeYouthSet.size * 100.0) / safeUsersCount).roundToInt().coerceIn(0, 100),
                     activeYouth = activeYouthSet.size,
                     inactiveYouth = max(input.users.size - activeYouthSet.size, 0),
@@ -660,12 +664,16 @@ object ExcelExporter {
             val isFutureDay = iso > todayIso && activeYouthSet.isEmpty()
             val registeredUsers = if (isFutureDay) 0 else userCreatedIsos.count { it <= iso }
 
+            val dayActiveDailyCount = max(
+                activeDailyTasks.count { !FastCalendar.isTaskLiturgicallySuspended(it, d) },
+                1
+            )
             fullFastDailyRows.add(
                 FullFastDailyRow(
                     iso = iso,
                     label = d.toShortArabicLabel(),
                     participationPct = ((activeYouthSet.size * 100.0) / safeUsersCount).roundToInt().coerceIn(0, 100),
-                    completionPct = ((validPairs.size * 100.0) / (safeUsersCount * safeDailyCount)).roundToInt().coerceIn(0, 100),
+                    completionPct = ((validPairs.size * 100.0) / (safeUsersCount * dayActiveDailyCount)).roundToInt().coerceIn(0, 100),
                     activeYouth = activeYouthSet.size,
                     completedTasks = validPairs.size,
                     registeredUsers = registeredUsers

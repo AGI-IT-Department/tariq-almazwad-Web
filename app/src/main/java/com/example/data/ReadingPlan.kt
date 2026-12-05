@@ -351,7 +351,11 @@ object OfficialReadingPlan {
         val dailyKey = FastCalendar.periodKeyForTask(TaskFrequency.DAILY, date)
         val weeklyKey = FastCalendar.periodKeyForTask(TaskFrequency.WEEKLY, date)
         val activeDaily = allTasks
-            .filter { it.isActive && TaskFrequency.fromKey(it.frequency) == TaskFrequency.DAILY }
+            .filter {
+                it.isActive &&
+                    TaskFrequency.fromKey(it.frequency) == TaskFrequency.DAILY &&
+                    !FastCalendar.isTaskLiturgicallySuspended(it, date)
+            }
             .sortedBy { it.sortOrder }
         val activeWeekly = allTasks
             .filter { it.isActive && TaskFrequency.fromKey(it.frequency) == TaskFrequency.WEEKLY }

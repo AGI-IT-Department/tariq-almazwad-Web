@@ -202,11 +202,15 @@ function buildScheduledReminderEntries(
     });
   }
 
+  const isWeekendLiturgical = FastCalendar.isSaturdayOrSunday(today);
+
   if (settings.dailyTasksReminderEnabled) {
     items.push({
       key: 'daily_tasks',
       title: 'تذكير بإنجازاتك اليومية ✨',
-      body: `تذكير ${activeWeek.titleAr}: ${fastingMetanias} — سجّل إنجازاتك اليومية ونقاطك في تحدي طريق المزود.`,
+      body: isWeekendLiturgical
+        ? 'سجّل إنجازاتك اليومية ونقاطك في تحدي طريق المزود (لا يوجد صوم انقطاعي أو مطانيات يومَي السبت والأحد بحسب طقس الكنيسة).'
+        : `تذكير ${activeWeek.titleAr}: ${fastingMetanias} — سجّل إنجازاتك اليومية ونقاطك في تحدي طريق المزود.`,
       hour: settings.dailyTasksReminderHour,
       minute: settings.dailyTasksReminderMinute,
     });
@@ -215,8 +219,12 @@ function buildScheduledReminderEntries(
   if (settings.morningPrayerEnabled) {
     items.push({
       key: 'morning_prayer',
-      title: 'صباح الخير • صلاة باكر والصوم الانقطاعي ☀️',
-      body: `ابدأ يومك في صوم الميلاد بصلاة باكر — تذكير ${activeWeek.titleAr}: ${fastingMetanias}.`,
+      title: isWeekendLiturgical
+        ? 'صباح الخير • صلاة باكر ☀️'
+        : 'صباح الخير • صلاة باكر والصوم الانقطاعي ☀️',
+      body: isWeekendLiturgical
+        ? 'ابدأ يومك في صوم الميلاد بصلاة باكر (لا يوجد صوم انقطاعي أو مطانيات يومَي السبت والأحد بحسب طقس الكنيسة القبطية الأرثوذكسية).'
+        : `ابدأ يومك في صوم الميلاد بصلاة باكر — تذكير ${activeWeek.titleAr}: ${fastingMetanias}.`,
       hour: settings.morningPrayerHour,
       minute: settings.morningPrayerMinute,
     });
@@ -509,7 +517,13 @@ export async function checkAndFireScheduledReminders(
       settings.dailyTasksReminderHour,
       settings.dailyTasksReminderMinute,
       () => {
-        const dailyTasks = tasks.filter((t) => t.isActive && t.frequency === 'daily');
+        const isWeekendLiturgical = FastCalendar.isSaturdayOrSunday(today);
+        const dailyTasks = tasks.filter(
+          (t) =>
+            t.isActive &&
+            t.frequency === 'daily' &&
+            !FastCalendar.isTaskLiturgicallySuspended(t, today)
+        );
         const periodKey = FastCalendar.periodKeyForTask('daily', today);
         const remainingCount = dailyTasks.filter((t) => {
           const sub = submissions.find(
@@ -527,7 +541,9 @@ export async function checkAndFireScheduledReminders(
           const fastingMetanias = formatFastingAndMetaniasReminderAr(activeWeek.weekNumber);
           return {
             title: 'تذكير بإنجازاتك اليومية ✨',
-            body: `متبقي لك ${remainingCount} من المهام اليومية اليوم! تذكير ${activeWeek.titleAr}: ${fastingMetanias} — سجّل إنجازاتك ونقاطك الآن.`,
+            body: isWeekendLiturgical
+              ? `متبقي لك ${remainingCount} من المهام اليومية اليوم! سجّل إنجازاتك ونقاطك الآن في تحدي طريق المزود.`
+              : `متبقي لك ${remainingCount} من المهام اليومية اليوم! تذكير ${activeWeek.titleAr}: ${fastingMetanias} — سجّل إنجازاتك ونقاطك الآن.`,
           };
         }
         return {
@@ -545,6 +561,13 @@ export async function checkAndFireScheduledReminders(
       settings.morningPrayerHour,
       settings.morningPrayerMinute,
       () => {
+        const isWeekendLiturgical = FastCalendar.isSaturdayOrSunday(today);
+        if (isWeekendLiturgical) {
+          return {
+            title: 'صباح الخير • صلاة باكر ☀️',
+            body: 'ابدأ يومك في صوم الميلاد بصلاة باكر (لا يوجد صوم انقطاعي أو مطانيات يومَي السبت والأحد بحسب طقس الكنيسة القبطية الأرثوذكسية).',
+          };
+        }
         const { activeWeek } = getActiveSyllabusWeek(today);
         const fastingMetanias = formatFastingAndMetaniasReminderAr(activeWeek.weekNumber);
         return {

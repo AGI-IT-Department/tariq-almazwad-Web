@@ -204,8 +204,13 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
     }
   };
 
+  const eligibleTasks = useMemo(
+    () => activeTasks.filter((t) => !FastCalendar.isTaskLiturgicallySuspended(t, today)),
+    [activeTasks, today]
+  );
+
   const completedNowCount = useMemo(() => {
-    return activeTasks.filter((task) => {
+    return eligibleTasks.filter((task) => {
       if (task.id === 'task_weekly_exam_incarnation' || task.id === 'task_weekly_quiz') {
         if (
           enabledQuizWeeks.some((w) =>
@@ -219,9 +224,9 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
       const sub = userSubmissions.find((s) => s.taskId === task.id && s.periodKey === periodKey);
       return sub && (sub.status === 'approved' || sub.status === 'pending');
     }).length;
-  }, [activeTasks, userSubmissions, today, enabledQuizWeeks, user.id]);
+  }, [eligibleTasks, userSubmissions, today, enabledQuizWeeks, user.id]);
 
-  const completionRatio = activeTasks.length === 0 ? 0 : completedNowCount / activeTasks.length;
+  const completionRatio = eligibleTasks.length === 0 ? 0 : completedNowCount / eligibleTasks.length;
 
   // Strictly ordered task sections: Daily -> Weekly -> Once (no category filters needed)
   const visibleSections = useMemo(() => {
@@ -432,7 +437,7 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center">
                 <span className="text-[11px] font-extrabold leading-none text-white">
-                  {completedNowCount}/{activeTasks.length}
+                  {completedNowCount}/{eligibleTasks.length}
                 </span>
                 <span className="mt-0.5 text-[9px] font-semibold text-gold-bright">مُنجَز</span>
               </div>
@@ -600,14 +605,16 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                   (s) => s.taskId === task.id && s.periodKey === periodKey
                 );
                 const status = existingSub?.status ?? null;
-                const isLocked = isAfterEnd || status === 'pending' || status === 'approved';
+                const isLiturgicallySuspended = FastCalendar.isTaskLiturgicallySuspended(task, today);
+                const isLocked =
+                  isAfterEnd ||
+                  isLiturgicallySuspended ||
+                  status === 'pending' ||
+                  status === 'approved';
                 const isExpanded = expandedTaskId === task.id;
 
                 const isBibleTask = task.id === 'task_bible_reading';
-                const isMetaniasTask =
-                  task.id === 'task_fasting_metanoias' ||
-                  task.title.includes('ميطان') ||
-                  task.title.includes('مطان');
+                const isMetaniasTask = FastCalendar.isFastingMetanoiasTask(task);
                 const isJesusPrayerTask =
                   task.id === 'task_jesus_prayer' || task.title.includes('صلاة يسوع');
                 const isIncarnationTask = task.id === 'task_incarnation_book';
@@ -626,18 +633,21 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                     ? 'pending'
                     : status;
 
-                const borderClass = isExpanded
-                  ? 'border-midnight/50 ring-1 ring-midnight/10'
-                  : effectiveStatus === 'approved'
-                    ? 'border-status-approved/55'
-                    : effectiveStatus === 'pending'
-                      ? 'border-gold-warm/65'
-                      : effectiveStatus === 'rejected'
-                        ? 'border-burgundy/60'
-                        : 'border-parchment-border';
+                const borderClass = isLiturgicallySuspended
+                  ? 'border-gold-warm/65 bg-status-pendingBg/25'
+                  : isExpanded
+                    ? 'border-midnight/50 ring-1 ring-midnight/10'
+                    : effectiveStatus === 'approved'
+                      ? 'border-status-approved/55'
+                      : effectiveStatus === 'pending'
+                        ? 'border-gold-warm/65'
+                        : effectiveStatus === 'rejected'
+                          ? 'border-burgundy/60'
+                          : 'border-parchment-border';
 
-                const iconCircleClass =
-                  effectiveStatus === 'approved'
+                const iconCircleClass = isLiturgicallySuspended
+                  ? 'bg-gold-warm/18 text-gold-warm'
+                  : effectiveStatus === 'approved'
                     ? 'bg-status-approved/15 text-status-approved'
                     : effectiveStatus === 'pending'
                       ? 'bg-gold-warm/18 text-gold-warm'
@@ -664,7 +674,9 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                       <div
                         className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${iconCircleClass}`}
                       >
-                        {effectiveStatus === 'approved' ? (
+                        {isLiturgicallySuspended ? (
+                          <Lock className="h-[17px] w-[17px]" />
+                        ) : effectiveStatus === 'approved' ? (
                           <CheckCircle2 className="h-[18px] w-[18px]" />
                         ) : effectiveStatus === 'pending' ? (
                           <Hourglass className="h-[18px] w-[18px]" />
@@ -676,20 +688,32 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                       </div>
 
                       <div className="min-w-0 flex-1">
-                        <h4 className="line-clamp-2 text-[13.5px] font-bold leading-snug text-ink-deep">
+                        <h4
+                          className={`line-clamp-2 text-[13.5px] font-bold leading-snug ${
+                            isLiturgicallySuspended ? 'text-ink-muted' : 'text-ink-deep'
+                          }`}
+                        >
                           {task.title}
                         </h4>
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1.5">
-                        {isWeeklyExamTask && enabledQuizWeeks.length > 0 && effectiveStatus === null && (
-                          <span className="rounded-full bg-burgundy px-2 py-0.5 text-[10px] font-bold text-white">
-                            مفتوحة
+                        {isLiturgicallySuspended ? (
+                          <span className="rounded-full border border-gold-warm/45 bg-status-pendingBg px-2.5 py-0.5 text-[10px] font-extrabold text-midnight-dark">
+                            {FastCalendar.WEEKEND_FASTING_SUSPENDED_BADGE_AR}
                           </span>
+                        ) : (
+                          <>
+                            {isWeeklyExamTask && enabledQuizWeeks.length > 0 && effectiveStatus === null && (
+                              <span className="rounded-full bg-burgundy px-2 py-0.5 text-[10px] font-bold text-white">
+                                مفتوحة
+                              </span>
+                            )}
+                            <span className="rounded-full bg-status-pendingBg px-2 py-0.5 text-[11px] font-extrabold text-gold-warm">
+                              +{task.points}
+                            </span>
+                          </>
                         )}
-                        <span className="rounded-full bg-status-pendingBg px-2 py-0.5 text-[11px] font-extrabold text-gold-warm">
-                          +{task.points}
-                        </span>
                         <ChevronDown
                           className={`h-4 w-4 text-ink-muted transition-transform duration-200 ${
                             isExpanded ? 'rotate-180 text-midnight' : ''
@@ -698,9 +722,33 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                       </div>
                     </button>
 
+                    {/* Visible Coptic Orthodox Liturgical Weekend Notice (Saturday & Sunday) */}
+                    {isLiturgicallySuspended && !isExpanded && (
+                      <div
+                        data-testid="weekend_fasting_liturgical_strip"
+                        className="border-t border-gold-warm/30 bg-status-pendingBg/60 px-3 py-2 text-[11px] font-bold leading-relaxed text-midnight-dark"
+                      >
+                        ⛪ {FastCalendar.WEEKEND_FASTING_SUSPENDED_SHORT_AR}
+                      </div>
+                    )}
+
                     {/* Expandable Details & Actions Drawer */}
                     {isExpanded && (
                       <div className="space-y-2.5 border-t border-parchment-outline/70 bg-parchment/20 px-3 pt-2.5 pb-3">
+                        {isLiturgicallySuspended && (
+                          <div
+                            data-testid="weekend_fasting_liturgical_notice"
+                            className="space-y-1 rounded-2xl border border-gold-warm/60 bg-status-pendingBg/85 p-3 text-right"
+                          >
+                            <p className="text-xs font-extrabold text-midnight-dark">
+                              {FastCalendar.WEEKEND_FASTING_SUSPENDED_TITLE_AR}
+                            </p>
+                            <p className="text-[11.5px] font-semibold leading-relaxed text-ink-deep">
+                              {FastCalendar.WEEKEND_FASTING_SUSPENDED_NOTICE_AR}
+                            </p>
+                          </div>
+                        )}
+
                         {task.description.trim() && (
                           <p className="text-xs leading-relaxed text-ink-muted">
                             {task.description}
@@ -986,7 +1034,11 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                             )}
 
                             <div className="flex items-center justify-between gap-2">
-                              {status ? (
+                              {isLiturgicallySuspended ? (
+                                <span className="text-[11px] font-bold text-midnight-dark">
+                                  موقوفة تلقائياً يومَي السبت والأحد
+                                </span>
+                              ) : status ? (
                                 <StatusBadge status={status} />
                               ) : (
                                 <span className="text-[11px] text-ink-muted">
@@ -1005,6 +1057,10 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   if (isAfterEnd) return;
+                                  if (isLiturgicallySuspended) {
+                                    onFeedback(FastCalendar.WEEKEND_FASTING_SUSPENDED_NOTICE_AR);
+                                    return;
+                                  }
                                   if (status === 'approved' || status === 'pending') {
                                     onFeedback(
                                       FastCalendar.lockedTaskNoticeAr(task.frequency, status, today)
@@ -1021,15 +1077,17 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                               >
                                 {isLocked && !isAfterEnd && <Lock className="h-3.5 w-3.5" />}
                                 <span>
-                                  {status === 'approved' || status === 'pending'
-                                    ? FastCalendar.lockedButtonLabelAr(task.frequency, status)
-                                    : isAfterEnd
-                                      ? 'انتهى التحدي'
-                                      : status === 'rejected'
-                                        ? 'إعادة التسجيل'
-                                        : isBeforeStart
-                                          ? 'تجربة التسجيل 🧪'
-                                          : 'تسجيل الإنجاز'}
+                                  {isLiturgicallySuspended
+                                    ? FastCalendar.WEEKEND_FASTING_SUSPENDED_BUTTON_AR
+                                    : status === 'approved' || status === 'pending'
+                                      ? FastCalendar.lockedButtonLabelAr(task.frequency, status)
+                                      : isAfterEnd
+                                        ? 'انتهى التحدي'
+                                        : status === 'rejected'
+                                          ? 'إعادة التسجيل'
+                                          : isBeforeStart
+                                            ? 'تجربة التسجيل 🧪'
+                                            : 'تسجيل الإنجاز'}
                                 </span>
                               </button>
                             </div>

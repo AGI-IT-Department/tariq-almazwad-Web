@@ -326,8 +326,12 @@ fun DailyTasksScreen(
         )
     }
 
-    val completedNowCount = remember(activeTasks, uiState.userSubmissions, today, enabledQuizWeeks, user.id) {
-        activeTasks.count { task ->
+    val eligibleTasks = remember(activeTasks, today) {
+        activeTasks.filter { !FastCalendar.isTaskLiturgicallySuspended(it, today) }
+    }
+
+    val completedNowCount = remember(eligibleTasks, uiState.userSubmissions, today, enabledQuizWeeks, user.id) {
+        eligibleTasks.count { task ->
             if (task.id == "task_weekly_exam_incarnation" || task.id == "task_weekly_quiz") {
                 val solvedAnyEnabled = enabledQuizWeeks.any { w ->
                     AutoContentBank.findUserAutoQuizSubmission(uiState.userSubmissions, user.id, w, today) != null
@@ -340,7 +344,7 @@ fun DailyTasksScreen(
         }
     }
     val completionRatio by animateFloatAsState(
-        targetValue = if (activeTasks.isEmpty()) 0f else completedNowCount.toFloat() / activeTasks.size.toFloat(),
+        targetValue = if (eligibleTasks.isEmpty()) 0f else completedNowCount.toFloat() / eligibleTasks.size.toFloat(),
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 220f),
         label = "today_completion_ring"
     )
@@ -529,7 +533,7 @@ fun DailyTasksScreen(
                                     }
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Text(
-                                            text = "$completedNowCount/${activeTasks.size}",
+                                            text = "$completedNowCount/${eligibleTasks.size}",
                                             fontSize = 12.sp,
                                             lineHeight = 13.sp,
                                             color = Color.White,
@@ -1013,13 +1017,11 @@ private fun InteractiveTaskCard(
 ) {
     val context = LocalContext.current
     val status = existingSubmission?.let { SubmissionStatus.fromKey(it.status) }
-    val isLocked = isAfterEnd || status == SubmissionStatus.PENDING || status == SubmissionStatus.APPROVED
+    val isLiturgicallySuspended = FastCalendar.isTaskLiturgicallySuspended(task, today)
+    val isLocked = isAfterEnd || isLiturgicallySuspended || status == SubmissionStatus.PENDING || status == SubmissionStatus.APPROVED
 
     val isBibleTask = task.id == "task_bible_reading"
-    val isMetaniasTask =
-        task.id == "task_fasting_metanoias" ||
-            task.title.contains("ميطان") ||
-            task.title.contains("مطان")
+    val isMetaniasTask = FastCalendar.isFastingMetanoiasTask(task)
     val isJesusPrayerTask =
         task.id == "task_jesus_prayer" || task.title.contains("صلاة يسوع")
     val isIncarnationTask = task.id == "task_incarnation_book"
@@ -1049,6 +1051,7 @@ private fun InteractiveTaskCard(
 
     val borderColor by animateColorAsState(
         targetValue = when {
+            isLiturgicallySuspended -> WarmGold.copy(alpha = 0.72f)
             isExpanded -> accentTeal.copy(alpha = 0.65f)
             effectiveStatus == SubmissionStatus.APPROVED -> ApprovedEmerald.copy(alpha = 0.6f)
             effectiveStatus == SubmissionStatus.PENDING -> WarmGold.copy(alpha = 0.7f)
@@ -1059,21 +1062,23 @@ private fun InteractiveTaskCard(
     )
 
     val iconBg by animateColorAsState(
-        targetValue = when (effectiveStatus) {
-            SubmissionStatus.APPROVED -> ApprovedEmerald.copy(alpha = 0.16f)
-            SubmissionStatus.PENDING -> WarmGold.copy(alpha = 0.18f)
-            SubmissionStatus.REJECTED -> NativityBurgundy.copy(alpha = 0.18f)
-            null -> accentTeal.copy(alpha = 0.14f)
+        targetValue = when {
+            isLiturgicallySuspended -> WarmGold.copy(alpha = 0.18f)
+            effectiveStatus == SubmissionStatus.APPROVED -> ApprovedEmerald.copy(alpha = 0.16f)
+            effectiveStatus == SubmissionStatus.PENDING -> WarmGold.copy(alpha = 0.18f)
+            effectiveStatus == SubmissionStatus.REJECTED -> NativityBurgundy.copy(alpha = 0.18f)
+            else -> accentTeal.copy(alpha = 0.14f)
         },
         label = "task_icon_bg"
     )
 
     val iconTint by animateColorAsState(
-        targetValue = when (effectiveStatus) {
-            SubmissionStatus.APPROVED -> ApprovedEmerald
-            SubmissionStatus.PENDING -> if (isDark) BrightGold else WarmGold
-            SubmissionStatus.REJECTED -> accentBurgundy
-            null -> accentTeal
+        targetValue = when {
+            isLiturgicallySuspended -> if (isDark) BrightGold else WarmGold
+            effectiveStatus == SubmissionStatus.APPROVED -> ApprovedEmerald
+            effectiveStatus == SubmissionStatus.PENDING -> if (isDark) BrightGold else WarmGold
+            effectiveStatus == SubmissionStatus.REJECTED -> accentBurgundy
+            else -> accentTeal
         },
         label = "task_icon_tint"
     )
@@ -1088,7 +1093,7 @@ private fun InteractiveTaskCard(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(
-            width = if (isExpanded || effectiveStatus != null) 1.2.dp else 1.dp,
+            width = if (isExpanded || effectiveStatus != null || isLiturgicallySuspended) 1.2.dp else 1.dp,
             color = borderColor
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = if (isExpanded) 4.dp else 1.dp),
@@ -1116,11 +1121,12 @@ private fun InteractiveTaskCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = when (effectiveStatus) {
-                            SubmissionStatus.APPROVED -> Icons.Filled.CheckCircle
-                            SubmissionStatus.PENDING -> Icons.Filled.HourglassTop
-                            SubmissionStatus.REJECTED -> Icons.Filled.ErrorOutline
-                            null -> taskIconForKey(task.iconKey)
+                        imageVector = when {
+                            isLiturgicallySuspended -> Icons.Filled.Lock
+                            effectiveStatus == SubmissionStatus.APPROVED -> Icons.Filled.CheckCircle
+                            effectiveStatus == SubmissionStatus.PENDING -> Icons.Filled.HourglassTop
+                            effectiveStatus == SubmissionStatus.REJECTED -> Icons.Filled.ErrorOutline
+                            else -> taskIconForKey(task.iconKey)
                         },
                         contentDescription = task.title,
                         tint = iconTint,
@@ -1132,38 +1138,58 @@ private fun InteractiveTaskCard(
                     text = task.title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = if (isLiturgicallySuspended) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
 
-                if (isWeeklyExamTask && enabledQuizWeeks.isNotEmpty() && autoQuizEffectiveStatus == null) {
+                if (isLiturgicallySuspended) {
                     Surface(
-                        color = NativityBurgundy,
+                        color = if (isDark) WarmGold.copy(alpha = 0.22f) else PendingAmberBg,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, WarmGold.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = FastCalendar.WEEKEND_FASTING_SUSPENDED_BADGE_AR,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isDark) BrightGold else MidnightTealDark,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                } else {
+                    if (isWeeklyExamTask && enabledQuizWeeks.isNotEmpty() && autoQuizEffectiveStatus == null) {
+                        Surface(
+                            color = NativityBurgundy,
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = "مفتوحة",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = pointsBg,
                         shape = RoundedCornerShape(50)
                     ) {
                         Text(
-                            text = "مفتوحة",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            text = "+${task.points}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = pointsFg,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
                     }
-                }
-
-                Surface(
-                    color = pointsBg,
-                    shape = RoundedCornerShape(50)
-                ) {
-                    Text(
-                        text = "+${task.points}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = pointsFg,
-                        fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
                 }
 
                 Icon(
@@ -1174,6 +1200,28 @@ private fun InteractiveTaskCard(
                         .size(20.dp)
                         .rotate(chevronRotation)
                 )
+            }
+
+            // Always-visible Coptic Orthodox Liturgical Weekend Notice (Saturday & Sunday)
+            if (isLiturgicallySuspended && !isExpanded) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = WarmGold.copy(alpha = 0.35f)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(if (isDark) WarmGold.copy(alpha = 0.12f) else PendingAmberBg.copy(alpha = 0.65f))
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("weekend_fasting_liturgical_strip")
+                ) {
+                    Text(
+                        text = "⛪ ${FastCalendar.WEEKEND_FASTING_SUSPENDED_SHORT_AR}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isDark) BrightGold else MidnightTealDark
+                    )
+                }
             }
 
             // Smooth Expandable Details & Action Controls
@@ -1198,6 +1246,35 @@ private fun InteractiveTaskCard(
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        if (isLiturgicallySuspended) {
+                            Surface(
+                                color = if (isDark) WarmGold.copy(alpha = 0.16f) else PendingAmberBg,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, WarmGold.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("weekend_fasting_liturgical_notice")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(11.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = FastCalendar.WEEKEND_FASTING_SUSPENDED_TITLE_AR,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDark) BrightGold else MidnightTealDark
+                                    )
+                                    Text(
+                                        text = FastCalendar.WEEKEND_FASTING_SUSPENDED_NOTICE_AR,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+
                         if (task.description.isNotBlank()) {
                             Text(
                                 text = task.description,
@@ -1804,7 +1881,14 @@ private fun InteractiveTaskCard(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (status != null) {
+                                    if (isLiturgicallySuspended) {
+                                        Text(
+                                            text = "موقوفة تلقائياً يومَي السبت والأحد",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isDark) BrightGold else MidnightTealDark
+                                        )
+                                    } else if (status != null) {
                                         StatusBadge(status = status)
                                     } else {
                                         Text(
@@ -1821,7 +1905,9 @@ private fun InteractiveTaskCard(
                                     Button(
                                         onClick = {
                                             if (isAfterEnd) return@Button
-                                            if (status == SubmissionStatus.APPROVED || status == SubmissionStatus.PENDING) {
+                                            if (isLiturgicallySuspended) {
+                                                onLockedClick(FastCalendar.WEEKEND_FASTING_SUSPENDED_NOTICE_AR)
+                                            } else if (status == SubmissionStatus.APPROVED || status == SubmissionStatus.PENDING) {
                                                 onLockedClick(FastCalendar.lockedTaskNoticeAr(taskFreq, status, today))
                                             } else {
                                                 onSubmitClick()
@@ -1853,6 +1939,7 @@ private fun InteractiveTaskCard(
                                         }
                                         Text(
                                             text = when {
+                                                isLiturgicallySuspended -> FastCalendar.WEEKEND_FASTING_SUSPENDED_BUTTON_AR
                                                 status == SubmissionStatus.APPROVED || status == SubmissionStatus.PENDING ->
                                                     FastCalendar.lockedButtonLabelAr(taskFreq, status)
                                                 isAfterEnd -> "انتهى التحدي"
