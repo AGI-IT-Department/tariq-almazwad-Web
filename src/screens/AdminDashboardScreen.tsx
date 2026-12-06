@@ -256,6 +256,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           <PendingQueueTab
             pending={pendingSubmissions}
             leaderboard={leaderboard}
+            allTasks={allTasks}
             onApprove={(sub) => onReviewSubmission(sub.id, true, '')}
             onReject={(sub) => setRejectingSub(sub)}
             onApproveAll={onApproveAllPending}
@@ -485,14 +486,58 @@ interface PendingUserGroup {
 const PendingQueueTab: React.FC<{
   pending: TaskSubmission[];
   leaderboard: LeaderboardEntry[];
+  allTasks: ChallengeTask[];
   onApprove: (sub: TaskSubmission) => void;
   onReject: (sub: TaskSubmission) => void;
   onApproveAll: () => void;
   onApproveSelected: (ids: string[]) => void;
-}> = ({ pending, leaderboard, onApprove, onReject, onApproveAll, onApproveSelected }) => {
+}> = ({ pending, leaderboard, allTasks, onApprove, onReject, onApproveAll, onApproveSelected }) => {
   const [query, setQuery] = useState('');
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+
+  const activeTasks = useMemo(
+    () => allTasks.filter((t) => t.isActive).sort((a, b) => a.sortOrder - b.sortOrder),
+    [allTasks]
+  );
+
+  const taskTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    allTasks.forEach((t) => map.set(t.id, t.title));
+    return map;
+  }, [allTasks]);
+
+  const pendingCountByTaskId = useMemo(() => {
+    const map = new Map<string, number>();
+    pending.forEach((sub) => {
+      map.set(sub.taskId, (map.get(sub.taskId) ?? 0) + 1);
+    });
+    return map;
+  }, [pending]);
+
+  const filterTasks = useMemo(() => {
+    const list: { id: string; title: string }[] = activeTasks.map((t) => ({
+      id: t.id,
+      title: t.title,
+    }));
+    const seen = new Set(list.map((t) => t.id));
+    pending.forEach((sub) => {
+      if (!seen.has(sub.taskId)) {
+        seen.add(sub.taskId);
+        list.push({
+          id: sub.taskId,
+          title: taskTitleById.get(sub.taskId) ?? sub.taskTitle,
+        });
+      }
+    });
+    return list;
+  }, [activeTasks, pending, taskTitleById]);
+
+  const selectedTask = useMemo(
+    () => (selectedTaskId ? filterTasks.find((t) => t.id === selectedTaskId) ?? null : null),
+    [filterTasks, selectedTaskId]
+  );
 
   // Prune selected IDs that are no longer pending
   useEffect(() => {
@@ -518,9 +563,14 @@ const PendingQueueTab: React.FC<{
     return map;
   }, [leaderboard]);
 
+  const taskFilteredPending = useMemo(
+    () => (selectedTaskId ? pending.filter((sub) => sub.taskId === selectedTaskId) : pending),
+    [pending, selectedTaskId]
+  );
+
   const groups = useMemo<PendingUserGroup[]>(() => {
     const map = new Map<string, PendingUserGroup>();
-    pending.forEach((sub) => {
+    taskFilteredPending.forEach((sub) => {
       const existing = map.get(sub.userId);
       if (existing) {
         existing.items.push(sub);
@@ -545,24 +595,43 @@ const PendingQueueTab: React.FC<{
         items: [...g.items].sort((a, b) => b.submittedAt - a.submittedAt),
       }))
       .sort((a, b) => b.latestSubmittedAt - a.latestSubmittedAt);
-  }, [pending, userPhoneById]);
+  }, [taskFilteredPending, userPhoneById]);
 
   const trimmedQuery = query.trim();
+  const normalizedQuery = useMemo(() => normalizeArabicSearch(query), [query]);
   const normalizedQueryDigits = useMemo(() => normalizeDigits(trimmedQuery), [trimmedQuery]);
   const queryHasDigits = /\d/.test(normalizedQueryDigits);
 
   const filteredGroups = useMemo(() => {
-    if (!trimmedQuery) return groups;
-    const qLower = trimmedQuery.toLowerCase();
-    return groups.filter((g) => {
-      const nameMatch = g.userName.toLowerCase().includes(qLower);
-      const phoneNormalized = normalizeDigits(g.phone);
-      const phoneMatch =
-        g.phone.includes(trimmedQuery) ||
-        (normalizedQueryDigits.length > 0 && phoneNormalized.includes(normalizedQueryDigits));
-      return nameMatch || phoneMatch;
-    });
-  }, [groups, trimmedQuery, normalizedQueryDigits]);
+    if (!normalizedQuery) return groups;
+    return groups
+      .map((g) => {
+        const nameMatch = normalizeArabicSearch(g.userName).includes(normalizedQuery);
+        const phoneNormalized = normalizeDigits(g.phone);
+        const phoneMatch =
+          g.phone.includes(trimmedQuery) ||
+          (normalizedQueryDigits.length > 0 && phoneNormalized.includes(normalizedQueryDigits));
+        if (nameMatch || phoneMatch) return g;
+
+        const matchingItems = g.items.filter((sub) => {
+          const liveTitle = taskTitleById.get(sub.taskId) ?? '';
+          return (
+            normalizeArabicSearch(sub.taskTitle).includes(normalizedQuery) ||
+            normalizeArabicSearch(liveTitle).includes(normalizedQuery)
+          );
+        });
+        if (matchingItems.length === 0) return null;
+        return {
+          ...g,
+          items: matchingItems,
+          totalPoints: matchingItems.reduce((sum, s) => sum + s.points, 0),
+          latestSubmittedAt: matchingItems.reduce((max, s) => Math.max(max, s.submittedAt), 0),
+        };
+      })
+      .filter((g): g is PendingUserGroup => g !== null);
+  }, [groups, normalizedQuery, trimmedQuery, normalizedQueryDigits, taskTitleById]);
+
+  const hasActiveFilter = Boolean(normalizedQuery || selectedTaskId);
 
   const filteredSubmissionIds = useMemo(
     () => filteredGroups.flatMap((g) => g.items.map((i) => i.id)),
@@ -637,14 +706,15 @@ const PendingQueueTab: React.FC<{
 
   return (
     <div className="space-y-2.5">
-      {/* Slim Top Search Bar (Name or Phone) */}
+      {/* Slim Top Search Bar (Name, Phone, or Task) */}
       <div className="relative">
         <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
         <input
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="بحث بالاسم أو رقم التليفون..."
+          data-testid="admin_pending_search_input"
+          placeholder="بحث بالاسم أو الموبايل أو المهمة..."
           className="h-10 w-full rounded-xl border border-parchment-outline bg-white pr-9 pl-9 text-xs font-medium text-ink-deep outline-none transition focus:border-midnight"
         />
         {query && (
@@ -658,6 +728,67 @@ const PendingQueueTab: React.FC<{
           </button>
         )}
       </div>
+
+      {/* Quick-Pick Task Filter Chips (Matching Champions Board) */}
+      {filterTasks.length > 0 && (
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <button
+            type="button"
+            onClick={() => setSelectedTaskId(null)}
+            data-testid="pending_task_filter_chip_all"
+            className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+              selectedTaskId === null
+                ? 'border-midnight bg-midnight text-white'
+                : 'border-parchment-outline bg-white text-ink-muted hover:bg-parchment/70'
+            }`}
+          >
+            الكل ({pending.length})
+          </button>
+          {filterTasks.map((task) => {
+            const active = selectedTaskId === task.id;
+            const taskPendingCount = pendingCountByTaskId.get(task.id) ?? 0;
+            return (
+              <button
+                key={task.id}
+                type="button"
+                data-testid={`pending_task_filter_chip_${task.id}`}
+                onClick={() => setSelectedTaskId(active ? null : task.id)}
+                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+                  active
+                    ? 'border-midnight bg-midnight text-gold-bright shadow-2xs'
+                    : taskPendingCount > 0
+                      ? 'border-gold-warm/60 bg-gold-warm/15 text-midnight hover:bg-gold-warm/25'
+                      : 'border-gold-warm/40 bg-gold-warm/10 text-ink-muted hover:bg-gold-warm/20'
+                }`}
+              >
+                {shortAdminTaskChipLabel(task.title)}
+                {taskPendingCount > 0 ? ` (${taskPendingCount})` : ''}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Active Search / Task Filter Summary */}
+      {hasActiveFilter && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-gold-warm/50 bg-gold-warm/10 px-3 py-2 text-xs">
+          <span className="font-bold text-midnight">
+            {selectedTask
+              ? `معلّق في «${shortAdminTaskChipLabel(selectedTask.title)}»: ${filteredSubmissionIds.length} مهمة (${filteredGroups.length} مشترك)`
+              : `نتائج البحث: ${filteredSubmissionIds.length} مهمة (${filteredGroups.length} مشترك)`}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setQuery('');
+              setSelectedTaskId(null);
+            }}
+            className="shrink-0 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-midnight shadow-2xs hover:bg-parchment"
+          >
+            مسح
+          </button>
+        </div>
+      )}
 
       {/* Bulk Approval Controls */}
       {pending.length > 0 && (
@@ -730,7 +861,11 @@ const PendingQueueTab: React.FC<{
         </div>
       ) : filteredGroups.length === 0 ? (
         <div className="rounded-2xl border border-parchment-border bg-white p-6 text-center text-xs font-medium text-ink-muted">
-          لا توجد طلبات معلقة مطابقة للبحث «{trimmedQuery}».
+          {selectedTask && trimmedQuery
+            ? `لا توجد طلبات معلقة في «${shortAdminTaskChipLabel(selectedTask.title)}» مطابقة للبحث «${trimmedQuery}».`
+            : selectedTask
+              ? `لا توجد طلبات معلقة حالياً لمهمة «${shortAdminTaskChipLabel(selectedTask.title)}».`
+              : `لا توجد طلبات معلقة مطابقة للبحث «${trimmedQuery}».`}
         </div>
       ) : (
         <div className="space-y-1.5">

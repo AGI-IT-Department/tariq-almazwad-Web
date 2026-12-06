@@ -671,6 +671,7 @@ fun AdminDashboardScreen(
                 0 -> AdminPendingQueueTab(
                     pending = uiState.pendingSubmissions,
                     allUsers = uiState.allUsers,
+                    allTasks = uiState.allTasks,
                     onApprove = { sub -> onReviewSubmission(sub.id, true, "") },
                     onReject = { sub -> rejectingSubmission = sub },
                     onApproveAll = onApproveAllPending,
@@ -824,6 +825,7 @@ private fun normalizeSearchDigits(raw: String): String {
 private fun AdminPendingQueueTab(
     pending: List<TaskSubmission>,
     allUsers: List<YouthUser>,
+    allTasks: List<ChallengeTask>,
     onApprove: (TaskSubmission) -> Unit,
     onReject: (TaskSubmission) -> Unit,
     onApproveAll: () -> Unit,
@@ -836,8 +838,30 @@ private fun AdminPendingQueueTab(
     val rejectAccentColor = if (isDark) Color(0xFFFF8A96) else RejectedRed
 
     var query by remember { mutableStateOf("") }
+    var selectedTaskId by remember { mutableStateOf<String?>(null) }
     var expandedUserId by remember { mutableStateOf<String?>(null) }
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
+
+    val activeTasks = remember(allTasks) {
+        allTasks.filter { it.isActive }.sortedBy { it.sortOrder }
+    }
+    val taskTitleById = remember(allTasks) { allTasks.associate { it.id to it.title } }
+    val pendingCountByTaskId = remember(pending) { pending.groupingBy { it.taskId }.eachCount() }
+
+    val filterTasks = remember(activeTasks, pending, taskTitleById) {
+        val list = activeTasks.map { it.id to it.title }.toMutableList()
+        val seen = list.mapTo(HashSet()) { it.first }
+        pending.forEach { sub ->
+            if (seen.add(sub.taskId)) {
+                list.add(sub.taskId to (taskTitleById[sub.taskId] ?: sub.taskTitle))
+            }
+        }
+        list
+    }
+
+    val selectedTask = remember(filterTasks, selectedTaskId) {
+        selectedTaskId?.let { id -> filterTasks.firstOrNull { it.first == id } }
+    }
 
     // Prune selected IDs that are no longer pending
     LaunchedEffect(pending) {
@@ -852,8 +876,16 @@ private fun AdminPendingQueueTab(
         allUsers.associate { it.id to it.phone.trim() }
     }
 
-    val groups = remember(pending, userPhoneById) {
-        pending
+    val taskFilteredPending = remember(pending, selectedTaskId) {
+        if (selectedTaskId != null) {
+            pending.filter { it.taskId == selectedTaskId }
+        } else {
+            pending
+        }
+    }
+
+    val groups = remember(taskFilteredPending, userPhoneById) {
+        taskFilteredPending
             .groupBy { it.userId }
             .map { (userId, subs) ->
                 val sortedSubs = subs.sortedByDescending { it.submittedAt }
@@ -870,22 +902,42 @@ private fun AdminPendingQueueTab(
     }
 
     val trimmedQuery = query.trim()
+    val normalizedQuery = remember(query) { normalizeArabicSearch(query) }
     val normalizedQueryDigits = remember(trimmedQuery) { normalizeSearchDigits(trimmedQuery) }
     val queryHasDigits = remember(normalizedQueryDigits) { normalizedQueryDigits.any { it.isDigit() } }
 
-    val filteredGroups = remember(groups, trimmedQuery, normalizedQueryDigits) {
-        if (trimmedQuery.isEmpty()) {
+    val filteredGroups = remember(groups, normalizedQuery, trimmedQuery, normalizedQueryDigits, taskTitleById) {
+        if (normalizedQuery.isEmpty()) {
             groups
         } else {
-            groups.filter { g ->
-                val nameMatch = g.userName.contains(trimmedQuery, ignoreCase = true)
+            groups.mapNotNull { g ->
+                val nameMatch = normalizeArabicSearch(g.userName).contains(normalizedQuery)
                 val normalizedPhone = normalizeSearchDigits(g.phone)
                 val phoneMatch = g.phone.contains(trimmedQuery) ||
                     (normalizedQueryDigits.isNotEmpty() && normalizedPhone.contains(normalizedQueryDigits))
-                nameMatch || phoneMatch
+                if (nameMatch || phoneMatch) {
+                    g
+                } else {
+                    val matchingItems = g.items.filter { sub ->
+                        val liveTitle = taskTitleById[sub.taskId].orEmpty()
+                        normalizeArabicSearch(sub.taskTitle).contains(normalizedQuery) ||
+                            normalizeArabicSearch(liveTitle).contains(normalizedQuery)
+                    }
+                    if (matchingItems.isEmpty()) {
+                        null
+                    } else {
+                        g.copy(
+                            items = matchingItems,
+                            totalPoints = matchingItems.sumOf { it.points },
+                            latestSubmittedAt = matchingItems.maxOf { it.submittedAt }
+                        )
+                    }
+                }
             }
         }
     }
+
+    val hasActiveFilter = normalizedQuery.isNotEmpty() || selectedTaskId != null
 
     val filteredSubIds = remember(filteredGroups) {
         filteredGroups.flatMap { g -> g.items.map { it.id } }
@@ -905,14 +957,14 @@ private fun AdminPendingQueueTab(
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1) Slim Search Bar by Name or Phone
+        // 1) Slim Search Bar by Name, Phone, or Task
         item(key = "pending_search_bar") {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
                 placeholder = {
                     Text(
-                        text = "بحث بالاسم أو رقم التليفون...",
+                        text = "بحث بالاسم أو الموبايل أو المهمة...",
                         style = MaterialTheme.typography.bodySmall
                     )
                 },
@@ -943,6 +995,127 @@ private fun AdminPendingQueueTab(
                     .fillMaxWidth()
                     .testTag("admin_pending_search_input")
             )
+        }
+
+        // 1b) Quick-Pick Task Filter Chips (Matching Champions Board)
+        if (filterTasks.isNotEmpty()) {
+            item(key = "pending_task_filter_chips") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val allSelected = selectedTaskId == null
+                    Surface(
+                        color = if (allSelected) MidnightTeal else MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (allSelected) MidnightTeal else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { selectedTaskId = null }
+                            .testTag("pending_task_filter_chip_all")
+                    ) {
+                        Text(
+                            text = "الكل (${pending.size})",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (allSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                    filterTasks.forEach { (taskId, taskTitle) ->
+                        val active = selectedTaskId == taskId
+                        val taskPendingCount = pendingCountByTaskId[taskId] ?: 0
+                        val chipLabel = if (taskPendingCount > 0) {
+                            "${shortAdminTaskChipLabel(taskTitle)} ($taskPendingCount)"
+                        } else {
+                            shortAdminTaskChipLabel(taskTitle)
+                        }
+                        Surface(
+                            color = when {
+                                active -> MidnightTeal
+                                taskPendingCount > 0 -> WarmGold.copy(alpha = if (isDark) 0.20f else 0.16f)
+                                else -> WarmGold.copy(alpha = if (isDark) 0.12f else 0.09f)
+                            },
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = when {
+                                    active -> WarmGold
+                                    taskPendingCount > 0 -> WarmGold.copy(alpha = 0.65f)
+                                    else -> WarmGold.copy(alpha = 0.42f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable { selectedTaskId = if (active) null else taskId }
+                                .testTag("pending_task_filter_chip_$taskId")
+                        ) {
+                            Text(
+                                text = chipLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = when {
+                                    active -> BrightGold
+                                    taskPendingCount > 0 -> accentPointsColor
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 1c) Active Filter Summary Banner
+        if (hasActiveFilter) {
+            item(key = "pending_filter_summary") {
+                Surface(
+                    color = WarmGold.copy(alpha = if (isDark) 0.16f else 0.12f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(0.8.dp, WarmGold.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (selectedTask != null) {
+                                "معلّق في «${shortAdminTaskChipLabel(selectedTask.second)}»: ${filteredSubIds.size} مهمة (${filteredGroups.size} مشترك)"
+                            } else {
+                                "نتائج البحث: ${filteredSubIds.size} مهمة (${filteredGroups.size} مشترك)"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = accentPointsColor,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                query = ""
+                                selectedTaskId = null
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "مسح",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = accentPointsColor
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // 2) Bulk Actions Card (Approve Selected / Approve All + Select All Toggle)
@@ -1126,7 +1299,14 @@ private fun AdminPendingQueueTab(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "لا توجد طلبات معلقة مطابقة للبحث «$trimmedQuery».",
+                        text = when {
+                            selectedTask != null && trimmedQuery.isNotEmpty() ->
+                                "لا توجد طلبات معلقة في «${shortAdminTaskChipLabel(selectedTask.second)}» مطابقة للبحث «$trimmedQuery»."
+                            selectedTask != null ->
+                                "لا توجد طلبات معلقة حالياً لمهمة «${shortAdminTaskChipLabel(selectedTask.second)}»."
+                            else ->
+                                "لا توجد طلبات معلقة مطابقة للبحث «$trimmedQuery»."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(20.dp)
