@@ -259,118 +259,124 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
       role="dialog"
       aria-modal="true"
     >
-      {/* Top sticky header */}
-      <div className="bg-gradient-to-l from-[#10323F] to-[#1A4B5C] text-white px-4 pt-4 pb-3 shadow-md shrink-0">
+      {/* Compact Top Sticky Header */}
+      <div className="bg-gradient-to-l from-[#10323F] to-[#1A4B5C] text-white px-3 pt-2.5 pb-2 shadow-md shrink-0">
         <div className="max-w-3xl mx-auto">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex-1 min-w-0">
-              <div className="flex flex-wrap items-center gap-2 mb-1">
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#C99B3B]/25 border border-[#C99B3B]/45 px-2.5 py-0.5 text-[11px] font-bold text-[#F3DA9E]">
-                  <Sparkles className="w-3 h-3" />
-                  50 اختيار + 50 صح وخطأ • {quiz.maxPoints} نقطة
-                </span>
-                {adminPreview && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-bold text-white">
-                    <Eye className="w-3 h-3" />
-                    معاينة الخدام (الإجابات الصحيحة ظاهرة)
-                  </span>
-                )}
-                {phase === 'active' && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-bold text-white">
-                    المحاولة {currentAttemptNumber} من {MAX_QUIZ_ATTEMPTS}
-                  </span>
-                )}
-                {!adminPreview && phase === 'review' && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/25 border border-emerald-400/50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-100">
-                    {isApproved ? <CheckCircle2 className="w-3 h-3" /> : <Hourglass className="w-3 h-3" />}
-                    {isApproved
-                      ? `معتمد: ${bestScoreDisplay} / ${quiz.maxPoints} نقطة`
-                      : `بانتظار اعتماد الأدمن • الأعلى: ${bestScoreDisplay} / ${quiz.maxPoints}`}
-                  </span>
-                )}
-              </div>
-              <h2 className="text-lg font-extrabold text-white leading-snug">{quiz.titleAr}</h2>
-              <p className="text-xs text-[#D3E5EC] mt-0.5 leading-relaxed">{quiz.subtitleAr}</p>
-            </div>
+          {phase === 'active' || phase === 'review' ? (
+            <div className="space-y-1.5">
+              {/* Single compact title + timer + close row */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0 flex-1 flex items-center gap-1.5">
+                  <h2 className="truncate text-sm font-extrabold text-white leading-tight">
+                    {quiz.titleAr}
+                  </h2>
+                  {adminPreview && (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold text-white">
+                      <Eye className="w-3 h-3" />
+                      معاينة
+                    </span>
+                  )}
+                  {phase === 'active' && (
+                    <span className="inline-flex shrink-0 items-center rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold text-[#F3DA9E]">
+                      محاولة {currentAttemptNumber}/{MAX_QUIZ_ATTEMPTS}
+                    </span>
+                  )}
+                  {!adminPreview && phase === 'review' && (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/25 border border-emerald-400/50 px-2 py-0.5 text-[10px] font-bold text-emerald-100">
+                      {isApproved ? <CheckCircle2 className="w-3 h-3" /> : <Hourglass className="w-3 h-3" />}
+                      {bestScoreDisplay}/{quiz.maxPoints}
+                    </span>
+                  )}
+                </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {phase === 'active' && (
+                    <div
+                      data-testid="quiz_timer_badge"
+                      className={`flex items-center gap-1 rounded-xl border px-2.5 py-1 font-mono text-xs font-black shadow-xs ${timerToneClass}`}
+                    >
+                      <Clock className="w-3.5 h-3.5 shrink-0" />
+                      <span>{formatQuizCountdown(remainingSeconds)}</span>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleRequestClose}
+                    aria-label="إغلاق المسابقة"
+                    data-testid="quiz_close_button"
+                    className="w-8 h-8 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center text-white shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Ultra-slim inline progress strip during active exam */}
               {phase === 'active' && (
-                <div
-                  data-testid="quiz_timer_badge"
-                  className={`flex items-center gap-1.5 rounded-2xl border px-3 py-2 font-mono text-sm font-black shadow-sm ${timerToneClass}`}
-                >
-                  <Clock className="w-4 h-4 shrink-0" />
-                  <span>{formatQuizCountdown(remainingSeconds)}</span>
+                <div className="flex items-center gap-2">
+                  <div className="h-1.5 flex-1 rounded-full bg-white/15 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-l from-[#E8BF63] to-[#C99B3B] transition-all duration-300"
+                      style={{ width: `${progress.percent}%` }}
+                    />
+                  </div>
+                  <span className="shrink-0 text-[10px] font-extrabold text-[#F3DA9E]">
+                    {progress.answered}/{progress.total} ({progress.percent}%)
+                  </span>
                 </div>
               )}
+
+              {/* Compact 2-Section Tabs */}
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSection('mcq')}
+                  data-testid="quiz_tab_mcq"
+                  className={`rounded-lg py-1.5 px-2 text-xs font-extrabold transition min-h-[34px] ${
+                    section === 'mcq'
+                      ? 'bg-[#C99B3B] text-[#10323F] shadow-xs'
+                      : 'bg-white/12 text-white hover:bg-white/20'
+                  }`}
+                >
+                  اختيار من متعدد ({phase === 'active' ? `${progress.mcqAnswered}/${progress.mcqTotal}` : `${quiz.mcq.length}`})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSection('tf')}
+                  data-testid="quiz_tab_tf"
+                  className={`rounded-lg py-1.5 px-2 text-xs font-extrabold transition min-h-[34px] ${
+                    section === 'tf'
+                      ? 'bg-[#C99B3B] text-[#10323F] shadow-xs'
+                      : 'bg-white/12 text-white hover:bg-white/20'
+                  }`}
+                >
+                  صح وخطأ ({phase === 'active' ? `${progress.tfAnswered}/${progress.tfTotal}` : `${quiz.tf.length}`})
+                </button>
+              </div>
+            </div>
+          ) : (
+            /* Briefing / Submitted compact header */
+            <div className="flex items-center justify-between gap-2.5">
+              <div className="flex-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <h2 className="text-base font-extrabold text-white leading-tight truncate">
+                    {quiz.titleAr}
+                  </h2>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#C99B3B]/25 border border-[#C99B3B]/45 px-2 py-0.5 text-[10px] font-bold text-[#F3DA9E]">
+                    <Sparkles className="w-3 h-3" />
+                    100 سؤال • {quiz.maxPoints} نقطة
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#D3E5EC] mt-0.5 truncate">{quiz.subtitleAr}</p>
+              </div>
               <button
                 type="button"
                 onClick={handleRequestClose}
                 aria-label="إغلاق المسابقة"
                 data-testid="quiz_close_button"
-                className="w-10 h-10 rounded-2xl bg-white/15 hover:bg-white/25 flex items-center justify-center text-white shrink-0"
+                className="w-9 h-9 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center text-white shrink-0"
               >
                 <X className="w-5 h-5" />
-              </button>
-            </div>
-          </div>
-
-          {/* Active exam anti-refresh warning + progress bar */}
-          {phase === 'active' && (
-            <div className="mt-2.5 space-y-2">
-              <div className="flex items-center gap-2 rounded-xl bg-amber-400/20 border border-amber-300/40 px-3 py-1.5 text-[11px] font-bold text-amber-100">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-300" />
-                <span>
-                  لا تقم بعمل Refresh للصفحة أو إغلاق التطبيق — يُغلق الامتحان وتُرسل إجاباتك تلقائياً عند انتهاء الـ 45 دقيقة
-                </span>
-              </div>
-              <div>
-                <div className="flex items-center justify-between text-xs text-[#E4F0F4] mb-1">
-                  <span>
-                    تمت الإجابة على{' '}
-                    <strong className="text-[#F3DA9E]">
-                      {progress.answered} / {progress.total}
-                    </strong>{' '}
-                    سؤال
-                  </span>
-                  <span className="font-bold text-[#F3DA9E]">{progress.percent}%</span>
-                </div>
-                <div className="h-2 w-full rounded-full bg-white/15 overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-l from-[#E8BF63] to-[#C99B3B] transition-all duration-300"
-                    style={{ width: `${progress.percent}%` }}
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* 2 Section Tabs (MCQ + True/False ONLY) */}
-          {(phase === 'active' || canShowAnswers) && (
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setSection('mcq')}
-                data-testid="quiz_tab_mcq"
-                className={`rounded-xl py-2.5 px-3 text-xs font-extrabold transition min-h-[44px] ${
-                  section === 'mcq'
-                    ? 'bg-[#C99B3B] text-[#10323F] shadow-sm'
-                    : 'bg-white/10 text-white hover:bg-white/20'
-                }`}
-              >
-                اختيار من متعدد ({phase === 'active' ? `${progress.mcqAnswered}/${progress.mcqTotal}` : `${quiz.mcq.length} سؤال`})
-              </button>
-              <button
-                type="button"
-                onClick={() => setSection('tf')}
-                data-testid="quiz_tab_tf"
-                className={`rounded-xl py-2.5 px-3 text-xs font-extrabold transition min-h-[44px] ${
-                  section === 'tf'
-                    ? 'bg-[#C99B3B] text-[#10323F] shadow-sm'
-                    : 'bg-white/10 text-white hover:bg-white/20'
-                }`}
-              >
-                صح وخطأ ({phase === 'active' ? `${progress.tfAnswered}/${progress.tfTotal}` : `${quiz.tf.length} سؤال`})
               </button>
             </div>
           )}
@@ -378,8 +384,8 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
       </div>
 
       {/* Scrollable Body */}
-      <div className="flex-1 overflow-y-auto px-4 py-4">
-        <div className="max-w-3xl mx-auto space-y-4 pb-24">
+      <div className="flex-1 overflow-y-auto px-3 py-2.5">
+        <div className="max-w-3xl mx-auto space-y-2.5 pb-16">
           {/* PHASE 1: PRE-EXAM BRIEFING & RULES */}
           {phase === 'briefing' && (
             <div className="space-y-4">
@@ -587,24 +593,30 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
             </div>
           )}
 
-          {/* Unanswered filter toggle during active quiz */}
+          {/* Scrollable Anti-Refresh Reminder + Unanswered Filter during active quiz */}
           {phase === 'active' && (
-            <div className="flex items-center justify-between rounded-2xl bg-white border border-[#E5DEC9] px-3.5 py-2.5">
-              <div className="flex items-center gap-2 text-xs font-bold text-[#10323F]">
-                <Filter className="w-4 h-4 text-[#C99B3B]" />
-                <span>تصفية الأسئلة غير المجاب عليها فقط</span>
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5 rounded-xl bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[11px] font-bold text-amber-950">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                <span>لا تقم بعمل Refresh أو إغلاق التطبيق — تُرسل الإجابات تلقائياً عند انتهاء الـ 45 دقيقة</span>
               </div>
-              <button
-                type="button"
-                onClick={() => setOnlyUnanswered((v) => !v)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition min-h-[36px] ${
-                  onlyUnanswered
-                    ? 'bg-[#10323F] text-white'
-                    : 'bg-[#F4EFE4] text-[#5C6B73]'
-                }`}
-              >
-                {onlyUnanswered ? 'مفعّل ✓' : 'الكل'}
-              </button>
+              <div className="flex items-center justify-between rounded-xl bg-white border border-[#E5DEC9] px-3 py-1.5">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[#10323F]">
+                  <Filter className="w-3.5 h-3.5 text-[#C99B3B]" />
+                  <span>عرض غير المجاب عليها فقط</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOnlyUnanswered((v) => !v)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition min-h-[30px] ${
+                    onlyUnanswered
+                      ? 'bg-[#10323F] text-white'
+                      : 'bg-[#F4EFE4] text-[#5C6B73]'
+                  }`}
+                >
+                  {onlyUnanswered ? 'مفعّل ✓' : 'الكل'}
+                </button>
+              </div>
             </div>
           )}
 
@@ -613,7 +625,7 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
             <>
               {/* SECTION 1: MCQ (50) */}
               {section === 'mcq' && (
-                <div className="space-y-3">
+                <div className="space-y-2.5">
                   {filteredMcq.length === 0 ? (
                     <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-6 text-center text-sm font-bold text-emerald-800">
                       أحسنت! أجبت على جميع أسئلة الاختيار من متعدد ({quiz.mcq.length}/{quiz.mcq.length}) ✅
@@ -625,22 +637,20 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
                       return (
                         <div
                           key={item.id}
-                          className="rounded-2xl bg-white border border-[#E5DEC9] p-4 shadow-sm"
+                          className="rounded-2xl bg-white border border-[#E5DEC9] p-3 shadow-xs"
                         >
-                          <div className="flex items-start gap-2.5 mb-3">
-                            <span className="w-7 h-7 rounded-xl bg-[#10323F] text-[#F3DA9E] text-xs font-black flex items-center justify-center shrink-0">
+                          <div className="flex items-start gap-2 mb-2">
+                            <span className="w-6 h-6 rounded-lg bg-[#10323F] text-[#F3DA9E] text-[11px] font-black flex items-center justify-center shrink-0 mt-0.5">
                               {originalNum}
                             </span>
-                            <div className="flex-1">
-                              <p className="text-sm font-extrabold text-[#10323F] leading-relaxed">
-                                {item.q}
-                              </p>
-                              <span className="text-[11px] font-bold text-[#A57A20]">
+                            <p className="flex-1 text-[13.5px] font-extrabold text-[#10323F] leading-snug">
+                              {item.q}{' '}
+                              <span className="text-[10.5px] font-bold text-[#A57A20] whitespace-nowrap">
                                 ({quiz.pointsPerItem} نقطتان)
                               </span>
-                            </div>
+                            </p>
                           </div>
-                          <div className="space-y-2">
+                          <div className="space-y-1.5">
                             {item.o.map((opt, optIdx) => {
                               const isPicked = picked === optIdx;
                               const isCorrect = item.a === optIdx;
@@ -662,11 +672,11 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
                                   type="button"
                                   disabled={phase !== 'active'}
                                   onClick={() => handleSelectMcq(item.id, optIdx)}
-                                  className={`w-full text-right rounded-xl border px-3.5 py-2.5 text-sm transition flex items-center justify-between gap-2 min-h-[48px] ${style}`}
+                                  className={`w-full text-right rounded-xl border px-3 py-2 text-[13px] transition flex items-center justify-between gap-2 min-h-[42px] ${style}`}
                                 >
-                                  <div className="flex items-center gap-2.5">
+                                  <div className="flex items-center gap-2">
                                     <span
-                                      className={`w-6 h-6 rounded-lg text-xs font-extrabold flex items-center justify-center shrink-0 ${
+                                      className={`w-6 h-6 rounded-lg text-[11px] font-extrabold flex items-center justify-center shrink-0 ${
                                         isPicked && !canShowAnswers
                                           ? 'bg-[#C99B3B] text-[#10323F]'
                                           : canShowAnswers && isCorrect
@@ -697,7 +707,7 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
 
               {/* SECTION 2: TRUE / FALSE (50) */}
               {section === 'tf' && (
-                <div className="space-y-3">
+                <div className="space-y-2.5">
                   {filteredTf.length === 0 ? (
                     <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-6 text-center text-sm font-bold text-emerald-800">
                       أحسنت! أجبت على جميع أسئلة الصح والخطأ ({quiz.tf.length}/{quiz.tf.length}) ✅
@@ -710,22 +720,20 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
                       return (
                         <div
                           key={item.id}
-                          className="rounded-2xl bg-white border border-[#E5DEC9] p-4 shadow-sm"
+                          className="rounded-2xl bg-white border border-[#E5DEC9] p-3 shadow-xs"
                         >
-                          <div className="flex items-start gap-2.5 mb-3">
-                            <span className="w-7 h-7 rounded-xl bg-[#7A1E2C] text-white text-xs font-black flex items-center justify-center shrink-0">
+                          <div className="flex items-start gap-2 mb-2">
+                            <span className="w-6 h-6 rounded-lg bg-[#7A1E2C] text-white text-[11px] font-black flex items-center justify-center shrink-0 mt-0.5">
                               {originalNum}
                             </span>
-                            <div className="flex-1">
-                              <p className="text-sm font-extrabold text-[#10323F] leading-relaxed">
-                                {item.q}
-                              </p>
-                              <span className="text-[11px] font-bold text-[#A57A20]">
+                            <p className="flex-1 text-[13.5px] font-extrabold text-[#10323F] leading-snug">
+                              {item.q}{' '}
+                              <span className="text-[10.5px] font-bold text-[#A57A20] whitespace-nowrap">
                                 ({quiz.pointsPerItem} نقطتان)
                               </span>
-                            </div>
+                            </p>
                           </div>
-                          <div className="grid grid-cols-2 gap-2.5">
+                          <div className="grid grid-cols-2 gap-2">
                             {[
                               { label: 'صح ✓', value: true },
                               { label: 'خطأ ✗', value: false },
@@ -752,7 +760,7 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
                                   type="button"
                                   disabled={phase !== 'active'}
                                   onClick={() => handleSelectTf(item.id, choice.value)}
-                                  className={`rounded-xl border py-3 px-3 text-sm transition flex items-center justify-center gap-1.5 min-h-[48px] ${style}`}
+                                  className={`rounded-xl border py-2.5 px-3 text-sm transition flex items-center justify-center gap-1.5 min-h-[44px] ${style}`}
                                 >
                                   <span>{choice.label}</span>
                                   {canShowAnswers && isCorrect && (
@@ -773,23 +781,23 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
         </div>
       </div>
 
-      {/* Bottom Sticky Action Bar */}
-      <div className="bg-white border-t border-[#E5DEC9] px-4 py-3 shadow-lg shrink-0">
-        <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
+      {/* Compact Bottom Sticky Action Bar */}
+      <div className="bg-white border-t border-[#E5DEC9] px-3 py-2 shadow-lg shrink-0">
+        <div className="max-w-3xl mx-auto flex items-center justify-between gap-2.5">
           {phase === 'active' ? (
             <>
-              <div className="text-xs text-[#5C6B73]">
+              <div className="text-[11px] text-[#5C6B73] leading-tight">
                 <div className="font-extrabold text-[#10323F]">
                   أجبت على {progress.answered} / {progress.total}
                 </div>
-                <div>المتبقي: {formatQuizCountdown(remainingSeconds)} • يُعتمد من الأدمن</div>
+                <div>المتبقي: {formatQuizCountdown(remainingSeconds)}</div>
               </div>
               <button
                 type="button"
                 disabled={isSubmitting || progress.answered === 0}
                 onClick={handleRequestSubmit}
                 data-testid="quiz_submit_button"
-                className="rounded-2xl bg-gradient-to-l from-[#10323F] to-[#1A4B5C] hover:opacity-95 disabled:opacity-50 text-white px-5 py-3 text-sm font-extrabold shadow-md flex items-center gap-2 min-h-[48px]"
+                className="rounded-xl bg-gradient-to-l from-[#10323F] to-[#1A4B5C] hover:opacity-95 disabled:opacity-50 text-white px-4 py-2.5 text-xs font-extrabold shadow-sm flex items-center gap-1.5 min-h-[42px]"
               >
                 <CheckCircle2 className="w-4 h-4 text-[#F3DA9E]" />
                 <span>{isSubmitting ? 'جارٍ الإرسال...' : 'إنهاء وإرسال للاعتماد'}</span>
@@ -799,7 +807,7 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="w-full rounded-2xl bg-[#10323F] text-white py-3 text-sm font-extrabold min-h-[48px]"
+              className="w-full rounded-xl bg-[#10323F] text-white py-2.5 text-sm font-extrabold min-h-[44px]"
             >
               العودة إلى التطبيق
             </button>

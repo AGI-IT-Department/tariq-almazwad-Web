@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -73,6 +74,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -318,7 +320,7 @@ fun AutoWeeklyQuizDialog(
             color = MaterialTheme.colorScheme.background
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Sticky Header
+                // Compact Sticky Header
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -328,115 +330,229 @@ fun AutoWeeklyQuizDialog(
                             )
                         )
                         .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (phase == AutoQuizPhase.ACTIVE || phase == AutoQuizPhase.REVIEW) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            // Single compact title + attempt/score + timer + close row
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = quiz.titleAr,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+
+                                when {
+                                    adminPreview -> {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = Color.White.copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = "معاينة",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    phase == AutoQuizPhase.ACTIVE -> {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = Color.White.copy(alpha = 0.15f)
+                                        ) {
+                                            Text(
+                                                text = "$activeAttemptNumber/${AutoContentBank.MAX_QUIZ_ATTEMPTS}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = BrightGold,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    resolvedState.isApproved -> {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = ApprovedEmerald.copy(alpha = 0.35f),
+                                            border = BorderStroke(1.dp, ApprovedEmerald)
+                                        ) {
+                                            Text(
+                                                text = "${localBestPoints ?: 0}/${quiz.maxPoints} ✅",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (phase == AutoQuizPhase.ACTIVE) {
+                                    val timerBg = when {
+                                        remainingSeconds <= 5 * 60 -> RejectedRed
+                                        remainingSeconds <= 10 * 60 -> PendingAmber
+                                        else -> WarmGold
+                                    }
+                                    val timerTextColor = when {
+                                        remainingSeconds <= 10 * 60 -> Color.White
+                                        else -> MidnightTealDark
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = timerBg,
+                                        modifier = Modifier.testTag("auto_quiz_countdown_chip")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Timer,
+                                                contentDescription = "الوقت المتبقي",
+                                                tint = timerTextColor,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = AutoContentBank.formatCountdown(remainingSeconds),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = timerTextColor,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
+                                    }
+                                }
+
+                                IconButton(
+                                    onClick = { handleRequestClose() },
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .testTag("close_auto_quiz_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "إغلاق المسابقة",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+
+                            // Slim single-row progress bar during ACTIVE phase
+                            if (phase == AutoQuizPhase.ACTIVE) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    LinearProgressIndicator(
+                                        progress = { progressFraction },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(5.dp)
+                                            .clip(RoundedCornerShape(50)),
+                                        color = if (remainingSeconds <= 5 * 60) RejectedRed else BrightGold,
+                                        trackColor = Color.White.copy(alpha = 0.2f)
+                                    )
+                                    Text(
+                                        text = "$totalAnswered/$totalItems (${(progressFraction * 100).toInt()}%)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = BrightGold,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                            }
+
+                            // Compact 2-Section Tabs
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                AutoQuizSectionTab.entries.forEach { tab ->
+                                    val selected = section == tab
+                                    val countLabel = when (tab) {
+                                        AutoQuizSectionTab.MCQ ->
+                                            if (showAnswers) "${quiz.mcq.size}" else "$mcqAnswered/${quiz.mcq.size}"
+                                        AutoQuizSectionTab.TF ->
+                                            if (showAnswers) "${quiz.tf.size}" else "$tfAnswered/${quiz.tf.size}"
+                                    }
+                                    Surface(
+                                        onClick = { section = tab },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (selected) WarmGold else Color.White.copy(alpha = 0.14f),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 36.dp)
+                                            .testTag("quiz_tab_${tab.name.lowercase()}")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = "${tab.labelAr} ($countLabel)",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (selected) MidnightTealDark else Color.White,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                textAlign = TextAlign.Center,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(vertical = 6.dp, horizontal = 6.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        // Briefing / Submitted compact header
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.Top,
+                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    Text(
+                                        text = quiz.titleAr,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                     Surface(
                                         shape = RoundedCornerShape(50),
                                         color = WarmGold.copy(alpha = 0.24f),
                                         border = BorderStroke(1.dp, WarmGold.copy(alpha = 0.55f))
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.AutoAwesome,
-                                                contentDescription = null,
-                                                tint = BrightGold,
-                                                modifier = Modifier.size(12.dp)
-                                            )
-                                            Text(
-                                                text = "${quiz.mcq.size} اختيار + ${quiz.tf.size} صح وخطأ • ${quiz.maxPoints} نقطة",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = BrightGold,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-
-                                    when {
-                                        adminPreview -> {
-                                            Surface(
-                                                shape = RoundedCornerShape(50),
-                                                color = Color.White.copy(alpha = 0.16f)
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.Visibility,
-                                                        contentDescription = null,
-                                                        tint = Color.White,
-                                                        modifier = Modifier.size(12.dp)
-                                                    )
-                                                    Text(
-                                                        text = "معاينة الخدام",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = Color.White,
-                                                        fontWeight = FontWeight.Bold
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        resolvedState.isApproved -> {
-                                            Surface(
-                                                shape = RoundedCornerShape(50),
-                                                color = ApprovedEmerald.copy(alpha = 0.35f),
-                                                border = BorderStroke(1.dp, ApprovedEmerald)
-                                            ) {
-                                                Text(
-                                                    text = "معتمدة: ${localBestPoints ?: 0}/${quiz.maxPoints} ✅",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = Color.White,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                )
-                                            }
-                                        }
-                                        phase == AutoQuizPhase.ACTIVE -> {
-                                            Surface(
-                                                shape = RoundedCornerShape(50),
-                                                color = Color.White.copy(alpha = 0.15f)
-                                            ) {
-                                                Text(
-                                                    text = "المحاولة $activeAttemptNumber/${AutoContentBank.MAX_QUIZ_ATTEMPTS}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = Color.White,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                )
-                                            }
-                                        }
+                                        Text(
+                                            text = "100 سؤال • ${quiz.maxPoints} ن",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = BrightGold,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
                                     }
                                 }
-
-                                Text(
-                                    text = quiz.titleAr,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
                                 Text(
                                     text = quiz.subtitleAr,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.85f)
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
 
@@ -449,120 +565,6 @@ fun AutoWeeklyQuizDialog(
                                     contentDescription = "إغلاق المسابقة",
                                     tint = Color.White
                                 )
-                            }
-                        }
-
-                        if (phase == AutoQuizPhase.ACTIVE) {
-                            // Live 45-Minute Countdown + Anti-Refresh Strip
-                            val timerBg = when {
-                                remainingSeconds <= 5 * 60 -> RejectedRed
-                                remainingSeconds <= 10 * 60 -> PendingAmber
-                                else -> WarmGold.copy(alpha = 0.25f)
-                            }
-                            val timerTextColor = when {
-                                remainingSeconds <= 10 * 60 -> Color.White
-                                else -> BrightGold
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = timerBg,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (remainingSeconds <= 10 * 60) Color.White.copy(alpha = 0.5f) else WarmGold
-                                    ),
-                                    modifier = Modifier.testTag("auto_quiz_countdown_chip")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Timer,
-                                            contentDescription = "الوقت المتبقي",
-                                            tint = timerTextColor,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = "المتبقي: ${AutoContentBank.formatCountdown(remainingSeconds)}",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = timerTextColor,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = "$totalAnswered / $totalItems (${(progressFraction * 100).toInt()}%)",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = BrightGold,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            }
-
-                            LinearProgressIndicator(
-                                progress = { progressFraction },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(50)),
-                                color = if (remainingSeconds <= 5 * 60) RejectedRed else BrightGold,
-                                trackColor = Color.White.copy(alpha = 0.2f)
-                            )
-
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color.White.copy(alpha = 0.1f)
-                            ) {
-                                Text(
-                                    text = "⚠️ لا تغلق التطبيق ولا تخرج منه أثناء الحل — افتح الإنجيل وكتاب التجسد من خارج الجهاز فقط",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.92f),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-
-                        if (phase == AutoQuizPhase.ACTIVE || phase == AutoQuizPhase.REVIEW) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                AutoQuizSectionTab.entries.forEach { tab ->
-                                    val selected = section == tab
-                                    val countLabel = when (tab) {
-                                        AutoQuizSectionTab.MCQ ->
-                                            if (showAnswers) "${quiz.mcq.size} سؤال" else "$mcqAnswered/${quiz.mcq.size}"
-                                        AutoQuizSectionTab.TF ->
-                                            if (showAnswers) "${quiz.tf.size} سؤال" else "$tfAnswered/${quiz.tf.size}"
-                                    }
-                                    Surface(
-                                        onClick = { section = tab },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = if (selected) WarmGold else Color.White.copy(alpha = 0.14f),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("quiz_tab_${tab.name.lowercase()}")
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = "${tab.labelAr} ($countLabel)",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = if (selected) MidnightTealDark else Color.White,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                textAlign = TextAlign.Center,
-                                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp)
-                                            )
-                                        }
-                                    }
-                                }
                             }
                         }
                     }
@@ -999,8 +1001,8 @@ fun AutoWeeklyQuizDialog(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth(),
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             if (showAnswers) {
                                 item(key = "review_banner") {
@@ -1030,16 +1032,33 @@ fun AutoWeeklyQuizDialog(
                             }
 
                             if (!showAnswers) {
+                                item(key = "anti_refresh_tip") {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = PendingAmberBg,
+                                        border = BorderStroke(1.dp, PendingAmber.copy(alpha = 0.4f))
+                                    ) {
+                                        Text(
+                                            text = "⚠️ لا تغلق التطبيق أثناء الحل — تُرسل إجاباتك تلقائياً عند انتهاء الـ 45 دقيقة",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MidnightTealDark,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
                                 item(key = "unanswered_filter") {
                                     Surface(
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(12.dp),
                                         color = MaterialTheme.colorScheme.surface,
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                                     ) {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                .padding(horizontal = 10.dp, vertical = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
@@ -1051,7 +1070,7 @@ fun AutoWeeklyQuizDialog(
                                                     imageVector = Icons.Filled.FilterList,
                                                     contentDescription = null,
                                                     tint = WarmGold,
-                                                    modifier = Modifier.size(18.dp)
+                                                    modifier = Modifier.size(16.dp)
                                                 )
                                                 Text(
                                                     text = "عرض غير المجاب عليها فقط",
@@ -1062,15 +1081,15 @@ fun AutoWeeklyQuizDialog(
                                             }
                                             Surface(
                                                 onClick = { onlyUnanswered = !onlyUnanswered },
-                                                shape = RoundedCornerShape(10.dp),
+                                                shape = RoundedCornerShape(8.dp),
                                                 color = if (onlyUnanswered) MidnightTeal else MaterialTheme.colorScheme.surfaceVariant
                                             ) {
                                                 Text(
                                                     text = if (onlyUnanswered) "مفعّل ✓" else "الكل",
-                                                    style = MaterialTheme.typography.labelMedium,
+                                                    style = MaterialTheme.typography.labelSmall,
                                                     color = if (onlyUnanswered) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                                                     fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                                 )
                                             }
                                         }
@@ -1089,48 +1108,41 @@ fun AutoWeeklyQuizDialog(
                                             val originalNum = quiz.mcq.indexOfFirst { it.id == item.id } + 1
                                             val picked = draft.mcqAnswers[item.id]
                                             Card(
-                                                shape = RoundedCornerShape(18.dp),
+                                                shape = RoundedCornerShape(16.dp),
                                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                                             ) {
                                                 Column(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .padding(14.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                        .padding(11.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
                                                     Row(
                                                         verticalAlignment = Alignment.Top,
                                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                     ) {
                                                         Surface(
-                                                            shape = RoundedCornerShape(10.dp),
+                                                            shape = RoundedCornerShape(8.dp),
                                                             color = MidnightTeal
                                                         ) {
                                                             Text(
                                                                 text = "$originalNum",
-                                                                style = MaterialTheme.typography.labelMedium,
+                                                                style = MaterialTheme.typography.labelSmall,
                                                                 color = BrightGold,
                                                                 fontWeight = FontWeight.ExtraBold,
-                                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                                             )
                                                         }
-                                                        Column(modifier = Modifier.weight(1f)) {
-                                                            Text(
-                                                                text = item.q,
-                                                                style = MaterialTheme.typography.bodyMedium,
-                                                                color = MaterialTheme.colorScheme.onSurface,
-                                                                fontWeight = FontWeight.Bold
-                                                            )
-                                                            Text(
-                                                                text = "(${quiz.pointsPerItem} نقطتان)",
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                color = WarmGold,
-                                                                fontWeight = FontWeight.Bold
-                                                            )
-                                                        }
+                                                        Text(
+                                                            text = "${item.q}  (${quiz.pointsPerItem} نقطتان)",
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
                                                     }
-                                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                                         item.options.forEachIndexed { optIdx, optText ->
                                                             val isPicked = picked == optIdx
                                                             val isCorrect = item.correctIndex == optIdx
@@ -1329,7 +1341,7 @@ fun AutoWeeklyQuizDialog(
                             }
                         }
 
-                        // Sticky Footer for ACTIVE or REVIEW
+                        // Compact Sticky Footer for ACTIVE or REVIEW
                         Surface(
                             color = MaterialTheme.colorScheme.surface,
                             shadowElevation = 6.dp
@@ -1337,8 +1349,9 @@ fun AutoWeeklyQuizDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 if (showAnswers) {
