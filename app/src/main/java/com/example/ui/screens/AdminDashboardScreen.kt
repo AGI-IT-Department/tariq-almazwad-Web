@@ -160,7 +160,7 @@ fun AdminDashboardScreen(
         Boolean,
         (Boolean) -> Unit
     ) -> Unit,
-    onExportCsv: () -> Unit,
+    onExportCsv: (Boolean) -> Unit,
     onChangeAdminPin: (String, String) -> Unit,
     onFeedback: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -706,6 +706,9 @@ fun AdminDashboardScreen(
                     onToggleQuizWeek = onToggleQuizWeek
                 )
                 4 -> AdminExportAndSetupTab(
+                    users = uiState.allUsers,
+                    leaderboard = uiState.leaderboard,
+                    allSubmissions = uiState.allSubmissions,
                     usersCount = uiState.allUsers.size,
                     approvedCount = uiState.allSubmissions.count { it.status == "approved" },
                     onExportCsv = onExportCsv,
@@ -3106,13 +3109,37 @@ private fun AdminTasksAndQuizTab(
 
 @Composable
 private fun AdminExportAndSetupTab(
+    users: List<YouthUser>,
+    leaderboard: List<LeaderboardEntry>,
+    allSubmissions: List<TaskSubmission>,
     usersCount: Int,
     approvedCount: Int,
-    onExportCsv: () -> Unit,
+    onExportCsv: (Boolean) -> Unit,
     onChangeAdminPin: (String, String) -> Unit
 ) {
+    var excludeInactiveZeroPoints by remember { mutableStateOf(false) }
     var currentPin by remember { mutableStateOf("") }
     var newPin by remember { mutableStateOf("") }
+
+    val activeCount = remember(users, leaderboard, allSubmissions) {
+        val isTrialNow = FastCalendar.isTrialMode()
+        val activeIds = HashSet<String>()
+        allSubmissions.forEach { s ->
+            if (s.periodKey.startsWith("BONUS_")) return@forEach
+            val st = SubmissionStatus.fromKey(s.status)
+            if (st != SubmissionStatus.APPROVED && st != SubmissionStatus.PENDING) return@forEach
+            if (!isTrialNow && !FastCalendar.isOfficialSubmission(s)) return@forEach
+            activeIds.add(s.userId)
+        }
+        leaderboard.forEach { e ->
+            if (e.totalApprovedPoints > 0 || e.user.bonusPoints > 0) activeIds.add(e.user.id)
+        }
+        users.forEach { u ->
+            if (u.bonusPoints > 0) activeIds.add(u.id)
+        }
+        users.count { it.id in activeIds }
+    }
+    val inactiveZeroCount = (users.size - activeCount).coerceAtLeast(0)
 
     LazyColumn(
         modifier = Modifier
@@ -3139,12 +3166,64 @@ private fun AdminExportAndSetupTab(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "عدد المشاركين: $usersCount • المهام المعتمدة: $approvedCount.\nيُصدّر ملف Excel (.xlsx) مبسّط ومنسّق بالألوان ومؤشرات التقدم يضم 6 صفحات واضحة للتقييم: الملخص والمؤشرات، لوحة الأبطال، تطور الالتزام اليومي، مقارنة الأسابيع، الالتزام بكل مهمة، وصفحة مستقلة للرسم البياني اليومي (30 نوفمبر – 5 يناير).",
+                        text = "عدد المشاركين: $usersCount ($activeCount متفاعل • $inactiveZeroCount بصفر نقاط) • المهام المعتمدة: $approvedCount.\nيُصدّر ملف Excel (.xlsx) مبسّط ومنسّق بالألوان ومؤشرات التقدم يضم 6 صفحات واضحة للتقييم: الملخص والمؤشرات، لوحة الأبطال، تطور الالتزام اليومي، مقارنة الأسابيع، الالتزام بكل مهمة، وصفحة مستقلة للرسم البياني اليومي (30 نوفمبر – 5 يناير).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
+                    Surface(
+                        color = if (excludeInactiveZeroPoints) {
+                            MidnightTeal.copy(alpha = 0.08f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (excludeInactiveZeroPoints) MidnightTeal else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { excludeInactiveZeroPoints = !excludeInactiveZeroPoints }
+                            .testTag("admin_export_exclude_zero_toggle")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "عزل غير المتفاعلين (نقاطهم صفر) من التقرير",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MidnightTeal
+                                )
+                                Text(
+                                    text = if (excludeInactiveZeroPoints) {
+                                        "مفعّل: سيتم استبعاد $inactiveZeroCount مشتركاً بصفر نقاط وحساب جميع النسب والصفحات على $activeCount متفاعلاً فقط."
+                                    } else {
+                                        "استبعاد $inactiveZeroCount مشتركاً لم ينجزوا أي مهمة لإظهار النسب الحقيقية للمتفاعلين ($activeCount شاب)."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = excludeInactiveZeroPoints,
+                                onCheckedChange = { excludeInactiveZeroPoints = it }
+                            )
+                        }
+                    }
+
                     Button(
-                        onClick = onExportCsv,
+                        onClick = { onExportCsv(excludeInactiveZeroPoints) },
                         colors = ButtonDefaults.buttonColors(containerColor = NativityBurgundy),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -3154,7 +3233,14 @@ private fun AdminExportAndSetupTab(
                     ) {
                         Icon(Icons.Filled.Download, contentDescription = null, tint = Color.White)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("تصدير تقرير التقييم (Excel — 6 صفحات + رسم بياني)", color = Color.White)
+                        Text(
+                            text = if (excludeInactiveZeroPoints) {
+                                "تصدير تقرير المتفاعلين فقط ($activeCount شاب — Excel)"
+                            } else {
+                                "تصدير تقرير التقييم (Excel — 6 صفحات + رسم بياني)"
+                            },
+                            color = Color.White
+                        )
                     }
                 }
             }

@@ -138,6 +138,7 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
   allUsersCount,
 }) => {
   const [inclusionMode, setInclusionMode] = useState<InclusionMode>('all_valid');
+  const [excludeInactiveZeroPoints, setExcludeInactiveZeroPoints] = useState(false);
   const [taskFreqFilter, setTaskFreqFilter] = useState<TaskFreqFilter>('all');
 
   const today = useMemo(() => todayFastDate(), []);
@@ -175,7 +176,32 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
     });
   }, [allSubmissions, inclusionMode]);
 
-  const safeUsersCount = Math.max(allUsersCount, 1);
+  // Identify users who have done at least 1 task OR have > 0 points (vs registered with 0 tasks & 0 points)
+  const activeParticipantStats = useMemo(() => {
+    const subUserIds = new Set<string>();
+    validSubmissions.forEach((s) => {
+      if (!isTrialNow && !FastCalendar.isOfficialSubmission(s)) return;
+      subUserIds.add(s.userId);
+    });
+    const activeUsers = allUsers.filter((u) => subUserIds.has(u.id) || u.bonusPoints > 0);
+    const totalCount = allUsers.length > 0 ? allUsers.length : allUsersCount;
+    const activeCount = allUsers.length > 0 ? activeUsers.length : subUserIds.size;
+    const inactiveZeroCount = Math.max(totalCount - activeCount, 0);
+    return {
+      activeUsers,
+      activeCount,
+      inactiveZeroCount,
+    };
+  }, [allUsers, allUsersCount, validSubmissions, isTrialNow]);
+
+  const effectiveUsers = useMemo(
+    () => (excludeInactiveZeroPoints ? activeParticipantStats.activeUsers : allUsers),
+    [excludeInactiveZeroPoints, activeParticipantStats.activeUsers, allUsers]
+  );
+  const effectiveUsersCount = excludeInactiveZeroPoints
+    ? activeParticipantStats.activeCount
+    : allUsersCount;
+  const safeUsersCount = Math.max(effectiveUsersCount, 1);
   const safeDailyCount = Math.max(dailyTasks.length, 1);
   const safeWeeklyCount = Math.max(weeklyTasks.length, 1);
 
@@ -225,8 +251,8 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
   }, [today, validSubmissions, taskById, safeUsersCount, dailyTasks]);
 
   const userCreatedIsos = useMemo(
-    () => allUsers.map((u) => timestampToIsoDate(u.createdAt)),
-    [allUsers]
+    () => effectiveUsers.map((u) => timestampToIsoDate(u.createdAt)),
+    [effectiveUsers]
   );
 
   // 1B) Full-Fast Daily Progress (30 Nov 2026 -> 5 Jan 2027, all 37 days)
@@ -269,7 +295,7 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
           if (cIso === iso) newRegsCount += 1;
         }
       } else {
-        registeredCount = allUsersCount;
+        registeredCount = effectiveUsersCount;
       }
 
       const isFuture = iso > todayIso && activeUsers.size === 0 && newRegsCount === 0;
@@ -299,7 +325,7 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
       });
     }
     return rows;
-  }, [validSubmissions, taskById, todayIso, safeUsersCount, dailyTasks, userCreatedIsos, allUsersCount]);
+  }, [validSubmissions, taskById, todayIso, safeUsersCount, dailyTasks, userCreatedIsos, effectiveUsersCount]);
 
   const fullFastStats = useMemo(() => {
     const elapsed = fullFastDailyData.filter((r) => !r.isFuture);
@@ -316,7 +342,7 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
           )
         : 0;
     const maxRegistered = Math.max(
-      allUsersCount,
+      effectiveUsersCount,
       ...elapsed.map((r) => r.registeredUsers ?? 0),
       1
     );
@@ -334,7 +360,7 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
         usersAxisMax,
       ],
     };
-  }, [fullFastDailyData, allUsersCount]);
+  }, [fullFastDailyData, effectiveUsersCount]);
 
   // 2) Weekly Progression across Weeks 1..5 (+ Trial if trial submissions exist)
   const weeklyProgressionData = useMemo(() => {
@@ -497,7 +523,7 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
         expectedPeriodsPerUser = 1;
       }
 
-      const expectedTotal = allUsersCount * expectedPeriodsPerUser;
+      const expectedTotal = effectiveUsersCount * expectedPeriodsPerUser;
       const pct =
         expectedTotal > 0 ? Math.min(100, Math.round((completedCount / expectedTotal) * 100)) : 0;
 
@@ -512,7 +538,7 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
         expectedPeriodsPerUser,
       };
     });
-  }, [activeTasks, validSubmissions, isTrialNow, elapsedFastDays, elapsedWeeks, allUsersCount]);
+  }, [activeTasks, validSubmissions, isTrialNow, elapsedFastDays, elapsedWeeks, effectiveUsersCount]);
 
   const filteredPerTaskData = useMemo(() => {
     if (taskFreqFilter === 'all') return perTaskData;
@@ -621,7 +647,9 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
             <p className="mt-1 text-xs leading-relaxed text-white/85">
               {isTrialNow
                 ? 'إحصائيات حية للوضع التجريبي • تتحدث تلقائياً مع كل مشاركة واعتماد'
-                : `الأسبوع ${currentWeek} من صوم الميلاد • نسب الالتزام اليومي والأسبوعي (${allUsersCount} شاب)`}
+                : excludeInactiveZeroPoints
+                  ? `الأسبوع ${currentWeek} من صوم الميلاد • المتفاعلون فقط (${effectiveUsersCount} شاب • تم عزل ${activeParticipantStats.inactiveZeroCount} بصفر نقاط)`
+                  : `الأسبوع ${currentWeek} من صوم الميلاد • نسب الالتزام اليومي والأسبوعي (${allUsersCount} شاب)`}
             </p>
           </div>
           <span className="shrink-0 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-bold text-gold-bright">
@@ -654,6 +682,37 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
             المعتمد فقط ({kpis.approvedTotal})
           </button>
         </div>
+
+        {/* Compact Toggle: Exclude Inactive 0-Point Registered Users */}
+        <button
+          type="button"
+          onClick={() => setExcludeInactiveZeroPoints((prev) => !prev)}
+          data-testid="analytics_exclude_zero_toggle"
+          aria-pressed={excludeInactiveZeroPoints}
+          className={`mt-2 flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+            excludeInactiveZeroPoints
+              ? 'border-gold-bright/80 bg-gold-warm/20 text-gold-bright shadow-2xs'
+              : 'border-white/15 bg-white/8 text-white/90 hover:bg-white/14'
+          }`}
+        >
+          <span className="flex min-w-0 items-center gap-1.5">
+            <Users className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">
+              {excludeInactiveZeroPoints
+                ? `معزول: غير المتفاعلين (0 نقطة) — الحساب على ${effectiveUsersCount} متفاعل فقط`
+                : `عزل غير المتفاعلين (0 نقطة) — ${activeParticipantStats.inactiveZeroCount} شاب`}
+            </span>
+          </span>
+          <span
+            className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+              excludeInactiveZeroPoints
+                ? 'bg-gold-warm text-midnight-dark'
+                : 'bg-white/15 text-white/85'
+            }`}
+          >
+            {excludeInactiveZeroPoints ? 'مفعّل ✓' : 'تفعيل'}
+          </span>
+        </button>
       </div>
 
       {/* 4 Compact KPI Cards */}
@@ -665,7 +724,8 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
           </div>
           <p className="mt-1.5 text-2xl font-extrabold text-midnight">{kpis.todayDailyPct}%</p>
           <p className="mt-0.5 text-[11px] text-ink-muted">
-            {kpis.todayActiveYouth} من {allUsersCount} شاب اليوم
+            {kpis.todayActiveYouth} من {effectiveUsersCount}{' '}
+            {excludeInactiveZeroPoints ? 'متفاعل اليوم' : 'شاب اليوم'}
           </p>
         </div>
 
@@ -691,7 +751,9 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
             {kpis.activeYouthPct}%
           </p>
           <p className="mt-0.5 text-[11px] text-ink-muted">
-            {kpis.distinctActiveYouth} من {allUsersCount} مشترك
+            {excludeInactiveZeroPoints
+              ? `${effectiveUsersCount} متفاعل (عُزل ${activeParticipantStats.inactiveZeroCount} بصفر)`
+              : `${kpis.distinctActiveYouth} من ${allUsersCount} مشترك`}
           </p>
         </div>
 
@@ -738,9 +800,11 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
             </p>
           </div>
           <div className="rounded-xl bg-burgundy/10 px-2.5 py-2 text-center">
-            <p className="text-[10px] font-bold text-ink-muted">إجمالي المشتركين</p>
+            <p className="text-[10px] font-bold text-ink-muted">
+              {excludeInactiveZeroPoints ? 'المتفاعلون فقط' : 'إجمالي المشتركين'}
+            </p>
             <p className="mt-0.5 text-sm font-extrabold text-burgundy">
-              {allUsersCount} مشترك
+              {effectiveUsersCount} {excludeInactiveZeroPoints ? 'متفاعل' : 'مشترك'}
             </p>
           </div>
           <div className="rounded-xl bg-gold-warm/15 px-2.5 py-2 text-center">
@@ -827,7 +891,7 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
                               {row.newRegistrations > 0 ? ` (+${row.newRegistrations} جدد)` : ''}
                             </p>
                             <p className="text-[11px] font-semibold text-gold-warm">
-                              نسبة المشاركة: {row.participationPct ?? 0}% ({row.activeYouth} من {allUsersCount} شاب)
+                              نسبة المشاركة: {row.participationPct ?? 0}% ({row.activeYouth} من {effectiveUsersCount} شاب)
                             </p>
                             <p className="text-[11px] font-semibold text-midnight">
                               نسبة الإنجاز: {row.completionPct ?? 0}% ({row.completedTasks} مهمة يومية)

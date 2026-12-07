@@ -228,6 +228,7 @@ fun AdminSpiritualAnalyticsTab(
     val gridLineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
 
     var inclusionMode by remember { mutableStateOf(AnalyticsInclusionMode.ALL_VALID) }
+    var excludeInactiveZeroPoints by remember { mutableStateOf(false) }
     var taskFilter by remember { mutableStateOf(AnalyticsTaskFilter.ALL) }
 
     val today = remember { FastDate.today() }
@@ -258,7 +259,20 @@ fun AdminSpiritualAnalyticsTab(
         }
     }
 
-    val usersCount = allUsers.size
+    val activeUsersList = remember(allUsers, validSubmissions, isTrialNow) {
+        val subUserIds = HashSet<String>()
+        validSubmissions.forEach { s ->
+            if (!isTrialNow && !FastCalendar.isOfficialSubmission(s)) return@forEach
+            subUserIds.add(s.userId)
+        }
+        allUsers.filter { it.id in subUserIds || it.bonusPoints > 0 }
+    }
+    val totalRegisteredCount = allUsers.size
+    val inactiveZeroCount = (totalRegisteredCount - activeUsersList.size).coerceAtLeast(0)
+    val effectiveUsers = remember(excludeInactiveZeroPoints, activeUsersList, allUsers) {
+        if (excludeInactiveZeroPoints) activeUsersList else allUsers
+    }
+    val usersCount = effectiveUsers.size
     val safeUsers = usersCount.coerceAtLeast(1)
     val safeDaily = dailyTasks.size.coerceAtLeast(1)
     val safeWeekly = weeklyTasks.size.coerceAtLeast(1)
@@ -292,8 +306,8 @@ fun AdminSpiritualAnalyticsTab(
         }
     }
 
-    val userCreatedIsos = remember(allUsers) {
-        allUsers.map { timestampToIsoDate(it.createdAt) }
+    val userCreatedIsos = remember(effectiveUsers) {
+        effectiveUsers.map { timestampToIsoDate(it.createdAt) }
     }
 
     // 1B) Full-Fast 37 Days (30 Nov 2026 -> 5 Jan 2027)
@@ -612,8 +626,10 @@ fun AdminSpiritualAnalyticsTab(
                     Text(
                         text = if (isTrialNow) {
                             "إحصائيات حية للوضع التجريبي • تتحدث تلقائياً مع كل مشاركة واعتماد"
+                        } else if (excludeInactiveZeroPoints) {
+                            "الأسبوع $currentWeek من صوم الميلاد • المتفاعلون فقط ($usersCount شاب • تم عزل $inactiveZeroCount بصفر نقاط)"
                         } else {
-                            "الأسبوع $currentWeek من صوم الميلاد • نسب الالتزام اليومي والأسبوعي ($usersCount شاب)"
+                            "الأسبوع $currentWeek من صوم الميلاد • نسب الالتزام اليومي والأسبوعي ($totalRegisteredCount شاب)"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.88f)
@@ -640,6 +656,67 @@ fun AdminSpiritualAnalyticsTab(
                             modifier = Modifier.weight(1f).testTag("analytics_mode_approved")
                         )
                     }
+
+                    // Compact Toggle: Exclude Inactive 0-Point Registered Users
+                    Surface(
+                        color = if (excludeInactiveZeroPoints) WarmGold.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.09f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (excludeInactiveZeroPoints) BrightGold.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.16f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { excludeInactiveZeroPoints = !excludeInactiveZeroPoints }
+                            .testTag("analytics_exclude_zero_toggle")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Groups,
+                                    contentDescription = null,
+                                    tint = if (excludeInactiveZeroPoints) BrightGold else Color.White.copy(alpha = 0.9f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (excludeInactiveZeroPoints) {
+                                        "معزول: غير المتفاعلين (0 نقطة) — الحساب على $usersCount متفاعل فقط"
+                                    } else {
+                                        "عزل غير المتفاعلين (0 نقطة) — $inactiveZeroCount شاب"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (excludeInactiveZeroPoints) BrightGold else Color.White.copy(alpha = 0.92f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                color = if (excludeInactiveZeroPoints) WarmGold else Color.White.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = if (excludeInactiveZeroPoints) "مفعّل ✓" else "تفعيل",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (excludeInactiveZeroPoints) MidnightTealDark else Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -654,7 +731,11 @@ fun AdminSpiritualAnalyticsTab(
                     AnalyticsKpiCard(
                         title = "الالتزام اليومي (اليوم)",
                         value = "${todayPoint?.commitmentPct ?: 0}%",
-                        subtitle = "${todayPoint?.activeYouth ?: 0} من $usersCount شاب اليوم",
+                        subtitle = if (excludeInactiveZeroPoints) {
+                            "${todayPoint?.activeYouth ?: 0} من $usersCount متفاعل اليوم"
+                        } else {
+                            "${todayPoint?.activeYouth ?: 0} من $usersCount شاب اليوم"
+                        },
                         accent = primaryChartColor,
                         icon = Icons.Filled.LocalFireDepartment,
                         modifier = Modifier.weight(1f)
@@ -675,7 +756,11 @@ fun AdminSpiritualAnalyticsTab(
                     AnalyticsKpiCard(
                         title = "الشباب المتفاعلون",
                         value = "$activeYouthPct%",
-                        subtitle = "$distinctActiveYouth من $usersCount مشترك",
+                        subtitle = if (excludeInactiveZeroPoints) {
+                            "$usersCount متفاعل (عُزل $inactiveZeroCount بصفر)"
+                        } else {
+                            "$distinctActiveYouth من $usersCount مشترك"
+                        },
                         accent = ApprovedEmerald,
                         icon = Icons.Filled.Groups,
                         modifier = Modifier.weight(1f)
@@ -787,12 +872,12 @@ fun AdminSpiritualAnalyticsTab(
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Text(
-                                        text = "إجمالي المشتركين",
+                                        text = if (excludeInactiveZeroPoints) "المتفاعلون فقط" else "إجمالي المشتركين",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Text(
-                                        text = "$usersCount مشترك",
+                                        text = if (excludeInactiveZeroPoints) "$usersCount متفاعل" else "$usersCount مشترك",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = burgundyChartColor

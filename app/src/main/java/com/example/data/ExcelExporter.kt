@@ -22,7 +22,8 @@ data class AdminExcelReportInput(
     val tasks: List<ChallengeTask>,
     val submissions: List<TaskSubmission>,
     val appConfig: AppConfigEntity? = null,
-    val lastReminder: OfficialReadingPlan.AdminReminderBroadcast? = null
+    val lastReminder: OfficialReadingPlan.AdminReminderBroadcast? = null,
+    val excludeInactiveZeroPoints: Boolean = false
 )
 
 object ExcelExporter {
@@ -381,10 +382,66 @@ object ExcelExporter {
         val dailyTrendRows: List<DailyTrendRow>,
         val weeklyTrendRows: List<WeeklyTrendRow>,
         val perTaskRows: List<PerTaskRow>,
-        val fullFastDailyRows: List<FullFastDailyRow>
+        val fullFastDailyRows: List<FullFastDailyRow>,
+        val excludeInactiveZeroPoints: Boolean,
+        val totalRegisteredBeforeFilter: Int,
+        val excludedInactiveCount: Int
     )
 
-    private fun computeDataset(input: AdminExcelReportInput): ComputedDataset {
+    private data class EffectiveExcelScope(
+        val effectiveInput: AdminExcelReportInput,
+        val totalRegisteredBeforeFilter: Int,
+        val excludedInactiveCount: Int
+    )
+
+    private fun resolveEffectiveScope(input: AdminExcelReportInput): EffectiveExcelScope {
+        val totalBefore = input.users.size
+        val today = FastDate.today()
+        val isTrialNow = FastCalendar.isTrialMode(today)
+        val activeUserIds = HashSet<String>()
+
+        input.submissions.forEach { s ->
+            if (s.periodKey.startsWith("BONUS_")) return@forEach
+            val st = SubmissionStatus.fromKey(s.status)
+            if (st != SubmissionStatus.APPROVED && st != SubmissionStatus.PENDING) return@forEach
+            if (!isTrialNow && !FastCalendar.isOfficialSubmission(s)) return@forEach
+            activeUserIds.add(s.userId)
+        }
+        input.leaderboard.forEach { e ->
+            if (e.totalApprovedPoints > 0 || e.user.bonusPoints > 0) {
+                activeUserIds.add(e.user.id)
+            }
+        }
+        input.users.forEach { u ->
+            if (u.bonusPoints > 0) activeUserIds.add(u.id)
+        }
+
+        val inactiveCount = input.users.count { it.id !in activeUserIds }
+        if (!input.excludeInactiveZeroPoints) {
+            return EffectiveExcelScope(
+                effectiveInput = input,
+                totalRegisteredBeforeFilter = totalBefore,
+                excludedInactiveCount = inactiveCount
+            )
+        }
+
+        val filteredUsers = input.users.filter { it.id in activeUserIds }
+        val filteredLeaderboard = input.leaderboard.filter { it.user.id in activeUserIds }
+        return EffectiveExcelScope(
+            effectiveInput = input.copy(
+                users = filteredUsers,
+                leaderboard = filteredLeaderboard
+            ),
+            totalRegisteredBeforeFilter = totalBefore,
+            excludedInactiveCount = inactiveCount
+        )
+    }
+
+    private fun computeDataset(
+        input: AdminExcelReportInput,
+        totalRegisteredBeforeFilter: Int = input.users.size,
+        excludedInactiveCount: Int = 0
+    ): ComputedDataset {
         val today = FastDate.today()
         val todayIso = today.toIsoString()
         val currentWeek = FastCalendar.weekIndexForDate(today)
@@ -711,7 +768,10 @@ object ExcelExporter {
             dailyTrendRows = dailyTrendRows,
             weeklyTrendRows = weeklyTrendRows,
             perTaskRows = perTaskRows,
-            fullFastDailyRows = fullFastDailyRows
+            fullFastDailyRows = fullFastDailyRows,
+            excludeInactiveZeroPoints = input.excludeInactiveZeroPoints,
+            totalRegisteredBeforeFilter = totalRegisteredBeforeFilter,
+            excludedInactiveCount = excludedInactiveCount
         )
     }
 
@@ -785,6 +845,21 @@ object ExcelExporter {
                 "المهام المفعّلة: ${ds.activeTasks.size}",
                 "${ds.activeDailyTasks.size} يومية • ${ds.activeWeeklyTasks.size} أسبوعية",
                 "2"
+            ),
+            arrayOf(
+                "نطاق المشاركين في التقرير",
+                if (ds.excludeInactiveZeroPoints) {
+                    "المتفاعلون فقط (${input.users.size} شاب)"
+                } else {
+                    "جميع المسجلين (${input.users.size} شاب)"
+                },
+                if (ds.excludeInactiveZeroPoints) {
+                    "تم عزل ${ds.excludedInactiveCount} بصفر نقاط (من أصل ${ds.totalRegisteredBeforeFilter})"
+                } else {
+                    "يشمل ${ds.excludedInactiveCount} مسجلين بصفر نقاط"
+                },
+                if (ds.excludeInactiveZeroPoints) "معزول" else "شامل",
+                if (ds.excludeInactiveZeroPoints) "8" else "6"
             )
         )
 
@@ -1521,10 +1596,16 @@ $sheetRels
     }
 
     fun buildFullAdminXlsxBytes(input: AdminExcelReportInput): ByteArray {
-        val ds = computeDataset(input)
+        val scope = resolveEffectiveScope(input)
+        val effectiveInput = scope.effectiveInput
+        val ds = computeDataset(
+            input = effectiveInput,
+            totalRegisteredBeforeFilter = scope.totalRegisteredBeforeFilter,
+            excludedInactiveCount = scope.excludedInactiveCount
+        )
         val sheetXmls = listOf(
-            buildSummarySheetXml(input, ds),
-            buildLeaderboardSheetXml(input, ds),
+            buildSummarySheetXml(effectiveInput, ds),
+            buildLeaderboardSheetXml(effectiveInput, ds),
             buildDailyTrendSheetXml(ds),
             buildWeeklyTrendSheetXml(ds),
             buildTasksAnalyticsSheetXml(ds),
@@ -1560,7 +1641,12 @@ $sheetRels
         return runCatching {
             val bytes = buildFullAdminXlsxBytes(input)
             val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-            val file = File(exportDir, "tariq_almazwad_admin_report.xlsx")
+            val fileName = if (input.excludeInactiveZeroPoints) {
+                "tariq_almazwad_active_only_report.xlsx"
+            } else {
+                "tariq_almazwad_admin_report.xlsx"
+            }
+            val file = File(exportDir, fileName)
             file.writeBytes(bytes)
 
             val uri = FileProvider.getUriForFile(
@@ -1580,7 +1666,11 @@ $sheetRels
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
             )
-            "تم إنشاء تقرير التقييم المختصر للإدارة (6 صفحات + رسم بياني يومي) بنجاح ✅"
+            if (input.excludeInactiveZeroPoints) {
+                "تم إنشاء تقرير المتفاعلين فقط (مع عزل أصحاب 0 نقطة) بنجاح ✅"
+            } else {
+                "تم إنشاء تقرير التقييم المختصر للإدارة (6 صفحات + رسم بياني يومي) بنجاح ✅"
+            }
         }
     }
 

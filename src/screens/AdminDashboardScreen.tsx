@@ -89,7 +89,7 @@ interface AdminDashboardScreenProps {
     message: string,
     includeMissingTasks?: boolean
   ) => Promise<boolean>;
-  onExportCsv: () => void;
+  onExportCsv: (excludeInactiveZeroPoints: boolean) => void;
   onChangeAdminPin: (currentPin: string, newPin: string) => Promise<boolean>;
   onFeedback: (msg: string) => void;
 }
@@ -298,6 +298,9 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
         )}
         {selectedTab === 4 && (
           <ExportAndSetupTab
+            users={allUsers}
+            leaderboard={leaderboard}
+            allSubmissions={allSubmissions}
             usersCount={allUsersCount}
             approvedCount={approvedSubmissionsCount}
             onExportCsv={onExportCsv}
@@ -1993,19 +1996,46 @@ const TasksAndQuizTab: React.FC<{
 
 /* ---------------- Tab 3: Export & Settings ---------------- */
 const ExportAndSetupTab: React.FC<{
+  users: YouthUser[];
+  leaderboard: LeaderboardEntry[];
+  allSubmissions: TaskSubmission[];
   usersCount: number;
   approvedCount: number;
-  onExportCsv: () => void;
+  onExportCsv: (excludeInactiveZeroPoints: boolean) => void;
   onChangeAdminPin: (currentPin: string, newPin: string) => Promise<boolean>;
 }> = ({
+  users,
+  leaderboard,
+  allSubmissions,
   usersCount,
   approvedCount,
   onExportCsv,
   onChangeAdminPin,
 }) => {
+  const [excludeInactiveZeroPoints, setExcludeInactiveZeroPoints] = useState(false);
   const [currentPin, setCurrentPin] = useState('');
   const [newPin, setNewPin] = useState('');
   const [savingPin, setSavingPin] = useState(false);
+
+  const activeStats = useMemo(() => {
+    const isTrialNow = FastCalendar.isTrialMode();
+    const activeIds = new Set<string>();
+    allSubmissions.forEach((s) => {
+      if ((s.periodKey || '').startsWith('BONUS_')) return;
+      if (s.status !== 'approved' && s.status !== 'pending') return;
+      if (!isTrialNow && !FastCalendar.isOfficialSubmission(s)) return;
+      activeIds.add(s.userId);
+    });
+    leaderboard.forEach((e) => {
+      if (e.totalApprovedPoints > 0 || e.user.bonusPoints > 0) activeIds.add(e.user.id);
+    });
+    users.forEach((u) => {
+      if (u.bonusPoints > 0) activeIds.add(u.id);
+    });
+    const activeCount = users.filter((u) => activeIds.has(u.id)).length;
+    const inactiveZeroCount = Math.max(users.length - activeCount, 0);
+    return { activeCount, inactiveZeroCount };
+  }, [users, leaderboard, allSubmissions]);
 
   const handleUpdatePin = async () => {
     if (savingPin) return;
@@ -2025,18 +2055,58 @@ const ExportAndSetupTab: React.FC<{
           تصدير تقرير التقييم للإدارة 🎁
         </h3>
         <p className="text-xs leading-relaxed text-ink-muted">
-          عدد المشاركين: {usersCount} • المهام المعتمدة: {approvedCount}.
+          عدد المشاركين: {usersCount} ({activeStats.activeCount} متفاعل • {activeStats.inactiveZeroCount} بصفر نقاط) • المهام المعتمدة: {approvedCount}.
           <br />
           يُصدّر ملف Excel (.xlsx) مبسّط ومنسّق بالألوان ومؤشرات التقدم يضم <strong>6 صفحات واضحة للتقييم</strong>: الملخص والمؤشرات، لوحة الأبطال، تطور الالتزام اليومي، مقارنة الأسابيع، الالتزام بكل مهمة، وصفحة مستقلة للرسم البياني اليومي (30 نوفمبر – 5 يناير).
         </p>
+
+        {/* Option: Isolate Active Participants (Exclude 0-Point Inactive Users) */}
         <button
           type="button"
-          onClick={onExportCsv}
+          onClick={() => setExcludeInactiveZeroPoints((prev) => !prev)}
+          data-testid="admin_export_exclude_zero_toggle"
+          aria-pressed={excludeInactiveZeroPoints}
+          className={`flex w-full items-center justify-between gap-3 rounded-2xl border p-3 text-right transition ${
+            excludeInactiveZeroPoints
+              ? 'border-midnight bg-midnight/5'
+              : 'border-parchment-outline bg-parchment/45 hover:bg-parchment/80'
+          }`}
+        >
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-extrabold text-midnight">
+              عزل غير المتفاعلين (نقاطهم صفر) من التقرير
+            </p>
+            <p className="mt-0.5 text-[11px] leading-relaxed text-ink-muted">
+              {excludeInactiveZeroPoints
+                ? `مفعّل: سيتم استبعاد ${activeStats.inactiveZeroCount} مشتركاً بصفر نقاط وحساب جميع النسب والصفحات على ${activeStats.activeCount} متفاعلاً فقط.`
+                : `استبعاد ${activeStats.inactiveZeroCount} مشتركاً لم ينجزوا أي مهمة لإظهار النسب الحقيقية للمتفاعلين (${activeStats.activeCount} شاب).`}
+            </p>
+          </div>
+          <span
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
+              excludeInactiveZeroPoints ? 'bg-midnight' : 'bg-parchment-outline'
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                excludeInactiveZeroPoints ? '-translate-x-6' : '-translate-x-1'
+              }`}
+            />
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onExportCsv(excludeInactiveZeroPoints)}
           data-testid="admin_export_excel_button"
           className="flex h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-burgundy text-sm font-bold text-white shadow transition hover:opacity-95"
         >
           <Download className="h-5 w-5" />
-          <span>تصدير تقرير التقييم للإدارة (Excel — 6 صفحات + رسم بياني)</span>
+          <span>
+            {excludeInactiveZeroPoints
+              ? `تصدير تقرير المتفاعلين فقط (${activeStats.activeCount} شاب — Excel)`
+              : 'تصدير تقرير التقييم للإدارة (Excel — 6 صفحات + رسم بياني)'}
+          </span>
         </button>
       </div>
 

@@ -28,6 +28,7 @@ export interface AdminExcelReportInput {
   tasks: ChallengeTask[];
   submissions: TaskSubmission[];
   appConfig?: AppConfig | null;
+  excludeInactiveZeroPoints?: boolean;
 }
 
 interface ZipEntry {
@@ -512,9 +513,64 @@ interface ComputedAdminDataset {
     completedTasks: number;
     registeredUsers: number;
   }>;
+  excludeInactiveZeroPoints: boolean;
+  totalRegisteredBeforeFilter: number;
+  excludedInactiveCount: number;
 }
 
-function computeAdminDataset(input: AdminExcelReportInput): ComputedAdminDataset {
+function resolveEffectiveExcelInput(input: AdminExcelReportInput): {
+  effectiveInput: AdminExcelReportInput;
+  totalRegisteredBeforeFilter: number;
+  excludedInactiveCount: number;
+} {
+  const totalRegisteredBeforeFilter = input.users.length;
+  const today = todayFastDate();
+  const isTrialNow = FastCalendar.isTrialMode(today);
+  const activeUserIds = new Set<string>();
+
+  input.submissions.forEach((s) => {
+    if ((s.periodKey || '').startsWith('BONUS_')) return;
+    if (s.status !== 'approved' && s.status !== 'pending') return;
+    if (!isTrialNow && !FastCalendar.isOfficialSubmission(s)) return;
+    activeUserIds.add(s.userId);
+  });
+  input.leaderboard.forEach((e) => {
+    if (e.totalApprovedPoints > 0 || e.user.bonusPoints > 0) {
+      activeUserIds.add(e.user.id);
+    }
+  });
+  input.users.forEach((u) => {
+    if (u.bonusPoints > 0) activeUserIds.add(u.id);
+  });
+
+  const inactiveCount = input.users.filter((u) => !activeUserIds.has(u.id)).length;
+  if (!input.excludeInactiveZeroPoints) {
+    return {
+      effectiveInput: input,
+      totalRegisteredBeforeFilter,
+      excludedInactiveCount: inactiveCount,
+    };
+  }
+
+  const filteredUsers = input.users.filter((u) => activeUserIds.has(u.id));
+  const filteredLeaderboard = input.leaderboard.filter((e) => activeUserIds.has(e.user.id));
+
+  return {
+    effectiveInput: {
+      ...input,
+      users: filteredUsers,
+      leaderboard: filteredLeaderboard,
+    },
+    totalRegisteredBeforeFilter,
+    excludedInactiveCount: inactiveCount,
+  };
+}
+
+function computeAdminDataset(
+  input: AdminExcelReportInput,
+  totalRegisteredBeforeFilter = input.users.length,
+  excludedInactiveCount = 0
+): ComputedAdminDataset {
   const { users, tasks, submissions } = input;
   const today = todayFastDate();
   const todayIso = toIsoString(today);
@@ -872,6 +928,9 @@ function computeAdminDataset(input: AdminExcelReportInput): ComputedAdminDataset
     weeklyTrendRows,
     perTaskRows,
     fullFastDailyRows,
+    excludeInactiveZeroPoints: Boolean(input.excludeInactiveZeroPoints),
+    totalRegisteredBeforeFilter,
+    excludedInactiveCount,
   };
 }
 
@@ -955,6 +1014,17 @@ function buildSummarySheetXml(
       `المهام المفعّلة: ${ds.activeTasks.length}`,
       `${ds.activeDailyTasks.length} يومية • ${ds.activeWeeklyTasks.length} أسبوعية`,
       2,
+    ],
+    [
+      'نطاق المشاركين في التقرير',
+      ds.excludeInactiveZeroPoints
+        ? `المتفاعلون فقط (${users.length} شاب)`
+        : `جميع المسجلين (${users.length} شاب)`,
+      ds.excludeInactiveZeroPoints
+        ? `تم عزل ${ds.excludedInactiveCount} بصفر نقاط (من أصل ${ds.totalRegisteredBeforeFilter})`
+        : `يشمل ${ds.excludedInactiveCount} مسجلين بصفر نقاط`,
+      ds.excludeInactiveZeroPoints ? 'معزول' : 'شامل',
+      ds.excludeInactiveZeroPoints ? 8 : 6,
     ],
   ];
 
@@ -1765,11 +1835,17 @@ ${sheetRels}
 export const ExcelExporter = {
   buildFullAdminXlsxBytes(input: AdminExcelReportInput): Uint8Array {
     const encoder = new TextEncoder();
-    const ds = computeAdminDataset(input);
+    const { effectiveInput, totalRegisteredBeforeFilter, excludedInactiveCount } =
+      resolveEffectiveExcelInput(input);
+    const ds = computeAdminDataset(
+      effectiveInput,
+      totalRegisteredBeforeFilter,
+      excludedInactiveCount
+    );
 
     const sheetXmls = [
-      buildSummarySheetXml(input, ds),
-      buildLeaderboardSheetXml(input, ds),
+      buildSummarySheetXml(effectiveInput, ds),
+      buildLeaderboardSheetXml(effectiveInput, ds),
       buildDailyTrendSheetXml(ds),
       buildWeeklyTrendSheetXml(ds),
       buildTasksAnalyticsSheetXml(ds),
@@ -1805,12 +1881,16 @@ export const ExcelExporter = {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'tariq_almazwad_admin_report.xlsx';
+    link.download = input.excludeInactiveZeroPoints
+      ? 'tariq_almazwad_active_only_report.xlsx'
+      : 'tariq_almazwad_admin_report.xlsx';
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    return 'تم تنزيل تقرير التقييم المختصر للإدارة (6 صفحات + رسم بياني يومي) بنجاح ✅';
+    return input.excludeInactiveZeroPoints
+      ? 'تم تنزيل تقرير المتفاعلين فقط (مع عزل أصحاب 0 نقطة) بنجاح ✅'
+      : 'تم تنزيل تقرير التقييم المختصر للإدارة (6 صفحات + رسم بياني يومي) بنجاح ✅';
   },
 
   // Backward-compatible wrapper

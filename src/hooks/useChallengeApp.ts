@@ -1475,7 +1475,7 @@ export function useChallengeApp() {
     [isAdminUnlocked, showToast]
   );
 
-  const exportLeaderboardCsv = useCallback(() => {
+  const exportLeaderboardCsv = useCallback((excludeInactiveZeroPoints = false) => {
     if (leaderboard.length === 0 && submissions.length === 0) {
       showToast('لا يوجد مشاركون لتصدير التقرير بعد');
       return;
@@ -1487,6 +1487,7 @@ export function useChallengeApp() {
         tasks,
         submissions,
         appConfig,
+        excludeInactiveZeroPoints,
       });
       showToast(msg);
     } catch {
