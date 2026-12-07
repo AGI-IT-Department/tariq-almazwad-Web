@@ -393,6 +393,42 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun updateBonusRecord(
+        submissionId: String,
+        userId: String,
+        oldDelta: Int,
+        newDelta: Int,
+        newReason: String
+    ) {
+        if (newDelta == 0) {
+            emitMessage("يرجى إدخال عدد نقاط أكبر أو أقل من صفر (أو استخدم حذف لإلغاء البونص)")
+            return
+        }
+        viewModelScope.launch {
+            val result = repository.updateBonusRecord(
+                submissionId = submissionId,
+                userId = userId,
+                oldDelta = oldDelta,
+                newDelta = newDelta,
+                newReason = newReason
+            )
+            result.onSuccess { emitMessage(it) }
+                .onFailure { emitMessage(it.message ?: "تعذر تعديل سجل البونص") }
+        }
+    }
+
+    fun deleteBonusRecord(submissionId: String, userId: String, oldDelta: Int) {
+        viewModelScope.launch {
+            val result = repository.deleteBonusRecord(
+                submissionId = submissionId,
+                userId = userId,
+                oldDelta = oldDelta
+            )
+            result.onSuccess { emitMessage(it) }
+                .onFailure { emitMessage(it.message ?: "تعذر إلغاء سجل البونص") }
+        }
+    }
+
     fun resetUserPin(userId: String, newPin: String) {
         viewModelScope.launch {
             val result = repository.resetUserPin(userId, newPin)

@@ -146,6 +146,14 @@ fun AdminDashboardScreen(
     onApproveAllPending: () -> Unit,
     onApproveSelectedPending: (List<String>) -> Unit,
     onAdjustBonus: (String, Int, String) -> Unit,
+    onUpdateBonusRecord: (
+        submissionId: String,
+        userId: String,
+        oldDelta: Int,
+        newDelta: Int,
+        newReason: String
+    ) -> Unit,
+    onDeleteBonusRecord: (submissionId: String, userId: String, oldDelta: Int) -> Unit,
     onAdminAddUser: (fullName: String, phone: String, pin: String, initialBonus: Int) -> Unit,
     onAdminUpdateUser: (userId: String, fullName: String, phone: String, newPinOptional: String) -> Unit,
     onAdminDeleteUser: (userId: String) -> Unit,
@@ -188,6 +196,8 @@ fun AdminDashboardScreen(
     // Dialog states
     var rejectingSubmission by remember { mutableStateOf<TaskSubmission?>(null) }
     var bonusTargetEntry by remember { mutableStateOf<LeaderboardEntry?>(null) }
+    var editingBonusRecord by remember { mutableStateOf<BonusRecordItem?>(null) }
+    var deletingBonusRecord by remember { mutableStateOf<BonusRecordItem?>(null) }
     var editingUserEntry by remember { mutableStateOf<LeaderboardEntry?>(null) }
     var deletingUserEntry by remember { mutableStateOf<LeaderboardEntry?>(null) }
     var showAddUserDialog by remember { mutableStateOf(false) }
@@ -435,6 +445,100 @@ fun AdminDashboardScreen(
             },
             dismissButton = {
                 TextButton(onClick = { bonusTargetEntry = null }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    // 5b) Edit Bonus / Deduction Record Dialog
+    editingBonusRecord?.let { rec ->
+        var deltaText by remember(rec.submission.id) { mutableStateOf(rec.delta.toString()) }
+        var reasonText by remember(rec.submission.id) { mutableStateOf(rec.submission.note) }
+        AlertDialog(
+            onDismissRequest = { editingBonusRecord = null },
+            title = { Text("تعديل سجل البونص / الخصم • ${rec.entry.user.fullName}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "تاريخ التسجيل: ${formatTimestampArabic(rec.submission.submittedAt)} — يمكنك تعديل القيمة (+ للإضافة أو - للخصم) أو تعديل السبب، وسيُحدَّث رصيد المشارك تلقائياً.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = deltaText,
+                        onValueChange = { deltaText = it },
+                        label = { Text("عدد النقاط (+ أو -)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = reasonText,
+                        onValueChange = { reasonText = it },
+                        label = { Text("السبب / الملاحظة") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val newDelta = deltaText.trim().toIntOrNull() ?: 0
+                        onUpdateBonusRecord(
+                            rec.submission.id,
+                            rec.entry.user.id,
+                            rec.delta,
+                            newDelta,
+                            reasonText
+                        )
+                        editingBonusRecord = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MidnightTeal),
+                    modifier = Modifier.testTag("admin_confirm_edit_bonus_record")
+                ) {
+                    Text("حفظ التعديل", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingBonusRecord = null }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    // 5c) Delete / Undo Bonus Record Confirmation Dialog
+    deletingBonusRecord?.let { rec ->
+        val sign = if (rec.delta >= 0) "+" else ""
+        AlertDialog(
+            onDismissRequest = { deletingBonusRecord = null },
+            title = { Text("إلغاء وحذف سجل البونص / الخصم") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "هل تريد إلغاء هذا السجل لـ «${rec.entry.user.fullName}» ($sign${rec.delta} نقطة)؟ سيتم عكس هذه النقاط تلقائياً من رصيد المشارك.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    if (rec.submission.note.isNotBlank()) {
+                        Text(
+                            text = "السبب: «${rec.submission.note.trim()}»",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteBonusRecord(rec.submission.id, rec.entry.user.id, rec.delta)
+                        deletingBonusRecord = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RejectedRed),
+                    modifier = Modifier.testTag("admin_confirm_delete_bonus_record")
+                ) {
+                    Text("نعم، إلغاء وحذف", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingBonusRecord = null }) { Text("تراجع") }
             }
         )
     }
@@ -687,6 +791,12 @@ fun AdminDashboardScreen(
                     onAddUserClick = { showAddUserDialog = true },
                     onOpenReminderClick = { showReminderDialog = true },
                     onBonusClick = { bonusTargetEntry = it },
+                    onEditBonusRecordClick = { entry, sub, delta ->
+                        editingBonusRecord = BonusRecordItem(entry, sub, delta)
+                    },
+                    onDeleteBonusRecordClick = { entry, sub, delta ->
+                        deletingBonusRecord = BonusRecordItem(entry, sub, delta)
+                    },
                     onEditUserClick = { editingUserEntry = it },
                     onDeleteUserClick = { deletingUserEntry = it },
                     onNoPhoneFeedback = {
@@ -1763,6 +1873,25 @@ private fun shortAdminTaskChipLabel(title: String): String = when {
     else -> title
 }
 
+private data class BonusRecordItem(
+    val entry: LeaderboardEntry,
+    val submission: TaskSubmission,
+    val delta: Int
+)
+
+private val BONUS_ADMIN_NOTE_REGEX = Regex("\\(([+-]?\\d+)\\s*نقطة\\)")
+private val BONUS_TITLE_REGEX = Regex("\\(([+-]?\\d+)\\)")
+
+private fun extractBonusDelta(sub: TaskSubmission): Int {
+    BONUS_ADMIN_NOTE_REGEX.find(sub.adminNote)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
+        return it
+    }
+    BONUS_TITLE_REGEX.find(sub.taskTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
+        return it
+    }
+    return sub.points
+}
+
 @Composable
 private fun AdminLeaderboardAndUsersTab(
     entries: List<LeaderboardEntry>,
@@ -1772,6 +1901,8 @@ private fun AdminLeaderboardAndUsersTab(
     onAddUserClick: () -> Unit,
     onOpenReminderClick: () -> Unit,
     onBonusClick: (LeaderboardEntry) -> Unit,
+    onEditBonusRecordClick: (LeaderboardEntry, TaskSubmission, Int) -> Unit,
+    onDeleteBonusRecordClick: (LeaderboardEntry, TaskSubmission, Int) -> Unit,
     onEditUserClick: (LeaderboardEntry) -> Unit,
     onDeleteUserClick: (LeaderboardEntry) -> Unit,
     onNoPhoneFeedback: () -> Unit
@@ -1803,6 +1934,16 @@ private fun AdminLeaderboardAndUsersTab(
             .filterNot { it.points == 0 && it.periodKey.startsWith("BONUS_") }
             .sortedByDescending { it.submittedAt }
             .groupBy { it.userId }
+    }
+
+    val bonusRecordsByUser = remember(allSubmissions) {
+        allSubmissions
+            .filter {
+                it.periodKey.startsWith("BONUS_") && it.status != SubmissionStatus.REJECTED.key
+            }
+            .sortedByDescending { it.submittedAt }
+            .groupBy { it.userId }
+            .mapValues { (_, list) -> list.map { sub -> sub to extractBonusDelta(sub) } }
     }
 
     val normalizedQuery = remember(query) { normalizeArabicSearch(query) }
@@ -2391,6 +2532,247 @@ private fun AdminLeaderboardAndUsersTab(
                                         Icon(Icons.Filled.Delete, contentDescription = null, tint = deleteAccentColor, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text("حذف", style = MaterialTheme.typography.labelMedium, color = deleteAccentColor)
+                                    }
+                                }
+
+                                // Bonus & Deduction Audit Log Section
+                                val userBonusRecords = bonusRecordsByUser[entry.user.id].orEmpty()
+                                val loggedBonusSum = userBonusRecords.sumOf { it.second }
+                                val unloggedBonus = entry.user.bonusPoints - loggedBonusSum
+                                if (userBonusRecords.isNotEmpty() || entry.user.bonusPoints != 0) {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (isDark) {
+                                            WarmGold.copy(alpha = 0.12f)
+                                        } else {
+                                            Color(0xFFFFF8E6)
+                                        },
+                                        border = BorderStroke(
+                                            1.dp,
+                                            WarmGold.copy(alpha = if (isDark) 0.45f else 0.55f)
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("admin_user_bonus_history_${entry.user.id}")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.AutoAwesome,
+                                                        contentDescription = null,
+                                                        tint = WarmGold,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                    Text(
+                                                        text = "سجل البونص والخصم (${userBonusRecords.size})",
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = if (isDark) BrightGold else MidnightTeal
+                                                    )
+                                                }
+                                                val netSign = if (entry.user.bonusPoints > 0) "+" else ""
+                                                val netBg = when {
+                                                    entry.user.bonusPoints > 0 -> ApprovedEmeraldBg
+                                                    entry.user.bonusPoints < 0 -> RejectedRedBg
+                                                    else -> MaterialTheme.colorScheme.surface
+                                                }
+                                                val netFg = when {
+                                                    entry.user.bonusPoints > 0 -> ApprovedEmerald
+                                                    entry.user.bonusPoints < 0 -> RejectedRed
+                                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                                Surface(
+                                                    color = netBg,
+                                                    shape = RoundedCornerShape(50)
+                                                ) {
+                                                    Text(
+                                                        text = "الصافي: $netSign${entry.user.bonusPoints} نقطة",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = netFg,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+
+                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                userBonusRecords.forEach { (bSub, delta) ->
+                                                    val isPositive = delta >= 0
+                                                    val deltaSign = if (isPositive) "+" else ""
+                                                    Surface(
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        color = MaterialTheme.colorScheme.surface,
+                                                        border = BorderStroke(
+                                                            0.8.dp,
+                                                            MaterialTheme.colorScheme.outlineVariant
+                                                        ),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .testTag("admin_user_bonus_row_${bSub.id}")
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(10.dp),
+                                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = if (isPositive) "مكافأة بونص" else "خصم نقاط",
+                                                                style = MaterialTheme.typography.labelLarge,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = MaterialTheme.colorScheme.onSurface
+                                                            )
+
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                            ) {
+                                                                Surface(
+                                                                    color = if (isPositive) ApprovedEmeraldBg else RejectedRedBg,
+                                                                    shape = RoundedCornerShape(6.dp)
+                                                                ) {
+                                                                    Text(
+                                                                        text = "$deltaSign$delta نقطة",
+                                                                        fontSize = 10.sp,
+                                                                        fontWeight = FontWeight.ExtraBold,
+                                                                        color = if (isPositive) ApprovedEmerald else RejectedRed,
+                                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                    )
+                                                                }
+                                                                Text(
+                                                                    text = formatTimestampArabic(bSub.submittedAt),
+                                                                    fontSize = 10.sp,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
+
+                                                            if (bSub.note.isNotBlank()) {
+                                                                Text(
+                                                                    text = "السبب: «${bSub.note.trim()}»",
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
+
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                            ) {
+                                                                OutlinedButton(
+                                                                    onClick = {
+                                                                        onEditBonusRecordClick(entry, bSub, delta)
+                                                                    },
+                                                                    shape = RoundedCornerShape(8.dp),
+                                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                                    modifier = Modifier
+                                                                        .weight(1f)
+                                                                        .height(36.dp)
+                                                                        .testTag("admin_bonus_edit_${bSub.id}")
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Filled.Edit,
+                                                                        contentDescription = "تعديل سجل البونص",
+                                                                        modifier = Modifier.size(14.dp)
+                                                                    )
+                                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                                    Text("تعديل", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                                }
+
+                                                                OutlinedButton(
+                                                                    onClick = {
+                                                                        onDeleteBonusRecordClick(entry, bSub, delta)
+                                                                    },
+                                                                    border = BorderStroke(1.dp, deleteAccentColor.copy(alpha = 0.7f)),
+                                                                    shape = RoundedCornerShape(8.dp),
+                                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                                    modifier = Modifier
+                                                                        .height(36.dp)
+                                                                        .testTag("admin_bonus_delete_${bSub.id}")
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Filled.Delete,
+                                                                        contentDescription = "إلغاء وحذف سجل البونص",
+                                                                        tint = deleteAccentColor,
+                                                                        modifier = Modifier.size(14.dp)
+                                                                    )
+                                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                                    Text(
+                                                                        text = "إلغاء وحذف",
+                                                                        fontSize = 11.sp,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        color = deleteAccentColor
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                if (unloggedBonus != 0) {
+                                                    val uSign = if (unloggedBonus > 0) "+" else ""
+                                                    Surface(
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                                                        border = BorderStroke(
+                                                            0.8.dp,
+                                                            WarmGold.copy(alpha = 0.55f)
+                                                        ),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .testTag("admin_user_bonus_unlogged_${entry.user.id}")
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(10.dp),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Column(
+                                                                modifier = Modifier.weight(1f),
+                                                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = "رصيد بونص سابق / مبدئي ($uSign$unloggedBonus نقطة)",
+                                                                    style = MaterialTheme.typography.labelMedium,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = MaterialTheme.colorScheme.onSurface
+                                                                )
+                                                                Text(
+                                                                    text = "أُضيف قبل تسجيل السجل التفصيلي",
+                                                                    fontSize = 10.sp,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
+                                                            TextButton(
+                                                                onClick = { onBonusClick(entry) }
+                                                            ) {
+                                                                Text(
+                                                                    text = "إضافة / خصم",
+                                                                    fontSize = 11.sp,
+                                                                    fontWeight = FontWeight.Bold
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
 

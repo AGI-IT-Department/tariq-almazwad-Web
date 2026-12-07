@@ -796,6 +796,71 @@ class ChallengeRepository(
         return Result.success("تم إعادة تعيين الرقم السري لـ ${user.fullName} بنجاح")
     }
 
+    suspend fun updateBonusRecord(
+        submissionId: String,
+        userId: String,
+        oldDelta: Int,
+        newDelta: Int,
+        newReason: String
+    ): Result<String> {
+        if (newDelta == 0) {
+            return Result.failure(
+                IllegalArgumentException("يرجى إدخال عدد نقاط أكبر أو أقل من صفر (أو استخدم حذف لإلغاء البونص)")
+            )
+        }
+        val user = userDao.findById(userId)
+            ?: return Result.failure(IllegalStateException("المستخدم غير موجود"))
+        val existingSub = submissionDao.findById(submissionId)
+            ?: return Result.failure(IllegalStateException("تعذر العثور على سجل البونص"))
+        val diff = newDelta - oldDelta
+        val updatedUser = user.copy(bonusPoints = (user.bonusPoints + diff).coerceAtLeast(-5000))
+        val cleanReason = newReason.trim().ifBlank {
+            if (newDelta >= 0) "نقاط مكافأة إضافية من الخادم" else "خصم نقاط من الخادم"
+        }
+        val updatedSub = existingSub.copy(
+            taskTitle = if (newDelta >= 0) "مكافأة من الخادم (+$newDelta)" else "تعديل نقاط من الخادم ($newDelta)",
+            note = cleanReason,
+            adminNote = "تعديل يدوي بواسطة الخادم ($newDelta نقطة)",
+            reviewedAt = System.currentTimeMillis()
+        )
+        if (supabase.isConfigured) {
+            supabase.upsertUser(updatedUser).onFailure {
+                return Result.failure(IllegalStateException("تعذر تحديث رصيد البونص على Supabase"))
+            }
+            supabase.upsertSubmission(updatedSub).onFailure {
+                return Result.failure(IllegalStateException("تعذر تحديث سجل البونص على Supabase"))
+            }
+        }
+        userDao.upsert(updatedUser)
+        submissionDao.upsert(updatedSub)
+        val sign = if (newDelta >= 0) "+" else ""
+        return Result.success("تم تعديل سجل ${user.fullName} إلى $sign$newDelta نقطة")
+    }
+
+    suspend fun deleteBonusRecord(
+        submissionId: String,
+        userId: String,
+        oldDelta: Int
+    ): Result<String> {
+        val user = userDao.findById(userId)
+            ?: return Result.failure(IllegalStateException("المستخدم غير موجود"))
+        val existingSub = submissionDao.findById(submissionId)
+            ?: return Result.failure(IllegalStateException("تعذر العثور على سجل البونص"))
+        val updatedUser = user.copy(bonusPoints = (user.bonusPoints - oldDelta).coerceAtLeast(-5000))
+        if (supabase.isConfigured) {
+            supabase.upsertUser(updatedUser).onFailure {
+                return Result.failure(IllegalStateException("تعذر تحديث رصيد البونص على Supabase"))
+            }
+            supabase.deleteSubmission(existingSub.id).onFailure {
+                return Result.failure(IllegalStateException("تعذر حذف سجل البونص من Supabase"))
+            }
+        }
+        userDao.upsert(updatedUser)
+        submissionDao.deleteById(existingSub.id)
+        val sign = if (oldDelta >= 0) "+" else ""
+        return Result.success("تم إلغاء سجل البونص ($sign$oldDelta نقطة) لـ ${user.fullName}")
+    }
+
     suspend fun adminAddUser(
         fullName: String,
         phone: String,
@@ -828,20 +893,44 @@ class ChallengeRepository(
                 )
             }
         }
+        val now = System.currentTimeMillis()
         val newUser = YouthUser(
             id = UUID.randomUUID().toString(),
             fullName = cleanName,
             phone = cleanPhone,
             pinHash = PinHasher.hashPin(cleanPin),
             bonusPoints = initialBonus,
-            createdAt = System.currentTimeMillis()
+            createdAt = now
         )
+        val initialBonusRecord = if (initialBonus != 0) {
+            TaskSubmission(
+                id = UUID.randomUUID().toString(),
+                userId = newUser.id,
+                userName = newUser.fullName,
+                taskId = "task_weekly_exam_incarnation",
+                taskTitle = if (initialBonus >= 0) "مكافأة من الخادم (+$initialBonus)" else "تعديل نقاط من الخادم ($initialBonus)",
+                points = 0,
+                periodKey = "BONUS_$now",
+                submissionDate = FastDate.today().toIsoString(),
+                note = "نقاط بداية / بونص عند إضافة المشارك",
+                status = SubmissionStatus.APPROVED.key,
+                adminNote = "تعديل يدوي بواسطة الخادم ($initialBonus نقطة)",
+                submittedAt = now,
+                reviewedAt = now
+            )
+        } else null
         if (supabase.isConfigured) {
             supabase.upsertUser(newUser).onFailure {
                 return Result.failure(IllegalStateException("تعذر إضافة المشارك على Supabase: ${it.message}"))
             }
+            if (initialBonusRecord != null) {
+                supabase.upsertSubmission(initialBonusRecord)
+            }
         }
         userDao.upsert(newUser)
+        if (initialBonusRecord != null) {
+            submissionDao.upsert(initialBonusRecord)
+        }
         return Result.success("تمت إضافة «$cleanName» إلى تحدي طريق المزود بنجاح")
     }
 

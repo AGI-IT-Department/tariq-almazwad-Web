@@ -290,6 +290,19 @@ class SupabaseClient {
         }
     }
 
+    suspend fun deleteSubmission(submissionId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url(buildUrl("submissions", mapOf("id" to "eq.$submissionId")))
+                .withSupabaseHeaders("return=minimal")
+                .delete()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("Supabase delete submission HTTP ${resp.code}")
+            }
+        }
+    }
+
     suspend fun approveAllPendingRemote(reviewedAt: Long): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val payload = JSONObject().apply {

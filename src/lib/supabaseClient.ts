@@ -291,6 +291,14 @@ class SupabaseRestClient {
     });
   }
 
+  async deleteSubmission(submissionId: string): Promise<void> {
+    await this.request(
+      'delete submission',
+      this.buildUrl('submissions', { id: `eq.${submissionId}` }),
+      { method: 'DELETE', headers: this.buildHeaders('return=minimal') }
+    );
+  }
+
   async approveAllPendingRemote(reviewedAt: number): Promise<void> {
     await this.request(
       'approve all pending',

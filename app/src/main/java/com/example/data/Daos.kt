@@ -75,6 +75,9 @@ interface TaskSubmissionDao {
     @Query("UPDATE submissions SET userName = :newName WHERE userId = :userId")
     suspend fun updateUserName(userId: String, newName: String)
 
+    @Query("DELETE FROM submissions WHERE id = :id")
+    suspend fun deleteById(id: String)
+
     @Query("DELETE FROM submissions WHERE userId = :userId")
     suspend fun deleteByUserId(userId: String)
 }

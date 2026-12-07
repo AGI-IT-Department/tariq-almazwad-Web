@@ -1155,6 +1155,102 @@ export function useChallengeApp() {
     [users, submissions, showToast]
   );
 
+  const updateBonusRecord = useCallback(
+    async (
+      submissionId: string,
+      userId: string,
+      oldDelta: number,
+      newDelta: number,
+      newReason: string
+    ) => {
+      if (newDelta === 0) {
+        showToast('يرجى إدخال عدد نقاط أكبر أو أقل من صفر (أو استخدم حذف لإلغاء البونص)');
+        return;
+      }
+      const user = users.find((u) => u.id === userId);
+      const existingSub = submissions.find((s) => s.id === submissionId);
+      if (!user || !existingSub) {
+        showToast('تعذر العثور على سجل البونص أو المشارك');
+        return;
+      }
+      const diff = newDelta - oldDelta;
+      const updatedUser: YouthUser = {
+        ...user,
+        bonusPoints: Math.max(user.bonusPoints + diff, -5000),
+      };
+      const cleanReason =
+        newReason.trim() ||
+        (newDelta >= 0 ? 'نقاط مكافأة إضافية من الخادم' : 'خصم نقاط من الخادم');
+      const updatedSub: TaskSubmission = {
+        ...existingSub,
+        taskTitle:
+          newDelta >= 0
+            ? `مكافأة من الخادم (+${newDelta})`
+            : `تعديل نقاط من الخادم (${newDelta})`,
+        note: cleanReason,
+        adminNote: `تعديل يدوي بواسطة الخادم (${newDelta} نقطة)`,
+        reviewedAt: Date.now(),
+      };
+      if (supabaseClient.isConfigured) {
+        try {
+          await supabaseClient.upsertUser(updatedUser);
+          await supabaseClient.upsertSubmission(updatedSub);
+        } catch (err) {
+          showToast(
+            `تعذر تحديث سجل البونص على Supabase: ${err instanceof Error ? err.message : ''}`
+          );
+          return;
+        }
+      }
+      const nextUsers = users.map((u) => (u.id === userId ? updatedUser : u));
+      const nextSubs = submissions.map((s) => (s.id === submissionId ? updatedSub : s));
+      setUsers(nextUsers);
+      setSubmissions(nextSubs);
+      localStore.saveUsers(nextUsers);
+      localStore.saveSubmissions(nextSubs);
+      showToast(
+        `تم تعديل سجل ${user.fullName} إلى ${newDelta >= 0 ? `+${newDelta}` : newDelta} نقطة`
+      );
+    },
+    [users, submissions, showToast]
+  );
+
+  const deleteBonusRecord = useCallback(
+    async (submissionId: string, userId: string, oldDelta: number) => {
+      const user = users.find((u) => u.id === userId);
+      const existingSub = submissions.find((s) => s.id === submissionId);
+      if (!user || !existingSub) {
+        showToast('تعذر العثور على سجل البونص أو المشارك');
+        return;
+      }
+      const updatedUser: YouthUser = {
+        ...user,
+        bonusPoints: Math.max(user.bonusPoints - oldDelta, -5000),
+      };
+      if (supabaseClient.isConfigured) {
+        try {
+          await supabaseClient.upsertUser(updatedUser);
+          await supabaseClient.deleteSubmission(submissionId);
+        } catch (err) {
+          showToast(
+            `تعذر حذف سجل البونص من Supabase: ${err instanceof Error ? err.message : ''}`
+          );
+          return;
+        }
+      }
+      const nextUsers = users.map((u) => (u.id === userId ? updatedUser : u));
+      const nextSubs = submissions.filter((s) => s.id !== submissionId);
+      setUsers(nextUsers);
+      setSubmissions(nextSubs);
+      localStore.saveUsers(nextUsers);
+      localStore.saveSubmissions(nextSubs);
+      showToast(
+        `تم إلغاء سجل البونص (${oldDelta >= 0 ? `+${oldDelta}` : oldDelta} نقطة) لـ ${user.fullName}`
+      );
+    },
+    [users, submissions, showToast]
+  );
+
   const adminAddUser = useCallback(
     async (fullName: string, phone: string, pin: string, initialBonus: number) => {
       const cleanName = fullName.trim();
@@ -1194,17 +1290,42 @@ export function useChallengeApp() {
         }
       }
       const pinHash = await PinHasher.hashPin(cleanPin);
+      const now = Date.now();
       const newUser: YouthUser = {
         id: generateUuid(),
         fullName: cleanName,
         phone: cleanPhone,
         pinHash,
         bonusPoints: initialBonus,
-        createdAt: Date.now(),
+        createdAt: now,
       };
+      const initialBonusRecord: TaskSubmission | null =
+        initialBonus !== 0
+          ? {
+              id: generateUuid(),
+              userId: newUser.id,
+              userName: newUser.fullName,
+              taskId: 'task_weekly_exam_incarnation',
+              taskTitle:
+                initialBonus >= 0
+                  ? `مكافأة من الخادم (+${initialBonus})`
+                  : `تعديل نقاط من الخادم (${initialBonus})`,
+              points: 0,
+              periodKey: `BONUS_${now}`,
+              submissionDate: toIsoString(todayFastDate()),
+              note: 'نقاط بداية / بونص عند إضافة المشارك',
+              status: 'approved',
+              adminNote: `تعديل يدوي بواسطة الخادم (${initialBonus} نقطة)`,
+              submittedAt: now,
+              reviewedAt: now,
+            }
+          : null;
       if (supabaseClient.isConfigured) {
         try {
           await supabaseClient.upsertUser(newUser);
+          if (initialBonusRecord) {
+            await supabaseClient.upsertSubmission(initialBonusRecord).catch(() => {});
+          }
         } catch (err) {
           showToast(`تعذر إضافة المشارك على Supabase: ${err instanceof Error ? err.message : ''}`);
           return;
@@ -1213,9 +1334,14 @@ export function useChallengeApp() {
       const nextUsers = [...latestUsers, newUser];
       setUsers(nextUsers);
       localStore.saveUsers(nextUsers);
+      if (initialBonusRecord) {
+        const nextSubs = [initialBonusRecord, ...submissions];
+        setSubmissions(nextSubs);
+        localStore.saveSubmissions(nextSubs);
+      }
       showToast(`تمت إضافة «${cleanName}» إلى تحدي طريق المزود بنجاح`);
     },
-    [users, showToast]
+    [users, submissions, showToast]
   );
 
   const adminUpdateUser = useCallback(
@@ -1666,6 +1792,8 @@ export function useChallengeApp() {
     approveAllPending,
     approveSelectedPending,
     adjustUserBonus,
+    updateBonusRecord,
+    deleteBonusRecord,
     adminAddUser,
     adminUpdateUser,
     adminDeleteUser,

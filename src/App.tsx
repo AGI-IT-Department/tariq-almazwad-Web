@@ -85,6 +85,8 @@ export const App: React.FC = () => {
           onApproveAllPending={app.approveAllPending}
           onApproveSelectedPending={app.approveSelectedPending}
           onAdjustBonus={app.adjustUserBonus}
+          onUpdateBonusRecord={app.updateBonusRecord}
+          onDeleteBonusRecord={app.deleteBonusRecord}
           onAdminAddUser={app.adminAddUser}
           onAdminUpdateUser={app.adminUpdateUser}
           onAdminDeleteUser={app.adminDeleteUser}

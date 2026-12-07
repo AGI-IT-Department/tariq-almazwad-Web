@@ -193,6 +193,8 @@ fun TariqAlMazwadApp(
                     onApproveAllPending = viewModel::approveAllPending,
                     onApproveSelectedPending = viewModel::approveSelectedPending,
                     onAdjustBonus = viewModel::adjustUserBonus,
+                    onUpdateBonusRecord = viewModel::updateBonusRecord,
+                    onDeleteBonusRecord = viewModel::deleteBonusRecord,
                     onAdminAddUser = viewModel::adminAddUser,
                     onAdminUpdateUser = viewModel::adminUpdateUser,
                     onAdminDeleteUser = viewModel::adminDeleteUser,

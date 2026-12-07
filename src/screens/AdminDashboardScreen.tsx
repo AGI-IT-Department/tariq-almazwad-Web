@@ -76,6 +76,14 @@ interface AdminDashboardScreenProps {
   onApproveAllPending: () => void;
   onApproveSelectedPending: (ids: string[]) => void;
   onAdjustBonus: (userId: string, delta: number, reason: string) => void;
+  onUpdateBonusRecord: (
+    submissionId: string,
+    userId: string,
+    oldDelta: number,
+    newDelta: number,
+    newReason: string
+  ) => void;
+  onDeleteBonusRecord: (submissionId: string, userId: string, oldDelta: number) => void;
   onAdminAddUser: (fullName: string, phone: string, pin: string, initialBonus: number) => void;
   onAdminUpdateUser: (userId: string, fullName: string, phone: string, newPinOptional: string) => void;
   onAdminDeleteUser: (userId: string) => void;
@@ -115,6 +123,8 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   onApproveAllPending,
   onApproveSelectedPending,
   onAdjustBonus,
+  onUpdateBonusRecord,
+  onDeleteBonusRecord,
   onAdminAddUser,
   onAdminUpdateUser,
   onAdminDeleteUser,
@@ -134,6 +144,16 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   const [deletingUser, setDeletingUser] = useState<LeaderboardEntry | null>(null);
   const [rejectingSub, setRejectingSub] = useState<TaskSubmission | null>(null);
   const [bonusTarget, setBonusTarget] = useState<LeaderboardEntry | null>(null);
+  const [editingBonusRec, setEditingBonusRec] = useState<{
+    entry: LeaderboardEntry;
+    submission: TaskSubmission;
+    delta: number;
+  } | null>(null);
+  const [deletingBonusRec, setDeletingBonusRec] = useState<{
+    entry: LeaderboardEntry;
+    submission: TaskSubmission;
+    delta: number;
+  } | null>(null);
   const [editingTask, setEditingTask] = useState<ChallengeTask | null>(null);
 
   if (!isUnlocked) {
@@ -272,6 +292,12 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             onAddUserClick={() => setShowAddUser(true)}
             onOpenReminderClick={() => setShowReminderModal(true)}
             onBonusClick={(e) => setBonusTarget(e)}
+            onEditBonusRecordClick={(entry, submission, delta) =>
+              setEditingBonusRec({ entry, submission, delta })
+            }
+            onDeleteBonusRecordClick={(entry, submission, delta) =>
+              setDeletingBonusRec({ entry, submission, delta })
+            }
             onEditUserClick={(e) => setEditingUser(e)}
             onDeleteUserClick={(e) => setDeletingUser(e)}
             onNoPhoneFeedback={() =>
@@ -385,6 +411,67 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             setBonusTarget(null);
           }}
         />
+      )}
+      {editingBonusRec && (
+        <EditBonusRecordModal
+          entry={editingBonusRec.entry}
+          submission={editingBonusRec.submission}
+          initialDelta={editingBonusRec.delta}
+          onClose={() => setEditingBonusRec(null)}
+          onConfirm={(newDelta, newReason) => {
+            onUpdateBonusRecord(
+              editingBonusRec.submission.id,
+              editingBonusRec.entry.user.id,
+              editingBonusRec.delta,
+              newDelta,
+              newReason
+            );
+            setEditingBonusRec(null);
+          }}
+        />
+      )}
+      {deletingBonusRec && (
+        <ModalFrame title="إلغاء وحذف سجل البونص / الخصم" onClose={() => setDeletingBonusRec(null)}>
+          <p className="text-sm leading-relaxed text-ink-muted">
+            هل تريد إلغاء هذا السجل لـ «{deletingBonusRec.entry.user.fullName}» (
+            <span className="font-bold text-ink-deep">
+              {deletingBonusRec.delta >= 0
+                ? `+${deletingBonusRec.delta}`
+                : deletingBonusRec.delta}{' '}
+              نقطة
+            </span>
+            )؟ سيتم عكس هذه النقاط تلقائياً من رصيد المشارك.
+          </p>
+          {deletingBonusRec.submission.note.trim() && (
+            <p className="mt-2 rounded-xl bg-parchment/60 px-3 py-2 text-xs text-ink-muted">
+              السبب: «{deletingBonusRec.submission.note.trim()}»
+            </p>
+          )}
+          <div className="mt-5 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setDeletingBonusRec(null)}
+              className="rounded-xl px-4 py-2 text-sm font-semibold text-ink-muted hover:bg-parchment-variant"
+            >
+              تراجع
+            </button>
+            <button
+              type="button"
+              data-testid="confirm_delete_bonus_record_button"
+              onClick={() => {
+                onDeleteBonusRecord(
+                  deletingBonusRec.submission.id,
+                  deletingBonusRec.entry.user.id,
+                  deletingBonusRec.delta
+                );
+                setDeletingBonusRec(null);
+              }}
+              className="rounded-xl bg-status-rejected px-4 py-2 text-sm font-bold text-white"
+            >
+              نعم، إلغاء وحذف
+            </button>
+          </div>
+        </ModalFrame>
       )}
       {editingTask && (
         <EditTaskModal
@@ -1187,6 +1274,20 @@ function shortAdminTaskChipLabel(title: string): string {
   return title.length > 20 ? `${title.slice(0, 19)}…` : title;
 }
 
+function extractBonusDelta(sub: TaskSubmission): number {
+  const fromAdminNote = sub.adminNote.match(/\(([+-]?\d+)\s*نقطة\)/);
+  if (fromAdminNote) {
+    const parsed = parseInt(fromAdminNote[1], 10);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  const fromTitle = sub.taskTitle.match(/\(([+-]?\d+)\)/);
+  if (fromTitle) {
+    const parsed = parseInt(fromTitle[1], 10);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return sub.points;
+}
+
 const LeaderboardUsersTab: React.FC<{
   entries: LeaderboardEntry[];
   allTasks: ChallengeTask[];
@@ -1199,6 +1300,16 @@ const LeaderboardUsersTab: React.FC<{
   onAddUserClick: () => void;
   onOpenReminderClick: () => void;
   onBonusClick: (entry: LeaderboardEntry) => void;
+  onEditBonusRecordClick: (
+    entry: LeaderboardEntry,
+    submission: TaskSubmission,
+    delta: number
+  ) => void;
+  onDeleteBonusRecordClick: (
+    entry: LeaderboardEntry,
+    submission: TaskSubmission,
+    delta: number
+  ) => void;
   onEditUserClick: (entry: LeaderboardEntry) => void;
   onDeleteUserClick: (entry: LeaderboardEntry) => void;
   onNoPhoneFeedback: () => void;
@@ -1210,6 +1321,8 @@ const LeaderboardUsersTab: React.FC<{
   onAddUserClick,
   onOpenReminderClick,
   onBonusClick,
+  onEditBonusRecordClick,
+  onDeleteBonusRecordClick,
   onEditUserClick,
   onDeleteUserClick,
   onNoPhoneFeedback,
@@ -1245,6 +1358,21 @@ const LeaderboardUsersTab: React.FC<{
     }
     for (const list of map.values()) {
       list.sort((a, b) => b.submittedAt - a.submittedAt);
+    }
+    return map;
+  }, [allSubmissions]);
+
+  const bonusRecordsByUser = useMemo(() => {
+    const map = new Map<string, Array<{ submission: TaskSubmission; delta: number }>>();
+    for (const sub of allSubmissions) {
+      if (!sub.periodKey.startsWith('BONUS_') || sub.status === 'rejected') continue;
+      const item = { submission: sub, delta: extractBonusDelta(sub) };
+      const list = map.get(sub.userId);
+      if (list) list.push(item);
+      else map.set(sub.userId, [item]);
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => b.submission.submittedAt - a.submission.submittedAt);
     }
     return map;
   }, [allSubmissions]);
@@ -1633,6 +1761,147 @@ const LeaderboardUsersTab: React.FC<{
                           <span>حذف</span>
                         </button>
                       </div>
+
+                      {/* Bonus & Deduction Audit Log Section */}
+                      {(() => {
+                        const bonusRecords = bonusRecordsByUser.get(entry.user.id) ?? [];
+                        const loggedBonusSum = bonusRecords.reduce((acc, r) => acc + r.delta, 0);
+                        const unloggedBonus = entry.user.bonusPoints - loggedBonusSum;
+                        if (bonusRecords.length === 0 && entry.user.bonusPoints === 0) return null;
+                        return (
+                          <div
+                            data-testid={`user_bonus_history_${entry.user.id}`}
+                            className="space-y-2 rounded-2xl border border-gold-warm/45 bg-gold-warm/10 p-2.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <p className="inline-flex items-center gap-1.5 text-xs font-extrabold text-midnight">
+                                <Sparkles className="h-3.5 w-3.5 text-gold-warm" />
+                                <span>سجل البونص والخصم ({bonusRecords.length})</span>
+                              </p>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                                  entry.user.bonusPoints > 0
+                                    ? 'bg-status-approvedBg text-status-approved'
+                                    : entry.user.bonusPoints < 0
+                                      ? 'bg-status-rejectedBg text-status-rejected'
+                                      : 'bg-white text-ink-muted'
+                                }`}
+                              >
+                                الصافي:{' '}
+                                {entry.user.bonusPoints > 0
+                                  ? `+${entry.user.bonusPoints}`
+                                  : entry.user.bonusPoints}{' '}
+                                نقطة
+                              </span>
+                            </div>
+
+                            <div className="max-h-60 space-y-1.5 overflow-y-auto pl-0.5">
+                              {bonusRecords.map(({ submission: bSub, delta }) => {
+                                const isPositive = delta >= 0;
+                                return (
+                                  <div
+                                    key={bSub.id}
+                                    data-testid={`user_bonus_row_${bSub.id}`}
+                                    className="rounded-xl border border-parchment-border bg-white p-2.5"
+                                  >
+                                    <div className="flex items-start justify-between gap-2">
+                                      <div className="min-w-0 flex-1">
+                                        <p className="text-xs font-bold text-ink-deep">
+                                          {isPositive ? 'مكافأة بونص' : 'خصم نقاط'}
+                                        </p>
+                                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
+                                          <span
+                                            className={`rounded-md px-1.5 py-0.5 font-extrabold ${
+                                              isPositive
+                                                ? 'bg-status-approvedBg text-status-approved'
+                                                : 'bg-status-rejectedBg text-status-rejected'
+                                            }`}
+                                          >
+                                            {isPositive ? `+${delta}` : delta} نقطة
+                                          </span>
+                                          <span className="inline-flex items-center gap-0.5 text-ink-muted">
+                                            <Clock className="h-3 w-3" />
+                                            {formatTimestampArabic(bSub.submittedAt)}
+                                          </span>
+                                        </div>
+                                        {bSub.note.trim() && (
+                                          <p className="mt-1 text-[11px] leading-snug text-ink-muted">
+                                            السبب: «{bSub.note.trim()}»
+                                          </p>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    <div className="mt-2 flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        data-testid={`bonus_edit_${bSub.id}`}
+                                        onClick={() =>
+                                          onEditBonusRecordClick(entry, bSub, delta)
+                                        }
+                                        className="inline-flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-lg border border-midnight/30 bg-parchment/40 px-2.5 py-1 text-[11px] font-bold text-midnight transition hover:bg-parchment-variant"
+                                      >
+                                        <Edit3 className="h-3.5 w-3.5" />
+                                        <span>تعديل</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        data-testid={`bonus_delete_${bSub.id}`}
+                                        onClick={() =>
+                                          onDeleteBonusRecordClick(entry, bSub, delta)
+                                        }
+                                        className="inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-status-rejected/60 bg-white px-2.5 py-1 text-[11px] font-bold text-status-rejected transition hover:bg-status-rejectedBg"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                        <span>إلغاء وحذف</span>
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+
+                              {unloggedBonus !== 0 && (
+                                <div
+                                  data-testid={`user_bonus_unlogged_${entry.user.id}`}
+                                  className="rounded-xl border border-dashed border-gold-warm/60 bg-white/90 p-2.5"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="min-w-0 flex-1">
+                                      <p className="text-xs font-bold text-ink-deep">
+                                        رصيد بونص سابق / مبدئي
+                                      </p>
+                                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
+                                        <span
+                                          className={`rounded-md px-1.5 py-0.5 font-extrabold ${
+                                            unloggedBonus > 0
+                                              ? 'bg-gold-warm/20 text-midnight'
+                                              : 'bg-status-rejectedBg text-status-rejected'
+                                          }`}
+                                        >
+                                          {unloggedBonus > 0
+                                            ? `+${unloggedBonus}`
+                                            : unloggedBonus}{' '}
+                                          نقطة
+                                        </span>
+                                        <span className="text-ink-muted">
+                                          أُضيف قبل تسجيل السجل التفصيلي
+                                        </span>
+                                      </div>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => onBonusClick(entry)}
+                                      className="shrink-0 rounded-lg border border-midnight/30 bg-parchment/50 px-2.5 py-1.5 text-[11px] font-bold text-midnight hover:bg-parchment-variant"
+                                    >
+                                      إضافة / خصم
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                       {/* Participant Submissions Breakdown & Re-Approval Controls */}
                       <div className="space-y-2 rounded-2xl border border-parchment-border bg-white p-2.5">
@@ -2362,6 +2631,46 @@ const BonusModal: React.FC<{
         </button>
         <button
           type="button"
+          onClick={() => onConfirm(parseInt(deltaStr.trim(), 10) || 0, reason)}
+          className="rounded-xl bg-midnight px-4 py-2 text-sm font-bold text-white"
+        >
+          حفظ التعديل
+        </button>
+      </div>
+    </ModalFrame>
+  );
+};
+
+const EditBonusRecordModal: React.FC<{
+  entry: LeaderboardEntry;
+  submission: TaskSubmission;
+  initialDelta: number;
+  onClose: () => void;
+  onConfirm: (newDelta: number, newReason: string) => void;
+}> = ({ entry, submission, initialDelta, onClose, onConfirm }) => {
+  const [deltaStr, setDeltaStr] = useState(String(initialDelta));
+  const [reason, setReason] = useState(submission.note);
+  return (
+    <ModalFrame title={`تعديل سجل البونص / الخصم • ${entry.user.fullName}`} onClose={onClose}>
+      <p className="mb-3 text-xs text-ink-muted">
+        تاريخ التسجيل: {formatTimestampArabic(submission.submittedAt)} — يمكنك تعديل القيمة (+
+        للإضافة أو - للخصم) أو تعديل السبب، وسيُحدَّث رصيد المشارك تلقائياً.
+      </p>
+      <div className="space-y-3">
+        <Field label="عدد النقاط (+ أو -)" value={deltaStr} onChange={setDeltaStr} />
+        <Field label="السبب / الملاحظة" value={reason} onChange={setReason} />
+      </div>
+      <div className="mt-5 flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-xl px-4 py-2 text-sm font-semibold text-ink-muted hover:bg-parchment-variant"
+        >
+          إلغاء
+        </button>
+        <button
+          type="button"
+          data-testid="confirm_edit_bonus_record_button"
           onClick={() => onConfirm(parseInt(deltaStr.trim(), 10) || 0, reason)}
           className="rounded-xl bg-midnight px-4 py-2 text-sm font-bold text-white"
         >
