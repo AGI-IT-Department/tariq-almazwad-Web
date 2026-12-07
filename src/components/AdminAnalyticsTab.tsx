@@ -457,45 +457,62 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
     safeDailyCount,
   ]);
 
-  // 3) Per-Task Spiritual Commitment % (Current active period per task frequency)
-  const perTaskData = useMemo(() => {
-    const currentWeeklyKey = FastCalendar.periodKeyForTask('weekly', today);
-    const currentDailyKey = FastCalendar.periodKeyForTask('daily', today);
-    const currentOnceKey = FastCalendar.periodKeyForTask('once', today);
+  // 3) Per-Task Cumulative Spiritual Commitment % (Challenge Start Date -> Today)
+  const elapsedFastDays = useMemo(
+    () => (isTrialNow ? 1 : Math.max(1, FastCalendar.currentFastDayIndex(today))),
+    [isTrialNow, today]
+  );
+  const elapsedWeeks = useMemo(
+    () => (isTrialNow ? 1 : Math.max(1, currentWeek)),
+    [isTrialNow, currentWeek]
+  );
 
+  const perTaskData = useMemo(() => {
     return activeTasks.map((task) => {
-      const committedUsers = new Set<string>();
-      let totalAllTimeCount = 0;
+      let completedCount = 0;
 
       validSubmissions.forEach((s) => {
         if (s.taskId !== task.id) return;
-        totalAllTimeCount += 1;
-        const sIso = extractSubmissionIsoDate(s);
-        if (task.frequency === 'daily') {
-          if (s.periodKey === currentDailyKey || sIso === todayIso) {
-            committedUsers.add(s.userId);
-          }
-        } else if (task.frequency === 'weekly') {
-          if (s.periodKey === currentWeeklyKey) {
-            committedUsers.add(s.userId);
-          }
-        } else if (s.periodKey === currentOnceKey || s.periodKey === 'FAST_2026' || s.periodKey === 'TRIAL_ONCE') {
-          committedUsers.add(s.userId);
-        }
+        if (!isTrialNow && !FastCalendar.isOfficialSubmission(s)) return;
+        completedCount += 1;
       });
 
-      const pct = Math.min(100, Math.round((committedUsers.size / safeUsersCount) * 100));
+      let expectedPeriodsPerUser = 1;
+      if (task.frequency === 'daily') {
+        if (isTrialNow) {
+          expectedPeriodsPerUser = 1;
+        } else {
+          let activeDays = 0;
+          for (let dayOffset = 0; dayOffset < elapsedFastDays; dayOffset += 1) {
+            const d = addDaysToFastDate(FastCalendar.START_DATE, dayOffset);
+            if (!FastCalendar.isTaskLiturgicallySuspended(task, d)) {
+              activeDays += 1;
+            }
+          }
+          expectedPeriodsPerUser = Math.max(activeDays, 1);
+        }
+      } else if (task.frequency === 'weekly') {
+        expectedPeriodsPerUser = elapsedWeeks;
+      } else {
+        expectedPeriodsPerUser = 1;
+      }
+
+      const expectedTotal = allUsersCount * expectedPeriodsPerUser;
+      const pct =
+        expectedTotal > 0 ? Math.min(100, Math.round((completedCount / expectedTotal) * 100)) : 0;
+
       return {
         id: task.id,
         fullTitle: task.title,
         shortTitle: shortenTaskTitle(task.title),
         frequency: task.frequency,
         pct,
-        committedCount: committedUsers.size,
-        totalAllTimeCount,
+        completedCount,
+        expectedTotal,
+        expectedPeriodsPerUser,
       };
     });
-  }, [activeTasks, validSubmissions, today, todayIso, safeUsersCount]);
+  }, [activeTasks, validSubmissions, isTrialNow, elapsedFastDays, elapsedWeeks, allUsersCount]);
 
   const filteredPerTaskData = useMemo(() => {
     if (taskFreqFilter === 'all') return perTaskData;
@@ -586,7 +603,7 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
 
   const topHabit = useMemo(() => {
     if (perTaskData.length === 0) return null;
-    return [...perTaskData].sort((a, b) => b.pct - a.pct || b.totalAllTimeCount - a.totalAllTimeCount)[0];
+    return [...perTaskData].sort((a, b) => b.pct - a.pct || b.completedCount - a.completedCount)[0];
   }, [perTaskData]);
 
   return (
@@ -1081,7 +1098,7 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
         </div>
       </section>
 
-      {/* Chart 3: Per-Task Spiritual Adherence (Horizontal Recharts BarChart) */}
+      {/* Chart 3: Per-Task Cumulative Spiritual Adherence (Count + Percentage Bars) */}
       <section className="rounded-[20px] border border-parchment-border bg-white p-4 shadow-2xs">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -1090,7 +1107,9 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
               <span>نسبة الالتزام بكل مهمة روحية</span>
             </h3>
             <p className="mt-0.5 text-[11px] text-ink-muted">
-              الفترة الحالية (اليوم لليومي • الأسبوع الحالي للأسبوعي)
+              {isTrialNow
+                ? 'الوضع التجريبي • الإنجاز التراكمي مقارنة بالمستهدف لكل مهمة'
+                : `تراكمي منذ بداية الصوم (30 نوفمبر حتى اليوم: ${elapsedFastDays} يوم • ${elapsedWeeks} أسبوع)`}
             </p>
           </div>
           <div className="flex items-center gap-1 rounded-xl bg-parchment p-1">
@@ -1120,83 +1139,63 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
         {filteredPerTaskData.length === 0 ? (
           <p className="py-6 text-center text-xs text-ink-muted">لا توجد مهام مفعلة في هذا القسم.</p>
         ) : (
-          <div
-            dir="ltr"
-            style={{ height: Math.max(190, filteredPerTaskData.length * 36 + 24) }}
-            className="w-full"
-          >
-            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-              <BarChart
-                data={filteredPerTaskData}
-                layout="vertical"
-                margin={{ top: 4, right: 16, left: 6, bottom: 4 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" stroke={COLORS.gridStroke} horizontal={false} />
-                <XAxis
-                  type="number"
-                  domain={[0, 100]}
-                  tickFormatter={(v: number) => `${v}%`}
-                  tick={{ fontSize: 10, fill: COLORS.slateMuted }}
-                  axisLine={{ stroke: COLORS.gridStroke }}
-                  tickLine={false}
-                />
-                <YAxis
-                  type="category"
-                  dataKey="shortTitle"
-                  width={108}
-                  tick={{ fontSize: 11, fill: '#1E293B', fontWeight: 600 }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <Tooltip
-                  content={(props: {
-                    active?: boolean;
-                    payload?: ReadonlyArray<{ payload?: (typeof filteredPerTaskData)[number] }>;
-                  }) => {
-                    const { active, payload } = props;
-                    if (!active || !payload?.length || !payload[0]?.payload) return null;
-                    const row = payload[0].payload;
-                    return (
-                      <div
-                        dir="rtl"
-                        className="rounded-xl border border-gold-warm/60 bg-white px-3 py-2 text-right shadow-md"
-                      >
-                        <p className="text-xs font-bold text-midnight">{row.fullTitle}</p>
-                        <p className="mt-1 text-[11px] font-semibold text-status-approved">
-                          التزام الفترة الحالية: {row.pct}% ({row.committedCount} من {allUsersCount} شاب)
-                        </p>
-                        <p className="text-[10px] text-ink-muted">
-                          إجمالي التنفيذ منذ بداية التحدي: {row.totalAllTimeCount} مرة
-                        </p>
-                      </div>
-                    );
-                  }}
-                />
-                <Bar dataKey="pct" radius={[0, 8, 8, 0]} maxBarSize={20}>
-                  {filteredPerTaskData.map((entry) => (
-                    <Cell
-                      key={entry.id}
-                      fill={
-                        entry.frequency === 'daily'
-                          ? COLORS.midnight
-                          : entry.frequency === 'weekly'
-                            ? COLORS.gold
-                            : COLORS.burgundy
-                      }
+          <div className="space-y-2.5">
+            {filteredPerTaskData.map((row) => {
+              const barColor =
+                row.frequency === 'daily'
+                  ? COLORS.midnight
+                  : row.frequency === 'weekly'
+                    ? COLORS.gold
+                    : COLORS.burgundy;
+              return (
+                <div key={row.id} className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate font-bold text-ink-deep" title={row.fullTitle}>
+                        {row.shortTitle}
+                      </span>
+                      <span className="shrink-0 rounded-md bg-parchment px-1.5 py-0.5 text-[10px] font-semibold text-ink-muted">
+                        {FREQUENCY_LABELS[row.frequency]}
+                      </span>
+                    </div>
+                    <span
+                      className="shrink-0 text-[11px] font-extrabold tabular-nums"
+                      style={{ color: barColor }}
+                    >
+                      {row.pct}%{' '}
+                      <span className="font-semibold text-ink-muted">
+                        ({row.completedCount} / {row.expectedTotal})
+                      </span>
+                    </span>
+                  </div>
+                  <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-parchment-variant/85">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${Math.max(0, Math.min(100, row.pct))}%`,
+                        backgroundColor: barColor,
+                      }}
                     />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
+                  </div>
+                </div>
+              );
+            })}
+            <div className="flex items-center justify-between pt-1 text-[10px] font-medium text-ink-muted">
+              <span>0%</span>
+              <span>25%</span>
+              <span>50%</span>
+              <span>75%</span>
+              <span>100%</span>
+            </div>
           </div>
         )}
 
-        {topHabit && topHabit.totalAllTimeCount > 0 && (
+        {topHabit && topHabit.completedCount > 0 && (
           <div className="mt-2.5 rounded-xl bg-parchment/70 px-3 py-2 text-[11px] text-ink-deep">
-            أكثر مهمة التزاماً حالياً:{' '}
+            أكثر مهمة إنجازاً منذ البداية:{' '}
             <strong className="text-midnight">{topHabit.fullTitle}</strong> بنسبة{' '}
-            <strong className="text-status-approved">{topHabit.pct}%</strong> (إجمالي{' '}
-            {topHabit.totalAllTimeCount} مشاركة).
+            <strong className="text-status-approved">{topHabit.pct}%</strong> ({topHabit.completedCount}{' '}
+            من {topHabit.expectedTotal}).
           </div>
         )}
       </section>

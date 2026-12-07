@@ -121,8 +121,9 @@ private data class PerTaskChartRow(
     val shortTitle: String,
     val frequency: TaskFrequency,
     val pct: Int,
-    val committedCount: Int,
-    val totalAllTimeCount: Int
+    val completedCount: Int,
+    val expectedTotal: Int,
+    val expectedPeriodsPerUser: Int
 )
 
 private data class DonutSlice(
@@ -453,36 +454,62 @@ fun AdminSpiritualAnalyticsTab(
         rows
     }
 
-    // 3) Per-Task Adherence
-    val perTaskRows = remember(activeTasks, validSubmissions, today, todayIso, safeUsers) {
-        val curDailyKey = FastCalendar.periodKeyForTask(TaskFrequency.DAILY, today)
-        val curWeeklyKey = FastCalendar.periodKeyForTask(TaskFrequency.WEEKLY, today)
-        val curOnceKey = FastCalendar.periodKeyForTask(TaskFrequency.ONCE, today)
+    // 3) Per-Task Cumulative Adherence (Challenge Start Date -> Today)
+    val elapsedFastDays = remember(isTrialNow, today) {
+        if (isTrialNow) 1 else FastCalendar.currentFastDayIndex(today).coerceAtLeast(1)
+    }
+    val elapsedWeeks = remember(isTrialNow, currentWeek) {
+        if (isTrialNow) 1 else currentWeek.coerceAtLeast(1)
+    }
 
+    val perTaskRows = remember(activeTasks, validSubmissions, isTrialNow, elapsedFastDays, elapsedWeeks, usersCount) {
         activeTasks.map { task ->
             val freq = TaskFrequency.fromKey(task.frequency)
-            val committed = HashSet<String>()
-            var totalAllTime = 0
+            var completedCount = 0
             validSubmissions.forEach { s ->
                 if (s.taskId != task.id) return@forEach
-                totalAllTime++
-                val sIso = extractSubIso(s)
-                when (freq) {
-                    TaskFrequency.DAILY -> if (s.periodKey == curDailyKey || sIso == todayIso) committed.add(s.userId)
-                    TaskFrequency.WEEKLY -> if (s.periodKey == curWeeklyKey) committed.add(s.userId)
-                    TaskFrequency.ONCE -> if (s.periodKey == curOnceKey || s.periodKey == "FAST_2026" || s.periodKey == "TRIAL_ONCE") committed.add(s.userId)
+                if (!isTrialNow && !FastCalendar.isOfficialSubmission(s)) return@forEach
+                completedCount++
+            }
+            val expectedPeriodsPerUser = when (freq) {
+                TaskFrequency.DAILY -> {
+                    if (isTrialNow) {
+                        1
+                    } else {
+                        var activeDays = 0
+                        for (dayOffset in 0 until elapsedFastDays) {
+                            val d = addDaysToDate(FastCalendar.START_DATE, dayOffset)
+                            if (!FastCalendar.isTaskLiturgicallySuspended(task, d)) {
+                                activeDays++
+                            }
+                        }
+                        activeDays.coerceAtLeast(1)
+                    }
                 }
+                TaskFrequency.WEEKLY -> elapsedWeeks
+                TaskFrequency.ONCE -> 1
+            }
+            val expectedTotal = usersCount * expectedPeriodsPerUser
+            val pct = if (expectedTotal > 0) {
+                min(100, ((completedCount.toDouble() / expectedTotal) * 100.0).roundToInt())
+            } else {
+                0
             }
             PerTaskChartRow(
                 id = task.id,
                 fullTitle = task.title,
                 shortTitle = shortTaskName(task.title),
                 frequency = freq,
-                pct = min(100, ((committed.size.toDouble() / safeUsers) * 100.0).roundToInt()),
-                committedCount = committed.size,
-                totalAllTimeCount = totalAllTime
+                pct = pct,
+                completedCount = completedCount,
+                expectedTotal = expectedTotal,
+                expectedPeriodsPerUser = expectedPeriodsPerUser
             )
         }
+    }
+
+    val topHabit = remember(perTaskRows) {
+        perTaskRows.maxWithOrNull(compareBy<PerTaskChartRow> { it.pct }.thenBy { it.completedCount })
     }
 
     val filteredPerTaskRows = remember(perTaskRows, taskFilter) {
@@ -1410,11 +1437,7 @@ fun AdminSpiritualAnalyticsTab(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1431,6 +1454,15 @@ fun AdminSpiritualAnalyticsTab(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                        Text(
+                            text = if (isTrialNow) {
+                                "الوضع التجريبي • الإنجاز التراكمي مقارنة بالمستهدف لكل مهمة"
+                            } else {
+                                "تراكمي منذ بداية الصوم (30 نوفمبر حتى اليوم: $elapsedFastDays يوم • $elapsedWeeks أسبوع)"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1467,7 +1499,7 @@ fun AdminSpiritualAnalyticsTab(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = row.shortTitle,
+                                    text = "${row.shortTitle} (${row.frequency.labelAr})",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -1475,7 +1507,7 @@ fun AdminSpiritualAnalyticsTab(
                                     modifier = Modifier.weight(1f)
                                 )
                                 Text(
-                                    text = "${row.pct}% (${row.committedCount}/$usersCount)",
+                                    text = "${row.pct}% (${row.completedCount} / ${row.expectedTotal})",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = barColor
@@ -1496,6 +1528,21 @@ fun AdminSpiritualAnalyticsTab(
                                         .background(barColor)
                                 )
                             }
+                        }
+                    }
+
+                    if (topHabit != null && topHabit.completedCount > 0) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "أكثر مهمة إنجازاً منذ البداية: ${topHabit.fullTitle} بنسبة ${topHabit.pct}% (${topHabit.completedCount} من ${topHabit.expectedTotal}).",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
                         }
                     }
                 }

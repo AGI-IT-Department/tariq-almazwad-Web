@@ -345,10 +345,9 @@ object ExcelExporter {
 
     private data class PerTaskRow(
         val task: ChallengeTask,
-        val currentPeriodAllPct: Int,
-        val currentPeriodApprovedPct: Int,
-        val committedCurrentCount: Int,
-        val lateCurrentCount: Int,
+        val expectedPeriodsPerUser: Int,
+        val expectedTotal: Int,
+        val cumulativeAchievementPct: Int,
         val allTimeApproved: Int,
         val allTimePending: Int,
         val allTimeRejected: Int
@@ -586,10 +585,11 @@ object ExcelExporter {
             )
         }
 
-        // 3) Per-Task Analytics
+        // 3) Per-Task Cumulative Achievement Analytics (from Challenge Start Date -> Report Export Date)
+        val elapsedFastDays = if (isTrialNow) 1 else max(1, FastCalendar.currentFastDayIndex(today))
+        val elapsedWeeks = if (isTrialNow) 1 else max(1, currentWeek)
+
         val perTaskRows = sortedTasks.map { task ->
-            val committedAll = mutableSetOf<String>()
-            val committedApproved = mutableSetOf<String>()
             var allTimeApproved = 0
             var allTimePending = 0
             var allTimeRejected = 0
@@ -597,33 +597,45 @@ object ExcelExporter {
 
             for (s in nonBonusSubmissions) {
                 if (s.taskId != task.id) continue
-                val st = SubmissionStatus.fromKey(s.status)
-                when (st) {
+                if (!isTrialNow && !FastCalendar.isOfficialSubmission(s)) continue
+                when (SubmissionStatus.fromKey(s.status)) {
                     SubmissionStatus.APPROVED -> allTimeApproved += 1
                     SubmissionStatus.PENDING -> allTimePending += 1
-                    SubmissionStatus.REJECTED -> {
-                        allTimeRejected += 1
-                        continue
+                    SubmissionStatus.REJECTED -> allTimeRejected += 1
+                }
+            }
+
+            val expectedPeriodsPerUser = when (taskFreq) {
+                TaskFrequency.DAILY -> {
+                    if (isTrialNow) {
+                        1
+                    } else {
+                        var activeDays = 0
+                        for (dayOffset in 0 until elapsedFastDays) {
+                            val d = FastCalendar.START_DATE.plusDays(dayOffset)
+                            if (!FastCalendar.isTaskLiturgicallySuspended(task, d)) {
+                                activeDays += 1
+                            }
+                        }
+                        max(activeDays, 1)
                     }
                 }
-                val sIso = extractSubmissionIsoDate(s)
-                val inCurrent = when (taskFreq) {
-                    TaskFrequency.DAILY -> s.periodKey == dailyPeriodKey || sIso == todayIso
-                    TaskFrequency.WEEKLY -> s.periodKey == weeklyPeriodKey
-                    TaskFrequency.ONCE -> s.periodKey == oncePeriodKey || s.periodKey == "FAST_2026" || s.periodKey == "TRIAL_ONCE"
-                }
-                if (inCurrent) {
-                    committedAll.add(s.userId)
-                    if (st == SubmissionStatus.APPROVED) committedApproved.add(s.userId)
-                }
+                TaskFrequency.WEEKLY -> elapsedWeeks
+                TaskFrequency.ONCE -> 1
+            }
+
+            val expectedTotal = input.users.size * expectedPeriodsPerUser
+            val cumulativeAchievementPct = if (expectedTotal > 0) {
+                ((allTimeApproved * 100.0) / expectedTotal).roundToInt().coerceIn(0, 100)
+            } else {
+                0
             }
 
             PerTaskRow(
                 task = task,
-                currentPeriodAllPct = ((committedAll.size * 100.0) / safeUsersCount).roundToInt().coerceIn(0, 100),
-                currentPeriodApprovedPct = ((committedApproved.size * 100.0) / safeUsersCount).roundToInt().coerceIn(0, 100),
-                committedCurrentCount = committedAll.size,
-                lateCurrentCount = max(input.users.size - committedAll.size, 0),
+                expectedPeriodsPerUser = expectedPeriodsPerUser,
+                expectedTotal = expectedTotal,
+                cumulativeAchievementPct = cumulativeAchievementPct,
                 allTimeApproved = allTimeApproved,
                 allTimePending = allTimePending,
                 allTimeRejected = allTimeRejected
@@ -1053,9 +1065,9 @@ object ExcelExporter {
             "التكرار",
             "النقاط",
             "الحالة",
-            "نسبة الالتزام الحالية %",
-            "الملتزمون حالياً",
-            "إجمالي المرات المعتمدة"
+            "نسبة الإنجاز حتى التقرير %",
+            "المفترض إنجازه حتى التقرير",
+            "المرات المنجزة فعلياً (المعتمدة)"
         )
         val rows = mutableListOf(buildHeaderRow(headers))
         if (ds.perTaskRows.isEmpty()) {
@@ -1074,8 +1086,8 @@ object ExcelExporter {
                     strCell("B$rowNum", textStyle, freq.labelAr) +
                     numCell("C$rowNum", numStyle, row.task.points) +
                     strCell("D$rowNum", if (row.task.isActive) 6 else 7, if (row.task.isActive) "مفعّلة" else "موقوفة") +
-                    pctCell("E$rowNum", pctStyle, row.currentPeriodAllPct) +
-                    numCell("F$rowNum", numStyle, row.committedCurrentCount) +
+                    pctCell("E$rowNum", pctStyle, row.cumulativeAchievementPct) +
+                    numCell("F$rowNum", numStyle, row.expectedTotal) +
                     numCell("G$rowNum", numStyle, row.allTimeApproved)
                 rows.add("""<row r="$rowNum" ht="26" customHeight="1">$cells</row>""")
             }
@@ -1083,7 +1095,7 @@ object ExcelExporter {
 
         return wrapWorksheetXml(
             rowsXml = rows,
-            colWidths = listOf(34, 16, 12, 13, 24, 18, 22),
+            colWidths = listOf(34, 16, 12, 13, 26, 24, 26),
             totalRows = max(ds.perTaskRows.size + 1, 2),
             dataBar = if (ds.perTaskRows.isNotEmpty()) {
                 DataBarSpec("E", 2, ds.perTaskRows.size + 1, "A1B2C3D4-5678-4A9B-8C7D-202611300005", "FF13313D")

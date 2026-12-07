@@ -496,10 +496,9 @@ interface ComputedAdminDataset {
   }>;
   perTaskRows: Array<{
     task: ChallengeTask;
-    currentPeriodAllPct: number;
-    currentPeriodApprovedPct: number;
-    committedCurrentCount: number;
-    lateCurrentCount: number;
+    expectedPeriodsPerUser: number;
+    expectedTotal: number;
+    cumulativeAchievementPct: number;
     allTimeApproved: number;
     allTimePending: number;
     allTimeRejected: number;
@@ -741,51 +740,54 @@ function computeAdminDataset(input: AdminExcelReportInput): ComputedAdminDataset
     });
   }
 
-  // 3) Per-Task Analytics + Tasks Configuration
+  // 3) Per-Task Cumulative Achievement Analytics (from Challenge Start Date -> Report Export Date)
+  const elapsedFastDays = isTrialNow ? 1 : Math.max(1, FastCalendar.currentFastDayIndex(today));
+  const elapsedWeeks = isTrialNow ? 1 : Math.max(1, currentWeek);
+
   const perTaskRows = sortedTasks.map((task) => {
-    const committedAll = new Set<string>();
-    const committedApproved = new Set<string>();
     let allTimeApproved = 0;
     let allTimePending = 0;
     let allTimeRejected = 0;
 
     nonBonusSubmissions.forEach((s) => {
       if (s.taskId !== task.id) return;
+      if (!isTrialNow && !FastCalendar.isOfficialSubmission(s)) return;
       if (s.status === 'approved') allTimeApproved += 1;
       else if (s.status === 'pending') allTimePending += 1;
-      else if (s.status === 'rejected') {
-        allTimeRejected += 1;
-        return;
-      }
-
-      const sIso = extractSubmissionIsoDate(s);
-      let inCurrentPeriod = false;
-      if (task.frequency === 'daily') {
-        inCurrentPeriod = s.periodKey === dailyPeriodKey || sIso === todayIso;
-      } else if (task.frequency === 'weekly') {
-        inCurrentPeriod = s.periodKey === weeklyPeriodKey;
-      } else {
-        inCurrentPeriod =
-          s.periodKey === oncePeriodKey ||
-          s.periodKey === 'FAST_2026' ||
-          s.periodKey === 'TRIAL_ONCE';
-      }
-
-      if (inCurrentPeriod) {
-        committedAll.add(s.userId);
-        if (s.status === 'approved') committedApproved.add(s.userId);
-      }
+      else if (s.status === 'rejected') allTimeRejected += 1;
     });
+
+    let expectedPeriodsPerUser = 1;
+    if (task.frequency === 'daily') {
+      if (isTrialNow) {
+        expectedPeriodsPerUser = 1;
+      } else {
+        let activeDays = 0;
+        for (let dayOffset = 0; dayOffset < elapsedFastDays; dayOffset += 1) {
+          const d = addDaysToFastDate(FastCalendar.START_DATE, dayOffset);
+          if (!FastCalendar.isTaskLiturgicallySuspended(task, d)) {
+            activeDays += 1;
+          }
+        }
+        expectedPeriodsPerUser = Math.max(activeDays, 1);
+      }
+    } else if (task.frequency === 'weekly') {
+      expectedPeriodsPerUser = elapsedWeeks;
+    } else {
+      expectedPeriodsPerUser = 1;
+    }
+
+    const expectedTotal = users.length * expectedPeriodsPerUser;
+    const cumulativeAchievementPct =
+      expectedTotal > 0
+        ? Math.min(100, Math.round((allTimeApproved / expectedTotal) * 100))
+        : 0;
 
     return {
       task,
-      currentPeriodAllPct: Math.min(100, Math.round((committedAll.size / safeUsersCount) * 100)),
-      currentPeriodApprovedPct: Math.min(
-        100,
-        Math.round((committedApproved.size / safeUsersCount) * 100)
-      ),
-      committedCurrentCount: committedAll.size,
-      lateCurrentCount: Math.max(users.length - committedAll.size, 0),
+      expectedPeriodsPerUser,
+      expectedTotal,
+      cumulativeAchievementPct,
       allTimeApproved,
       allTimePending,
       allTimeRejected,
@@ -1281,9 +1283,9 @@ function buildTasksAnalyticsSheetXml(ds: ComputedAdminDataset): string {
     'التكرار',
     'النقاط',
     'الحالة',
-    'نسبة الالتزام الحالية %',
-    'الملتزمون حالياً',
-    'إجمالي المرات المعتمدة',
+    'نسبة الإنجاز حتى التقرير %',
+    'المفترض إنجازه حتى التقرير',
+    'المرات المنجزة فعلياً (المعتمدة)',
   ];
 
   const rowsXml: string[] = [buildHeaderRow(headers)];
@@ -1303,8 +1305,8 @@ function buildTasksAnalyticsSheetXml(ds: ComputedAdminDataset): string {
         strCell(`B${rowNum}`, textStyle, FREQUENCY_LABELS[row.task.frequency]),
         numCell(`C${rowNum}`, numStyle, row.task.points),
         strCell(`D${rowNum}`, row.task.isActive ? 6 : 7, row.task.isActive ? 'مفعّلة' : 'موقوفة'),
-        pctCell(`E${rowNum}`, pctStyle, row.currentPeriodAllPct),
-        numCell(`F${rowNum}`, numStyle, row.committedCurrentCount),
+        pctCell(`E${rowNum}`, pctStyle, row.cumulativeAchievementPct),
+        numCell(`F${rowNum}`, numStyle, row.expectedTotal),
         numCell(`G${rowNum}`, numStyle, row.allTimeApproved),
       ].join('');
       rowsXml.push(`<row r="${rowNum}" ht="26" customHeight="1">${cells}</row>`);
@@ -1313,7 +1315,7 @@ function buildTasksAnalyticsSheetXml(ds: ComputedAdminDataset): string {
 
   return wrapWorksheetXml({
     rowsXml,
-    colWidths: [34, 16, 12, 13, 24, 18, 22],
+    colWidths: [34, 16, 12, 13, 26, 24, 26],
     totalRows: Math.max(ds.perTaskRows.length + 1, 2),
     dataBar:
       ds.perTaskRows.length > 0
