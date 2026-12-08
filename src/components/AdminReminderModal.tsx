@@ -38,12 +38,13 @@ interface AdminReminderModalProps {
   onClose: () => void;
 }
 
-type MissingFilterMode = 'any_missing' | 'zero_sent';
+type MissingFilterMode = 'partial_missing' | 'zero_sent' | 'never_participated';
 type WhatsAppItemStatus = 'pending' | 'sent' | 'no_whatsapp';
 
 interface MissingYouthInfo {
   user: YouthUser;
   normalizedPhone: string | null;
+  hasEverParticipated: boolean;
   missingDailyCount: number;
   totalDailyCount: number;
   missingDailyTitles: string[];
@@ -66,6 +67,47 @@ const DEFAULT_MESSAGES: Record<AdminReminderScope, string> = {
   both:
     'سلام ونعمة يا بطل ✨ مفتقدين وجودك معنا في «تحدي طريق المزود»! لسه قدامك فرصة تسجّل مهامك اليومية والأسبوعية وتكمل رحلتك للمزود بفرح 💛🌟',
 };
+
+const PARTIAL_DEFAULT_TITLES: Record<AdminReminderScope, string> = {
+  daily: 'عاش يا بطل! كمّل باقي مهام اليوم ✨',
+  weekly: 'عاش يا بطل! كمّل باقي مهام الأسبوع ⛪',
+  both: 'عاش يا بطل! كمّل باقي مهامك في طريق المزود ✨',
+};
+
+const PARTIAL_DEFAULT_MESSAGES: Record<AdminReminderScope, string> = {
+  daily:
+    'سلام ونعمة يا بطل ✨ عاش على المهام اللي سجّلتها النهارده في «تحدي طريق المزود»! باقيلك مهام بسيطة وتكمّل يومك بالكامل — شد حيلك قبل نهاية اليوم 💛',
+  weekly:
+    'سلام ونعمة يا بطل ⛪ فخورين بالمهام اللي أنجزتها هذا الأسبوع في «تحدي طريق المزود»! باقيلك مهام بسيطة وتكمّل أسبوعك بالكامل — ربنا معاك 💛',
+  both:
+    'سلام ونعمة يا بطل ✨ فخورين بمجهودك في «تحدي طريق المزود»! باقيلك مهام بسيطة وتكمّل يومك وأسبوعك بالكامل — كل خطوة تقربك للمزود 💛',
+};
+
+const NEVER_PARTICIPATED_TITLE = 'وحشتنا جداً في طريق المزود 💛';
+const NEVER_PARTICIPATED_MESSAGE =
+  'سلام ونعمة يا بطل ✨ وحشتنا جداً في «تحدي طريق المزود»! لاحظنا إنك اشتركت معنا ولسه ما بدأتش تسجّل مهامك — ابدأ النهارده ولو بمهمة واحدة بسيطة وربنا يبارك جهادك ويفرح قلبك 💛⛪';
+
+function getDefaultCopyForFilter(
+  targetScope: AdminReminderScope,
+  mode: MissingFilterMode
+): { title: string; message: string } {
+  if (mode === 'partial_missing') {
+    return {
+      title: PARTIAL_DEFAULT_TITLES[targetScope],
+      message: PARTIAL_DEFAULT_MESSAGES[targetScope],
+    };
+  }
+  if (mode === 'never_participated') {
+    return {
+      title: NEVER_PARTICIPATED_TITLE,
+      message: NEVER_PARTICIPATED_MESSAGE,
+    };
+  }
+  return {
+    title: DEFAULT_TITLES[targetScope],
+    message: DEFAULT_MESSAGES[targetScope],
+  };
+}
 
 const QUICK_PRESETS: Array<{ label: string; title: string; message: string }> = [
   {
@@ -112,9 +154,9 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
   onClose,
 }) => {
   const [scope, setScope] = useState<AdminReminderScope>('daily');
-  const [filterMode, setFilterMode] = useState<MissingFilterMode>('any_missing');
-  const [title, setTitle] = useState<string>(DEFAULT_TITLES.daily);
-  const [message, setMessage] = useState<string>(DEFAULT_MESSAGES.daily);
+  const [filterMode, setFilterMode] = useState<MissingFilterMode>('partial_missing');
+  const [title, setTitle] = useState<string>(PARTIAL_DEFAULT_TITLES.daily);
+  const [message, setMessage] = useState<string>(PARTIAL_DEFAULT_MESSAGES.daily);
   const [hasCustomMessage, setHasCustomMessage] = useState(false);
   const [includeMissingTasks, setIncludeMissingTasks] = useState(false);
   const [missingPresetActive, setMissingPresetActive] = useState(false);
@@ -134,6 +176,8 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
   const [waStatuses, setWaStatuses] = useState<Record<string, WhatsAppItemStatus>>({});
 
   const today = useMemo(() => todayFastDate(), []);
+  const isTrialNow = useMemo(() => FastCalendar.isTrialMode(today), [today]);
+  const currentWeek = useMemo(() => FastCalendar.weekIndexForDate(today), [today]);
   const dailyPeriodKey = useMemo(() => FastCalendar.periodKeyForTask('daily', today), [today]);
   const weeklyPeriodKey = useMemo(() => FastCalendar.periodKeyForTask('weekly', today), [today]);
 
@@ -152,19 +196,32 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
   const activeWeeklyTasks = useMemo(
     () =>
       allTasks
-        .filter((t) => t.isActive && t.frequency === 'weekly')
+        .filter(
+          (t) =>
+            t.isActive &&
+            t.frequency === 'weekly' &&
+            !(
+              !isTrialNow &&
+              currentWeek === 1 &&
+              (t.id === 'task_kiahk_tasbeha' || t.title.includes('كيهك'))
+            )
+        )
         .sort((a, b) => a.sortOrder - b.sortOrder),
-    [allTasks]
+    [allTasks, isTrialNow, currentWeek]
   );
 
   const youthMissingMap = useMemo<MissingYouthInfo[]>(() => {
     const dailySubmittedByUser = new Map<string, Set<string>>();
     const weeklySubmittedByUser = new Map<string, Set<string>>();
+    const everSubmittedUserIds = new Set<string>();
     const activeDailyIds = new Set(activeDailyTasks.map((t) => t.id));
     const activeWeeklyIds = new Set(activeWeeklyTasks.map((t) => t.id));
 
     allSubmissions.forEach((s) => {
       if (s.status === 'rejected' || (s.periodKey || '').startsWith('BONUS_')) return;
+      if (isTrialNow || FastCalendar.isOfficialSubmission(s)) {
+        everSubmittedUserIds.add(s.userId);
+      }
       if (activeDailyIds.has(s.taskId) && s.periodKey === dailyPeriodKey) {
         const set = dailySubmittedByUser.get(s.userId) ?? new Set<string>();
         set.add(s.taskId);
@@ -186,9 +243,11 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
         const missingWeeklyTitles = activeWeeklyTasks
           .filter((t) => !doneWeeklySet.has(t.id))
           .map((t) => t.title);
+        const hasEverParticipated = everSubmittedUserIds.has(user.id) || user.bonusPoints > 0;
         return {
           user,
           normalizedPhone: normalizeWhatsAppPhone(user.phone),
+          hasEverParticipated,
           missingDailyCount: missingDailyTitles.length,
           totalDailyCount: activeDailyTasks.length,
           missingDailyTitles,
@@ -198,27 +257,38 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
         };
       })
       .sort((a, b) => a.user.fullName.localeCompare(b.user.fullName, 'ar'));
-  }, [allUsers, activeDailyTasks, activeWeeklyTasks, allSubmissions, dailyPeriodKey, weeklyPeriodKey]);
+  }, [allUsers, activeDailyTasks, activeWeeklyTasks, allSubmissions, dailyPeriodKey, weeklyPeriodKey, isTrialNow]);
 
   const computeTargetsForScope = (
     targetScope: AdminReminderScope,
     mode: MissingFilterMode
   ): MissingYouthInfo[] => {
     return youthMissingMap.filter((info) => {
-      const dailyMissed =
-        info.totalDailyCount > 0 &&
-        (mode === 'zero_sent'
-          ? info.missingDailyCount === info.totalDailyCount
-          : info.missingDailyCount > 0);
-      const weeklyMissed =
-        info.totalWeeklyCount > 0 &&
-        (mode === 'zero_sent'
-          ? info.missingWeeklyCount === info.totalWeeklyCount
-          : info.missingWeeklyCount > 0);
+      const total =
+        targetScope === 'daily'
+          ? info.totalDailyCount
+          : targetScope === 'weekly'
+            ? info.totalWeeklyCount
+            : info.totalDailyCount + info.totalWeeklyCount;
+      const missing =
+        targetScope === 'daily'
+          ? info.missingDailyCount
+          : targetScope === 'weekly'
+            ? info.missingWeeklyCount
+            : info.missingDailyCount + info.missingWeeklyCount;
+      if (total <= 0) return false;
+      const done = total - missing;
 
-      if (targetScope === 'daily') return dailyMissed;
-      if (targetScope === 'weekly') return weeklyMissed;
-      return dailyMissed || weeklyMissed;
+      if (mode === 'partial_missing') {
+        // Only youth who sent >= 1 task in this scope AND still have remaining tasks
+        return done > 0 && missing > 0;
+      }
+      if (mode === 'zero_sent') {
+        // Active participants who sent 0 in this scope (excludes never-participated users)
+        return done === 0 && info.hasEverParticipated;
+      }
+      // Registered users who have never sent any task since the challenge started
+      return done === 0 && !info.hasEverParticipated;
     });
   };
 
@@ -233,6 +303,19 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
   const bothTargets = useMemo(
     () => computeTargetsForScope('both', filterMode),
     [youthMissingMap, filterMode]
+  );
+
+  const partialCountForScope = useMemo(
+    () => computeTargetsForScope(scope, 'partial_missing').length,
+    [youthMissingMap, scope]
+  );
+  const zeroSentCountForScope = useMemo(
+    () => computeTargetsForScope(scope, 'zero_sent').length,
+    [youthMissingMap, scope]
+  );
+  const neverParticipatedCountForScope = useMemo(
+    () => computeTargetsForScope(scope, 'never_participated').length,
+    [youthMissingMap, scope]
   );
 
   const activeTargets =
@@ -253,8 +336,18 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
       setTitle(MISSING_BY_NAME_TITLES[nextScope]);
       setMessage(MISSING_BY_NAME_MESSAGES[nextScope]);
     } else if (!hasCustomMessage) {
-      setTitle(DEFAULT_TITLES[nextScope]);
-      setMessage(DEFAULT_MESSAGES[nextScope]);
+      const defaults = getDefaultCopyForFilter(nextScope, filterMode);
+      setTitle(defaults.title);
+      setMessage(defaults.message);
+    }
+  };
+
+  const handleFilterModeChange = (nextMode: MissingFilterMode) => {
+    setFilterMode(nextMode);
+    if (!hasCustomMessage && !missingPresetActive) {
+      const defaults = getDefaultCopyForFilter(scope, nextMode);
+      setTitle(defaults.title);
+      setMessage(defaults.message);
     }
   };
 
@@ -354,24 +447,25 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
 
     return (
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-2 sm:p-3"
         onClick={onClose}
       >
         <div
-          className="max-h-[90dvh] w-full max-w-[490px] overflow-y-auto rounded-[24px] border border-gold-warm/50 bg-white p-5 shadow-2xl"
+          className="flex h-[92dvh] max-h-[92dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-[22px] border border-gold-warm/50 bg-white p-3.5 shadow-2xl"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="flex items-start justify-between gap-2 border-b border-parchment-border pb-3">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-whatsapp text-white">
-                <MessageCircle className="h-5 w-5" />
+          {/* Compact Header */}
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-parchment-border pb-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-whatsapp text-white">
+                <MessageCircle className="h-4 w-4" />
               </div>
-              <div>
-                <h3 className="text-base font-bold text-midnight">
+              <div className="min-w-0">
+                <h3 className="truncate text-sm font-bold text-midnight">
                   إرسال التذكير عبر واتساب العادي
                 </h3>
-                <p className="text-[11px] text-ink-muted">
-                  يفتح رقمك الشخصي على واتساب العادي فقط (بدون واتساب بيزنس)
+                <p className="truncate text-[10px] text-ink-muted">
+                  واتساب العادي فقط (بدون واتساب بيزنس)
                 </p>
               </div>
             </div>
@@ -379,52 +473,42 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="إغلاق"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink-muted hover:bg-parchment-variant"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink-muted hover:bg-parchment-variant"
             >
-              <X className="h-5 w-5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
 
-          <div className="mt-3.5 space-y-3.5">
-            {/* Channel Confirmation Banner */}
-            {waSentToApp ? (
-              <div className="rounded-2xl border border-status-approved/35 bg-status-approvedBg p-3 text-xs text-status-approved">
-                <div className="flex items-center gap-1.5 font-bold">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span>تم إرسال التذكير داخل التطبيق إلى جميع ({waTotalAppSent}) شاب بنجاح!</span>
-                </div>
-                {waAppOnlyCount > 0 && (
-                  <p className="mt-1 text-[11px] font-medium text-ink-deep">
-                    • منهم {waAppOnlyCount} شاب بدون رقم مسجل — وصلهم التذكير على التطبيق فقط.
-                  </p>
-                )}
-              </div>
-            ) : (
-              <div className="rounded-2xl border border-whatsapp/35 bg-whatsapp/[0.08] p-3 text-xs text-midnight">
-                <div className="flex items-center gap-1.5 font-bold text-whatsapp">
-                  <MessageCircle className="h-4 w-4 shrink-0" />
-                  <span>وضع الإرسال عبر واتساب العادي فقط (بدون إشعار داخل التطبيق)</span>
-                </div>
-                {waAppOnlyCount > 0 && (
-                  <p className="mt-1 text-[11px] font-medium text-ink-muted">
-                    • يوجد {waAppOnlyCount} شاب بدون رقم هاتف مسجل لم يُدرجوا في قائمة واتساب.
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* Progress Bar */}
-            <div className="space-y-1.5 rounded-2xl border border-parchment-border bg-parchment/45 p-3">
-              <div className="flex items-center justify-between text-xs font-bold text-midnight">
-                <span>
-                  واتساب العادي: {sentCount} مرسل • {skippedCount}{' '}
-                  {waSentToApp ? 'بدون واتساب (تطبيق فقط)' : 'بدون واتساب'}
+          <div className="mt-2 flex min-h-0 flex-1 flex-col gap-2">
+            {/* Compact Combined Channel + Progress Strip */}
+            <div className="shrink-0 space-y-1.5 rounded-xl border border-parchment-border bg-parchment/45 px-2.5 py-2">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-bold">
+                <span
+                  className={`inline-flex items-center gap-1 ${
+                    waSentToApp ? 'text-status-approved' : 'text-whatsapp'
+                  }`}
+                >
+                  {waSentToApp ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span>
+                    {waSentToApp
+                      ? `أُرسل بالتطبيق (${waTotalAppSent})`
+                      : 'واتساب العادي فقط'}
+                    {waAppOnlyCount > 0 ? ` • ${waAppOnlyCount} بدون رقم` : ''}
+                  </span>
                 </span>
-                <span className="text-whatsapp">
-                  {doneCount}/{waQueueTargets.length}
+                <span className="text-midnight">
+                  مرسل: <strong className="text-whatsapp">{sentCount}</strong> • تخطي:{' '}
+                  <strong>{skippedCount}</strong>{' '}
+                  <span className="text-whatsapp">
+                    ({doneCount}/{waQueueTargets.length})
+                  </span>
                 </span>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-parchment-outline/50">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-parchment-outline/50">
                 <div
                   className="h-full rounded-full bg-whatsapp transition-all duration-300"
                   style={{ width: `${progressPct}%` }}
@@ -432,26 +516,26 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
               </div>
             </div>
 
-            {/* Active Next Recipient Card */}
+            {/* Compact Active Next Recipient Card */}
             {nextPending ? (
-              <div className="space-y-2.5 rounded-2xl border-2 border-whatsapp/45 bg-whatsapp/[0.06] p-3.5">
+              <div className="shrink-0 space-y-1.5 rounded-xl border border-whatsapp/50 bg-whatsapp/[0.06] p-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <span className="text-[10px] font-bold text-whatsapp">
-                      التالي في الإرسال ({doneCount + 1} من {waQueueTargets.length})
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="shrink-0 rounded-full bg-whatsapp/15 px-2 py-0.5 text-[10px] font-extrabold text-whatsapp">
+                      التالي {doneCount + 1}/{waQueueTargets.length}
                     </span>
-                    <p className="text-sm font-extrabold text-ink-deep">
+                    <p className="truncate text-xs font-extrabold text-ink-deep">
                       {nextPending.user.fullName}
                     </p>
-                    <p className="text-[11px] font-medium text-ink-muted" dir="ltr">
-                      {nextPending.user.phone}
-                    </p>
                   </div>
+                  <p className="shrink-0 text-[11px] font-semibold text-ink-muted" dir="ltr">
+                    {nextPending.user.phone}
+                  </p>
                 </div>
 
                 {waSnapshotIncludeMissing && (
-                  <div className="rounded-xl border border-gold-warm/45 bg-white px-2.5 py-2 text-[11px] text-ink-deep">
-                    <span className="font-bold text-midnight">المهام الناقصة بالاسم: </span>
+                  <p className="truncate rounded-lg border border-gold-warm/40 bg-white px-2 py-1 text-[10px] text-ink-deep">
+                    <span className="font-bold text-midnight">الناقص: </span>
                     <span className="text-ink-muted">
                       {(waSnapshotScope === 'daily'
                         ? nextPending.missingDailyTitles
@@ -460,68 +544,73 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
                           : [...nextPending.missingDailyTitles, ...nextPending.missingWeeklyTitles]
                       ).join(' • ') || 'لا توجد مهام ناقصة'}
                     </span>
-                  </div>
+                  </p>
                 )}
 
-                <button
-                  type="button"
-                  data-testid="whatsapp_queue_send_next_button"
-                  onClick={() => handleOpenNextWhatsApp(nextPending)}
-                  className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-whatsapp px-4 py-2.5 text-sm font-bold text-white shadow transition hover:opacity-95 active:scale-[0.99]"
-                >
-                  <MessageCircle className="h-4 w-4 shrink-0" />
-                  <span>فتح واتساب العادي وإرسال لـ {nextPending.user.fullName}</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="whatsapp_queue_send_next_button"
+                    onClick={() => handleOpenNextWhatsApp(nextPending)}
+                    className="flex min-h-[38px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-whatsapp px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:opacity-95 active:scale-[0.99]"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      واتساب وإرسال لـ {nextPending.user.fullName}
+                    </span>
+                  </button>
 
-                <button
-                  type="button"
-                  data-testid="whatsapp_queue_skip_no_wa_button"
-                  onClick={() => handleSkipNoWhatsApp(nextPending.user.id)}
-                  className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-parchment-outline bg-white px-3 py-2 text-xs font-bold text-ink-muted transition hover:bg-parchment/60"
-                >
-                  <SkipForward className="h-3.5 w-3.5" />
-                  <span>
-                    {waSentToApp
-                      ? 'ليس لديه واتساب — تخطي (مكتفي بتذكير التطبيق)'
-                      : 'ليس لديه واتساب — تخطي'}
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    data-testid="whatsapp_queue_skip_no_wa_button"
+                    onClick={() => handleSkipNoWhatsApp(nextPending.user.id)}
+                    title={
+                      waSentToApp
+                        ? 'ليس لديه واتساب — تخطي (مكتفي بتذكير التطبيق)'
+                        : 'ليس لديه واتساب — تخطي'
+                    }
+                    className="flex min-h-[38px] shrink-0 items-center justify-center gap-1 rounded-xl border border-parchment-outline bg-white px-2.5 py-1.5 text-[11px] font-bold text-ink-muted transition hover:bg-parchment/60"
+                  >
+                    <SkipForward className="h-3.5 w-3.5 shrink-0" />
+                    <span>تخطي</span>
+                  </button>
+                </div>
               </div>
             ) : (
-              <div className="flex flex-col items-center gap-1.5 rounded-2xl bg-status-approvedBg p-4 text-center text-status-approved">
-                <CheckCircle2 className="h-7 w-7" />
-                <p className="text-sm font-extrabold">تمت متابعة جميع الأرقام بنجاح! 🎉</p>
-                <p className="text-[11px] text-ink-muted">
-                  {waSentToApp
-                    ? `أُرسل لـ ${sentCount} عبر واتساب العادي، ووصل التذكير عبر التطبيق للجميع.`
-                    : `أُرسل لـ ${sentCount} عبر واتساب العادي (بدون إشعار داخل التطبيق).`}
+              <div className="flex shrink-0 items-center justify-center gap-2 rounded-xl bg-status-approvedBg px-3 py-2 text-center text-status-approved">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <p className="text-xs font-extrabold">
+                  تمت متابعة جميع الأرقام بنجاح ({sentCount} مرسل) 🎉
                 </p>
               </div>
             )}
 
-            {/* Full Recipient Queue Checklist */}
-            <div className="space-y-1.5">
-              <p className="text-xs font-bold text-midnight">
-                قائمة الأرقام ({waQueueTargets.length} شاب):
-              </p>
-              <div className="max-h-52 space-y-1 overflow-y-auto rounded-xl border border-parchment-border bg-parchment/25 p-2">
+            {/* Expanded Recipient Queue Checklist (takes all remaining vertical space) */}
+            <div className="flex min-h-0 flex-1 flex-col gap-1">
+              <div className="flex shrink-0 items-center justify-between text-[11px] font-bold text-midnight">
+                <span>قائمة الأرقام ({waQueueTargets.length} شاب):</span>
+                <span className="text-[10px] font-semibold text-ink-muted">
+                  المتبقي: {Math.max(waQueueTargets.length - doneCount, 0)}
+                </span>
+              </div>
+              <div className="min-h-0 flex-1 space-y-1 overflow-y-auto rounded-xl border border-parchment-border bg-parchment/25 p-1.5">
                 {waQueueTargets.map((item) => {
                   const st = waStatuses[item.user.id] ?? 'pending';
                   const isCurrent = nextPending?.user.id === item.user.id;
                   return (
                     <div
                       key={item.user.id}
-                      className={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 ${
+                      className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 ${
                         isCurrent
-                          ? 'border border-whatsapp/40 bg-white shadow-2xs'
-                          : 'bg-white/80'
+                          ? 'border border-whatsapp/45 bg-white shadow-2xs'
+                          : 'bg-white/85'
                       }`}
                     >
-                      <div className="min-w-0 flex-1">
+                      <div className="flex min-w-0 flex-1 items-baseline gap-2">
                         <p className="truncate text-xs font-bold text-ink-deep">
                           {item.user.fullName}
                         </p>
-                        <p className="text-[10px] text-ink-muted" dir="ltr">
+                        <p className="shrink-0 text-[10px] text-ink-muted" dir="ltr">
                           {item.user.phone}
                         </p>
                       </div>
@@ -540,9 +629,9 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
                       <button
                         type="button"
                         onClick={() => handleOpenNextWhatsApp(item)}
-                        className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg bg-whatsapp/15 px-2.5 py-1 text-[11px] font-bold text-whatsapp hover:bg-whatsapp/25"
+                        className="inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg bg-whatsapp/15 px-2.5 py-1 text-[11px] font-bold text-whatsapp hover:bg-whatsapp/25"
                       >
-                        <MessageCircle className="h-3.5 w-3.5" />
+                        <MessageCircle className="h-3 w-3" />
                         <span>{st === 'sent' ? 'إعادة' : 'واتساب'}</span>
                       </button>
                     </div>
@@ -554,7 +643,7 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="flex h-11 w-full items-center justify-center rounded-2xl bg-midnight text-xs font-bold text-white transition hover:bg-midnight-dark"
+              className="flex h-9 w-full shrink-0 items-center justify-center rounded-xl bg-midnight text-xs font-bold text-white transition hover:bg-midnight-dark"
             >
               إنهاء وإغلاق
             </button>
@@ -644,30 +733,48 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
             </div>
           </div>
 
-          {/* Sub-filter: Incomplete vs Zero sent */}
-          <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-parchment p-1">
-            <button
-              type="button"
-              onClick={() => setFilterMode('any_missing')}
-              className={`h-8 rounded-lg text-[11px] font-bold transition ${
-                filterMode === 'any_missing'
-                  ? 'bg-white text-midnight shadow-2xs'
-                  : 'text-ink-muted hover:text-midnight'
-              }`}
-            >
-              من لديه مهام ناقصة
-            </button>
-            <button
-              type="button"
-              onClick={() => setFilterMode('zero_sent')}
-              className={`h-8 rounded-lg text-[11px] font-bold transition ${
-                filterMode === 'zero_sent'
-                  ? 'bg-white text-midnight shadow-2xs'
-                  : 'text-ink-muted hover:text-midnight'
-              }`}
-            >
-              لم يرسل أي مهمة بعد
-            </button>
+          {/* Sub-filter: 3 Mutually Exclusive Outreach Buckets */}
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-parchment p-1">
+              {(
+                [
+                  ['partial_missing', 'بدأ وتبقّى له', partialCountForScope],
+                  ['zero_sent', 'لم يرسل بعد', zeroSentCountForScope],
+                  ['never_participated', 'لم يشارك نهائياً', neverParticipatedCountForScope],
+                ] as Array<[MissingFilterMode, string, number]>
+              ).map(([mode, label, count]) => {
+                const selected = filterMode === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    data-testid={`reminder_filter_${mode}`}
+                    onClick={() => handleFilterModeChange(mode)}
+                    className={`flex flex-col items-center justify-center rounded-lg px-1.5 py-1.5 text-center transition ${
+                      selected
+                        ? 'bg-white text-midnight shadow-2xs'
+                        : 'text-ink-muted hover:text-midnight'
+                    }`}
+                  >
+                    <span className="text-[10.5px] font-bold leading-tight">{label}</span>
+                    <span
+                      className={`mt-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+                        selected ? 'bg-midnight text-gold-bright' : 'bg-white/70 text-ink-muted'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="px-1 text-[10px] leading-relaxed text-ink-muted">
+              {filterMode === 'partial_missing'
+                ? 'فقط من أرسل بعض المهام وتبقّت عليه مهام أخرى (مستبعد من لم يرسل بعد ومن لم يشارك نهائياً).'
+                : filterMode === 'zero_sent'
+                  ? 'فقط المتفاعلون سابقاً الذين لم يرسلوا أي مهمة في هذه الفترة بعد (مستبعد من لم يشارك نهائياً).'
+                  : 'فقط المسجلون الذين لم يرسلوا أي مهمة نهائياً منذ بداية التحدي (للافتقاد الخاص).'}
+            </p>
           </div>
 
           {/* Step 2: Encouraging Presets + Editable Message */}

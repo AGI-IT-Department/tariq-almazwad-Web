@@ -10,12 +10,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -87,12 +91,13 @@ import com.example.ui.theme.MidnightTealDark
 import com.example.ui.theme.WarmGold
 import com.example.ui.theme.WhatsAppGreen
 
-private enum class MissingFilterMode { ANY_MISSING, ZERO_SENT }
+private enum class MissingFilterMode { PARTIAL_MISSING, ZERO_SENT, NEVER_PARTICIPATED }
 private enum class WhatsAppItemStatus { PENDING, SENT, NO_WHATSAPP }
 
 private data class MissingYouthInfo(
     val user: YouthUser,
     val normalizedPhone: String?,
+    val hasEverParticipated: Boolean,
     val missingDailyCount: Int,
     val totalDailyCount: Int,
     val missingDailyTitles: List<String>,
@@ -121,6 +126,37 @@ private val DEFAULT_REMINDER_MESSAGES = mapOf(
     AdminReminderScope.BOTH to
         "سلام ونعمة يا بطل ✨ مفتقدين وجودك معنا في «تحدي طريق المزود»! لسه قدامك فرصة تسجّل مهامك اليومية والأسبوعية وتكمل رحلتك للمزود بفرح 💛🌟"
 )
+
+private val PARTIAL_REMINDER_TITLES = mapOf(
+    AdminReminderScope.DAILY to "عاش يا بطل! كمّل باقي مهام اليوم ✨",
+    AdminReminderScope.WEEKLY to "عاش يا بطل! كمّل باقي مهام الأسبوع ⛪",
+    AdminReminderScope.BOTH to "عاش يا بطل! كمّل باقي مهامك في طريق المزود ✨"
+)
+
+private val PARTIAL_REMINDER_MESSAGES = mapOf(
+    AdminReminderScope.DAILY to
+        "سلام ونعمة يا بطل ✨ عاش على المهام اللي سجّلتها النهارده في «تحدي طريق المزود»! باقيلك مهام بسيطة وتكمّل يومك بالكامل — شد حيلك قبل نهاية اليوم 💛",
+    AdminReminderScope.WEEKLY to
+        "سلام ونعمة يا بطل ⛪ فخورين بالمهام اللي أنجزتها هذا الأسبوع في «تحدي طريق المزود»! باقيلك مهام بسيطة وتكمّل أسبوعك بالكامل — ربنا معاك 💛",
+    AdminReminderScope.BOTH to
+        "سلام ونعمة يا بطل ✨ فخورين بمجهودك في «تحدي طريق المزود»! باقيلك مهام بسيطة وتكمّل يومك وأسبوعك بالكامل — كل خطوة تقربك للمزود 💛"
+)
+
+private const val NEVER_PARTICIPATED_TITLE = "وحشتنا جداً في طريق المزود 💛"
+private const val NEVER_PARTICIPATED_MESSAGE =
+    "سلام ونعمة يا بطل ✨ وحشتنا جداً في «تحدي طريق المزود»! لاحظنا إنك اشتركت معنا ولسه ما بدأتش تسجّل مهامك — ابدأ النهارده ولو بمهمة واحدة بسيطة وربنا يبارك جهادك ويفرح قلبك 💛⛪"
+
+private fun defaultReminderCopy(
+    scope: AdminReminderScope,
+    mode: MissingFilterMode
+): Pair<String, String> = when (mode) {
+    MissingFilterMode.PARTIAL_MISSING ->
+        PARTIAL_REMINDER_TITLES[scope].orEmpty() to PARTIAL_REMINDER_MESSAGES[scope].orEmpty()
+    MissingFilterMode.ZERO_SENT ->
+        DEFAULT_REMINDER_TITLES[scope].orEmpty() to DEFAULT_REMINDER_MESSAGES[scope].orEmpty()
+    MissingFilterMode.NEVER_PARTICIPATED ->
+        NEVER_PARTICIPATED_TITLE to NEVER_PARTICIPATED_MESSAGE
+}
 
 private val REMINDER_PRESETS = listOf(
     ReminderPreset(
@@ -176,9 +212,9 @@ fun AdminReminderDialog(
     val accentTextColor = if (isDark) BrightGold else MidnightTeal
 
     var scope by remember { mutableStateOf(AdminReminderScope.DAILY) }
-    var filterMode by remember { mutableStateOf(MissingFilterMode.ANY_MISSING) }
-    var title by remember { mutableStateOf(DEFAULT_REMINDER_TITLES[AdminReminderScope.DAILY].orEmpty()) }
-    var message by remember { mutableStateOf(DEFAULT_REMINDER_MESSAGES[AdminReminderScope.DAILY].orEmpty()) }
+    var filterMode by remember { mutableStateOf(MissingFilterMode.PARTIAL_MISSING) }
+    var title by remember { mutableStateOf(PARTIAL_REMINDER_TITLES[AdminReminderScope.DAILY].orEmpty()) }
+    var message by remember { mutableStateOf(PARTIAL_REMINDER_MESSAGES[AdminReminderScope.DAILY].orEmpty()) }
     var hasCustomMessage by remember { mutableStateOf(false) }
     var includeMissingTasks by remember { mutableStateOf(false) }
     var missingPresetActive by remember { mutableStateOf(false) }
@@ -198,6 +234,8 @@ fun AdminReminderDialog(
     var waStatuses by remember { mutableStateOf<Map<String, WhatsAppItemStatus>>(emptyMap()) }
 
     val today = remember { FastDate.today() }
+    val isTrialNow = remember(today) { FastCalendar.isTrialMode(today) }
+    val currentWeek = remember(today) { FastCalendar.weekIndexForDate(today) }
     val dailyPeriodKey = remember(today) { FastCalendar.periodKeyForTask(TaskFrequency.DAILY, today) }
     val weeklyPeriodKey = remember(today) { FastCalendar.periodKeyForTask(TaskFrequency.WEEKLY, today) }
 
@@ -210,9 +248,13 @@ fun AdminReminderDialog(
             }
             .sortedBy { it.sortOrder }
     }
-    val activeWeeklyTasks = remember(allTasks) {
+    val activeWeeklyTasks = remember(allTasks, isTrialNow, currentWeek) {
         allTasks
-            .filter { it.isActive && TaskFrequency.fromKey(it.frequency) == TaskFrequency.WEEKLY }
+            .filter {
+                it.isActive &&
+                    TaskFrequency.fromKey(it.frequency) == TaskFrequency.WEEKLY &&
+                    !(!isTrialNow && currentWeek == 1 && (it.id == "task_kiahk_tasbeha" || it.title.contains("كيهك")))
+            }
             .sortedBy { it.sortOrder }
     }
 
@@ -222,15 +264,20 @@ fun AdminReminderDialog(
         activeWeeklyTasks,
         allSubmissions,
         dailyPeriodKey,
-        weeklyPeriodKey
+        weeklyPeriodKey,
+        isTrialNow
     ) {
         val dailyDoneByUser = HashMap<String, HashSet<String>>()
         val weeklyDoneByUser = HashMap<String, HashSet<String>>()
+        val everSubmittedUsers = HashSet<String>()
         val dailyIds = activeDailyTasks.mapTo(HashSet()) { it.id }
         val weeklyIds = activeWeeklyTasks.mapTo(HashSet()) { it.id }
 
         allSubmissions.forEach { s ->
             if (s.status == SubmissionStatus.REJECTED.key || s.periodKey.startsWith("BONUS_")) return@forEach
+            if (isTrialNow || FastCalendar.isOfficialSubmission(s)) {
+                everSubmittedUsers.add(s.userId)
+            }
             if (s.taskId in dailyIds && s.periodKey == dailyPeriodKey) {
                 dailyDoneByUser.getOrPut(s.userId) { HashSet() }.add(s.taskId)
             } else if (s.taskId in weeklyIds && s.periodKey == weeklyPeriodKey) {
@@ -243,9 +290,11 @@ fun AdminReminderDialog(
             val doneWeeklySet = weeklyDoneByUser[user.id].orEmpty()
             val missingDailyTitles = activeDailyTasks.filter { it.id !in doneDailySet }.map { it.title }
             val missingWeeklyTitles = activeWeeklyTasks.filter { it.id !in doneWeeklySet }.map { it.title }
+            val hasEverParticipated = user.id in everSubmittedUsers || user.bonusPoints > 0
             MissingYouthInfo(
                 user = user,
                 normalizedPhone = normalizeWhatsAppPhone(user.phone),
+                hasEverParticipated = hasEverParticipated,
                 missingDailyCount = missingDailyTitles.size,
                 totalDailyCount = activeDailyTasks.size,
                 missingDailyTitles = missingDailyTitles,
@@ -258,18 +307,22 @@ fun AdminReminderDialog(
 
     fun targetsFor(targetScope: AdminReminderScope, mode: MissingFilterMode): List<MissingYouthInfo> {
         return youthMissingList.filter { info ->
-            val dailyMissed = info.totalDailyCount > 0 && when (mode) {
-                MissingFilterMode.ZERO_SENT -> info.missingDailyCount == info.totalDailyCount
-                MissingFilterMode.ANY_MISSING -> info.missingDailyCount > 0
+            val total = when (targetScope) {
+                AdminReminderScope.DAILY -> info.totalDailyCount
+                AdminReminderScope.WEEKLY -> info.totalWeeklyCount
+                AdminReminderScope.BOTH -> info.totalDailyCount + info.totalWeeklyCount
             }
-            val weeklyMissed = info.totalWeeklyCount > 0 && when (mode) {
-                MissingFilterMode.ZERO_SENT -> info.missingWeeklyCount == info.totalWeeklyCount
-                MissingFilterMode.ANY_MISSING -> info.missingWeeklyCount > 0
+            val missing = when (targetScope) {
+                AdminReminderScope.DAILY -> info.missingDailyCount
+                AdminReminderScope.WEEKLY -> info.missingWeeklyCount
+                AdminReminderScope.BOTH -> info.missingDailyCount + info.missingWeeklyCount
             }
-            when (targetScope) {
-                AdminReminderScope.DAILY -> dailyMissed
-                AdminReminderScope.WEEKLY -> weeklyMissed
-                AdminReminderScope.BOTH -> dailyMissed || weeklyMissed
+            if (total <= 0) return@filter false
+            val done = total - missing
+            when (mode) {
+                MissingFilterMode.PARTIAL_MISSING -> done > 0 && missing > 0
+                MissingFilterMode.ZERO_SENT -> done == 0 && info.hasEverParticipated
+                MissingFilterMode.NEVER_PARTICIPATED -> done == 0 && !info.hasEverParticipated
             }
         }
     }
@@ -277,6 +330,16 @@ fun AdminReminderDialog(
     val dailyTargets = remember(youthMissingList, filterMode) { targetsFor(AdminReminderScope.DAILY, filterMode) }
     val weeklyTargets = remember(youthMissingList, filterMode) { targetsFor(AdminReminderScope.WEEKLY, filterMode) }
     val bothTargets = remember(youthMissingList, filterMode) { targetsFor(AdminReminderScope.BOTH, filterMode) }
+
+    val partialCountForScope = remember(youthMissingList, scope) {
+        targetsFor(scope, MissingFilterMode.PARTIAL_MISSING).size
+    }
+    val zeroSentCountForScope = remember(youthMissingList, scope) {
+        targetsFor(scope, MissingFilterMode.ZERO_SENT).size
+    }
+    val neverParticipatedCountForScope = remember(youthMissingList, scope) {
+        targetsFor(scope, MissingFilterMode.NEVER_PARTICIPATED).size
+    }
 
     val activeTargets = when (scope) {
         AdminReminderScope.DAILY -> dailyTargets
@@ -341,20 +404,21 @@ fun AdminReminderDialog(
             }
 
             Card(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, WarmGold.copy(alpha = 0.55f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 20.dp)
+                    .fillMaxHeight(0.92f)
+                    .padding(horizontal = 10.dp, vertical = 10.dp)
             ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .fillMaxSize()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    // Compact Header
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -362,155 +426,108 @@ fun AdminReminderDialog(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             Surface(
                                 color = WhatsAppGreen,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.size(40.dp)
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.size(32.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Filled.Chat,
                                         contentDescription = null,
                                         tint = Color.White,
-                                        modifier = Modifier.size(21.dp)
+                                        modifier = Modifier.size(17.dp)
                                     )
                                 }
                             }
                             Column {
                                 Text(
                                     text = "إرسال التذكير عبر واتساب العادي",
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "يفتح رقمك الشخصي على واتساب العادي فقط (بدون بيزنس)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = "واتساب العادي فقط (بدون بيزنس)",
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
                                 )
                             }
                         }
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Filled.Close, contentDescription = "إغلاق")
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "إغلاق",
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 
-                    if (waSentToApp) {
-                        Surface(
-                            color = ApprovedEmeraldBg,
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, ApprovedEmerald.copy(alpha = 0.35f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.CheckCircle,
-                                        contentDescription = null,
-                                        tint = ApprovedEmerald,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "تم إرسال التذكير داخل التطبيق لـ ($waTotalAppSent) شاب بنجاح!",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = ApprovedEmerald
-                                    )
-                                }
-                                if (waAppOnlyCount > 0) {
-                                    Text(
-                                        text = "• منهم $waAppOnlyCount شاب بدون رقم مسجل — وصلهم التذكير على التطبيق فقط.",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MidnightTealDark
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        Surface(
-                            color = WhatsAppGreen.copy(alpha = if (isDark) 0.14f else 0.08f),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, WhatsAppGreen.copy(alpha = 0.35f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Chat,
-                                        contentDescription = null,
-                                        tint = WhatsAppGreen,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "وضع الإرسال عبر واتساب العادي فقط (بدون إشعار داخل التطبيق)",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = WhatsAppGreen
-                                    )
-                                }
-                                if (waAppOnlyCount > 0) {
-                                    Text(
-                                        text = "• يوجد $waAppOnlyCount شاب بدون رقم مسجل لم يُدرجوا في قائمة واتساب.",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-
+                    // Compact Combined Channel + Progress Strip
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = if (waSentToApp) Icons.Filled.CheckCircle else Icons.Filled.Chat,
+                                        contentDescription = null,
+                                        tint = if (waSentToApp) ApprovedEmerald else WhatsAppGreen,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append(
+                                                if (waSentToApp) "أُرسل بالتطبيق ($waTotalAppSent)"
+                                                else "واتساب العادي فقط"
+                                            )
+                                            if (waAppOnlyCount > 0) append(" • $waAppOnlyCount بدون رقم")
+                                        },
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (waSentToApp) ApprovedEmerald else WhatsAppGreen,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 Text(
-                                    text = if (waSentToApp) {
-                                        "مرسل: $sentCount • بدون واتساب (تطبيق فقط): $skippedCount"
-                                    } else {
-                                        "مرسل: $sentCount • بدون واتساب: $skippedCount"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = accentTextColor
-                                )
-                                Text(
-                                    text = "$doneCount / ${activeWaQueue.size}",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = "مرسل: $sentCount • تخطي: $skippedCount ($doneCount/${activeWaQueue.size})",
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = WhatsAppGreen
+                                    color = accentTextColor,
+                                    maxLines = 1
                                 )
                             }
                             LinearProgressIndicator(
                                 progress = { progress },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(6.dp)
+                                    .height(5.dp)
                                     .clip(RoundedCornerShape(50)),
                                 color = WhatsAppGreen,
                                 trackColor = MaterialTheme.colorScheme.outlineVariant,
@@ -519,34 +536,57 @@ fun AdminReminderDialog(
                         }
                     }
 
+                    // Compact Active Next Recipient Card
                     if (nextPending != null) {
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(12.dp),
                             color = WhatsAppGreen.copy(alpha = if (isDark) 0.14f else 0.08f),
-                            border = BorderStroke(1.5.dp, WhatsAppGreen.copy(alpha = 0.55f)),
+                            border = BorderStroke(1.dp, WhatsAppGreen.copy(alpha = 0.55f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text(
-                                    text = "التالي في الإرسال (${doneCount + 1} من ${activeWaQueue.size})",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = WhatsAppGreen
-                                )
-                                Text(
-                                    text = nextPending.user.fullName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = nextPending.user.phone,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Surface(
+                                            color = WhatsAppGreen.copy(alpha = 0.16f),
+                                            shape = RoundedCornerShape(50)
+                                        ) {
+                                            Text(
+                                                text = "التالي ${doneCount + 1}/${activeWaQueue.size}",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = WhatsAppGreen,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = nextPending.user.fullName,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = nextPending.user.phone,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
 
                                 if (waSnapshotIncludeMissing) {
                                     val missingList = when (waSnapshotScope) {
@@ -556,166 +596,187 @@ fun AdminReminderDialog(
                                     }
                                     Surface(
                                         color = MaterialTheme.colorScheme.surface,
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(0.8.dp, WarmGold.copy(alpha = 0.5f)),
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(0.7.dp, WarmGold.copy(alpha = 0.45f)),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
-                                            text = "المهام الناقصة: ${missingList.joinToString(" • ").ifBlank { "لا توجد مهام ناقصة" }}",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            text = "الناقص: ${missingList.joinToString(" • ").ifBlank { "لا توجد مهام ناقصة" }}",
+                                            fontSize = 10.sp,
                                             color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                         )
                                     }
                                 }
 
-                                Button(
-                                    onClick = {
-                                        openWhatsAppChat(
-                                            context = context,
-                                            rawPhone = nextPending.user.phone,
-                                            message = personalizedWhatsAppText(
-                                                info = nextPending,
-                                                bodyText = waSnapshotMessage,
-                                                targetScope = waSnapshotScope,
-                                                withMissingTasks = waSnapshotIncludeMissing
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            openWhatsAppChat(
+                                                context = context,
+                                                rawPhone = nextPending.user.phone,
+                                                message = personalizedWhatsAppText(
+                                                    info = nextPending,
+                                                    bodyText = waSnapshotMessage,
+                                                    targetScope = waSnapshotScope,
+                                                    withMissingTasks = waSnapshotIncludeMissing
+                                                )
                                             )
-                                        )
-                                        waStatuses = waStatuses + (nextPending.user.id to WhatsAppItemStatus.SENT)
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = WhatsAppGreen),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("whatsapp_queue_send_next_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Chat,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "فتح واتساب العادي وإرسال لـ ${nextPending.user.fullName}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-
-                                OutlinedButton(
-                                    onClick = {
-                                        waStatuses = waStatuses + (nextPending.user.id to WhatsAppItemStatus.NO_WHATSAPP)
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(42.dp)
-                                        .testTag("whatsapp_queue_skip_no_wa_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.SkipNext,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = if (waSentToApp) {
-                                            "ليس لديه واتساب — تخطي (مكتفي بالتطبيق)"
-                                        } else {
-                                            "ليس لديه واتساب — تخطي"
+                                            waStatuses = waStatuses + (nextPending.user.id to WhatsAppItemStatus.SENT)
                                         },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                        colors = ButtonDefaults.buttonColors(containerColor = WhatsAppGreen),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(38.dp)
+                                            .testTag("whatsapp_queue_send_next_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Chat,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = "واتساب لـ ${nextPending.user.fullName}",
+                                            fontSize = 11.sp,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            waStatuses = waStatuses + (nextPending.user.id to WhatsAppItemStatus.NO_WHATSAPP)
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .height(38.dp)
+                                            .testTag("whatsapp_queue_skip_no_wa_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.SkipNext,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(
+                                            text = "تخطي",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                             }
                         }
                     } else {
                         Surface(
                             color = ApprovedEmeraldBg,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(14.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.CheckCircle,
                                     contentDescription = null,
                                     tint = ApprovedEmerald,
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "تمت متابعة جميع الأرقام بنجاح! 🎉",
-                                    style = MaterialTheme.typography.titleSmall,
+                                    text = "تمت متابعة جميع الأرقام بنجاح ($sentCount مرسل) 🎉",
+                                    style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = ApprovedEmerald
-                                )
-                                Text(
-                                    text = if (waSentToApp) {
-                                        "أُرسل لـ $sentCount عبر واتساب العادي، ووصل التذكير بالتطبيق للجميع."
-                                    } else {
-                                        "أُرسل لـ $sentCount عبر واتساب العادي (بدون إشعار داخل التطبيق)."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MidnightTealDark,
-                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
                     }
 
-                    Text(
-                        text = "قائمة الأرقام (${activeWaQueue.size} شاب):",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = accentTextColor
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "قائمة الأرقام (${activeWaQueue.size} شاب):",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = accentTextColor
+                        )
+                        Text(
+                            text = "المتبقي: ${(activeWaQueue.size - doneCount).coerceAtLeast(0)}",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        activeWaQueue.forEach { item ->
+                    // Expanded LazyColumn taking all remaining height
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f)),
+                        contentPadding = PaddingValues(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        items(activeWaQueue, key = { it.user.id }) { item ->
                             val st = waStatuses[item.user.id] ?: WhatsAppItemStatus.PENDING
                             val isCurrent = nextPending?.user?.id == item.user.id
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(
-                                    alpha = if (isCurrent) 0.55f else 0.30f
-                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surface,
                                 border = if (isCurrent) {
-                                    BorderStroke(1.dp, WhatsAppGreen.copy(alpha = 0.6f))
+                                    BorderStroke(1.dp, WhatsAppGreen.copy(alpha = 0.65f))
                                 } else {
-                                    null
+                                    BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                        .padding(horizontal = 9.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
                                         Text(
                                             text = item.user.fullName,
                                             style = MaterialTheme.typography.bodySmall,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
                                         Text(
                                             text = item.user.phone,
                                             fontSize = 10.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
                                         )
                                     }
 
@@ -729,11 +790,11 @@ fun AdminReminderDialog(
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = ApprovedEmerald,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
                                         }
                                         WhatsAppItemStatus.NO_WHATSAPP -> Surface(
-                                            color = MaterialTheme.colorScheme.surface,
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
                                             shape = RoundedCornerShape(50)
                                         ) {
                                             Text(
@@ -741,7 +802,7 @@ fun AdminReminderDialog(
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
                                         }
                                         WhatsAppItemStatus.PENDING -> Unit
@@ -749,9 +810,9 @@ fun AdminReminderDialog(
 
                                     Surface(
                                         color = WhatsAppGreen.copy(alpha = 0.16f),
-                                        shape = RoundedCornerShape(9.dp),
+                                        shape = RoundedCornerShape(8.dp),
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(9.dp))
+                                            .clip(RoundedCornerShape(8.dp))
                                             .clickable {
                                                 openWhatsAppChat(
                                                     context = context,
@@ -767,7 +828,7 @@ fun AdminReminderDialog(
                                             }
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                                         ) {
@@ -775,11 +836,11 @@ fun AdminReminderDialog(
                                                 imageVector = Icons.Filled.Chat,
                                                 contentDescription = "فتح واتساب العادي",
                                                 tint = WhatsAppGreen,
-                                                modifier = Modifier.size(14.dp)
+                                                modifier = Modifier.size(13.dp)
                                             )
                                             Text(
                                                 text = if (st == WhatsAppItemStatus.SENT) "إعادة" else "واتساب",
-                                                fontSize = 11.sp,
+                                                fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = WhatsAppGreen
                                             )
@@ -793,14 +854,15 @@ fun AdminReminderDialog(
                     Button(
                         onClick = onDismiss,
                         colors = ButtonDefaults.buttonColors(containerColor = MidnightTeal),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(vertical = 4.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(46.dp)
+                            .height(40.dp)
                     ) {
                         Text(
                             text = "إنهاء وإغلاق",
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.labelLarge,
                             color = Color.White,
                             fontWeight = FontWeight.Bold
                         )
@@ -932,8 +994,9 @@ fun AdminReminderDialog(
                                         title = MISSING_BY_NAME_TITLES[sc].orEmpty()
                                         message = MISSING_BY_NAME_MESSAGES[sc].orEmpty()
                                     } else if (!hasCustomMessage) {
-                                        title = DEFAULT_REMINDER_TITLES[sc].orEmpty()
-                                        message = DEFAULT_REMINDER_MESSAGES[sc].orEmpty()
+                                        val (defTitle, defMsg) = defaultReminderCopy(sc, filterMode)
+                                        title = defTitle
+                                        message = defMsg
                                     }
                                 }
                                 .testTag("admin_reminder_scope_${sc.key}")
@@ -967,38 +1030,81 @@ fun AdminReminderDialog(
                     }
                 }
 
-                // Sub-filter mode
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(
-                        MissingFilterMode.ANY_MISSING to "من لديه مهام ناقصة",
-                        MissingFilterMode.ZERO_SENT to "لم يرسل أي مهمة بعد"
-                    ).forEach { (mode, label) ->
-                        val selected = filterMode == mode
-                        Surface(
-                            color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                            shape = RoundedCornerShape(9.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(9.dp))
-                                .clickable { filterMode = mode }
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (selected) accentTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp)
-                            )
+                // Sub-filter mode: 3 mutually exclusive outreach buckets
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(
+                            Triple(MissingFilterMode.PARTIAL_MISSING, "بدأ وتبقّى له", partialCountForScope),
+                            Triple(MissingFilterMode.ZERO_SENT, "لم يرسل بعد", zeroSentCountForScope),
+                            Triple(MissingFilterMode.NEVER_PARTICIPATED, "لم يشارك نهائياً", neverParticipatedCountForScope)
+                        ).forEach { (mode, label, count) ->
+                            val selected = filterMode == mode
+                            Surface(
+                                color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                                shape = RoundedCornerShape(9.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable {
+                                        filterMode = mode
+                                        if (!hasCustomMessage && !missingPresetActive) {
+                                            val (defTitle, defMsg) = defaultReminderCopy(scope, mode)
+                                            title = defTitle
+                                            message = defMsg
+                                        }
+                                    }
+                                    .testTag("reminder_filter_${mode.name.lowercase()}")
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 3.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) accentTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Surface(
+                                        color = if (selected) MidnightTeal else MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                                        shape = RoundedCornerShape(50)
+                                    ) {
+                                        Text(
+                                            text = "$count",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (selected) BrightGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
+
+                    Text(
+                        text = when (filterMode) {
+                            MissingFilterMode.PARTIAL_MISSING ->
+                                "فقط من أرسل بعض المهام وتبقّت عليه مهام أخرى (مستبعد من لم يرسل بعد ومن لم يشارك نهائياً)."
+                            MissingFilterMode.ZERO_SENT ->
+                                "فقط المتفاعلون سابقاً الذين لم يرسلوا أي مهمة في هذه الفترة بعد (مستبعد من لم يشارك نهائياً)."
+                            MissingFilterMode.NEVER_PARTICIPATED ->
+                                "فقط المسجلون الذين لم يرسلوا أي مهمة نهائياً منذ بداية التحدي (للافتقاد الخاص)."
+                        },
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
 
                 // 2) Encouraging Message Presets + Inputs
