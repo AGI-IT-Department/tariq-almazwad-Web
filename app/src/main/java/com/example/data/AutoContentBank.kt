@@ -80,14 +80,27 @@ data class AutoQuizAttemptRecord(
     val bestPoints: Int = 0
 )
 
+data class QuizRetryApprovalInfo(
+    val approved: Boolean = false,
+    val used: Boolean = false,
+    val reason: String? = null
+)
+
 data class UserAutoQuizState(
     val submission: TaskSubmission?,
+    val maxAttempts: Int,
+    val requiresAdminRetryApproval: Boolean,
     val attemptsUsed: Int,
     val remainingAttempts: Int,
     val bestPoints: Int?,
     val scores: List<Int>,
     val isApproved: Boolean,
     val isPending: Boolean,
+    val retryRequested: Boolean,
+    val retryRequestReason: String?,
+    val retryApprovedByAdmin: Boolean,
+    val retryApprovalReason: String?,
+    val needsAdminApprovalForRetry: Boolean,
     val canAttempt: Boolean,
     val canReviewAnswers: Boolean
 )
@@ -96,6 +109,58 @@ object AutoContentBank {
     val DEFAULT_ENABLED_QUIZ_WEEKS: List<Int> = listOf(1)
     const val QUIZ_DURATION_SECONDS: Int = 45 * 60
     const val MAX_QUIZ_ATTEMPTS: Int = 3
+    const val MAX_QUIZ_ATTEMPTS_FROM_WEEK_2: Int = 2
+
+    fun getMaxQuizAttempts(weekNumber: Int): Int =
+        if (weekNumber <= 1) MAX_QUIZ_ATTEMPTS else MAX_QUIZ_ATTEMPTS_FROM_WEEK_2
+
+    fun requiresAdminRetryApproval(weekNumber: Int): Boolean = weekNumber >= 2
+
+    fun extractQuizWeekFromPeriodKey(periodKey: String): Int? {
+        val match = Regex("""^(?:TRIAL_)?QUIZ_WEEK_([1-5])$""", RegexOption.IGNORE_CASE)
+            .find(periodKey.trim())
+            ?: return null
+        return match.groupValues.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..5 }
+    }
+
+    fun sanitizeQuizReason(raw: String): String =
+        raw.replace("«", "\"").replace("»", "\"").replace(Regex("""\s+"""), " ").trim()
+
+    fun buildRetryRequestTag(reason: String): String =
+        "🔁 طلب محاولة ثانية: «${sanitizeQuizReason(reason)}»"
+
+    fun buildRetryApprovalAdminNote(reason: String): String =
+        "🔓 موافقة الأدمن على المحاولة الثانية — السبب: «${sanitizeQuizReason(reason)}»"
+
+    fun buildRetryUsedAdminNote(reason: String): String =
+        "تم استهلاك المحاولة الثانية — السبب: «${sanitizeQuizReason(reason)}»"
+
+    fun parseQuizRetryRequestFromNote(note: String?): String? {
+        if (note.isNullOrBlank()) return null
+        val match = Regex("""طلب محاولة ثانية\s*:\s*«([^»]+)»""").find(note)
+        return match?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    fun parseQuizRetryApprovalFromAdminNote(adminNote: String?): QuizRetryApprovalInfo {
+        if (adminNote.isNullOrBlank()) return QuizRetryApprovalInfo()
+        val usedMatch = Regex("""تم استهلاك المحاولة الثانية(?:\s*—\s*السبب\s*:\s*«([^»]+)»)?""").find(adminNote)
+        if (usedMatch != null) {
+            return QuizRetryApprovalInfo(
+                approved = false,
+                used = true,
+                reason = usedMatch.groupValues.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+            )
+        }
+        val approvedMatch = Regex("""موافقة الأدمن على المحاولة الثانية(?:\s*—\s*السبب\s*:\s*«([^»]+)»)?""").find(adminNote)
+        if (approvedMatch != null) {
+            return QuizRetryApprovalInfo(
+                approved = true,
+                used = false,
+                reason = approvedMatch.groupValues.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+            )
+        }
+        return QuizRetryApprovalInfo()
+    }
 
     private const val PREFS_DRAFTS = "tariq_auto_quiz_drafts_v1"
     private const val PREFS_ATTEMPTS = "tariq_auto_quiz_attempts_v2"
@@ -280,17 +345,18 @@ object AutoContentBank {
         today: FastDate = FastDate.today()
     ): AutoQuizAttemptRecord {
         if (userId.isBlank()) return AutoQuizAttemptRecord()
+        val maxAttempts = getMaxQuizAttempts(weekNumber)
         val raw = context.getSharedPreferences(PREFS_ATTEMPTS, Context.MODE_PRIVATE)
             .getString(attemptKey(userId, weekNumber, today), null)
             ?: return AutoQuizAttemptRecord()
         return runCatching {
             val obj = JSONObject(raw)
-            val used = obj.optInt("attemptsUsed", 0).coerceIn(0, MAX_QUIZ_ATTEMPTS)
+            val used = obj.optInt("attemptsUsed", 0).coerceIn(0, maxAttempts)
             val arr = obj.optJSONArray("scores") ?: JSONArray()
             val scores = List(arr.length()) { idx -> arr.optInt(idx, 0) }
             val best = maxOf(obj.optInt("bestPoints", 0), scores.maxOrNull() ?: 0)
             AutoQuizAttemptRecord(
-                attemptsUsed = maxOf(used, scores.size).coerceAtMost(MAX_QUIZ_ATTEMPTS),
+                attemptsUsed = maxOf(used, scores.size).coerceAtMost(maxAttempts),
                 scores = scores,
                 bestPoints = best
             )
@@ -305,9 +371,10 @@ object AutoContentBank {
         today: FastDate = FastDate.today()
     ) {
         if (userId.isBlank()) return
+        val maxAttempts = getMaxQuizAttempts(weekNumber)
         runCatching {
             val obj = JSONObject().apply {
-                put("attemptsUsed", record.attemptsUsed.coerceIn(0, MAX_QUIZ_ATTEMPTS))
+                put("attemptsUsed", record.attemptsUsed.coerceIn(0, maxAttempts))
                 put("scores", JSONArray().apply { record.scores.forEach { put(it) } })
                 put("bestPoints", record.bestPoints)
             }
@@ -325,9 +392,10 @@ object AutoContentBank {
         knownRemoteAttempts: Int = 0,
         today: FastDate = FastDate.today()
     ): AutoQuizAttemptRecord {
+        val maxAttempts = getMaxQuizAttempts(weekNumber)
         val current = loadAttempts(context, userId, weekNumber, today)
         val base = maxOf(current.attemptsUsed, knownRemoteAttempts)
-        val nextCount = (base + 1).coerceAtMost(MAX_QUIZ_ATTEMPTS)
+        val nextCount = (base + 1).coerceAtMost(maxAttempts)
         val updated = current.copy(attemptsUsed = nextCount)
         saveAttempts(context, userId, weekNumber, updated, today)
         return updated
@@ -341,11 +409,12 @@ object AutoContentBank {
         attemptNumber: Int,
         today: FastDate = FastDate.today()
     ): AutoQuizAttemptRecord {
+        val maxAttempts = getMaxQuizAttempts(weekNumber)
         val current = loadAttempts(context, userId, weekNumber, today)
-        val nextScores = (current.scores + earnedPoints).takeLast(MAX_QUIZ_ATTEMPTS)
+        val nextScores = (current.scores + earnedPoints).takeLast(maxAttempts)
         val nextBest = maxOf(current.bestPoints, earnedPoints, nextScores.maxOrNull() ?: 0)
         val nextUsed = maxOf(current.attemptsUsed, attemptNumber, nextScores.size)
-            .coerceIn(1, MAX_QUIZ_ATTEMPTS)
+            .coerceIn(1, maxAttempts)
         val updated = AutoQuizAttemptRecord(
             attemptsUsed = nextUsed,
             scores = nextScores,
@@ -362,16 +431,27 @@ object AutoContentBank {
         weekNumber: Int,
         today: FastDate = FastDate.today()
     ): UserAutoQuizState {
+        val maxAttempts = getMaxQuizAttempts(weekNumber)
+        val needsAdminGate = requiresAdminRetryApproval(weekNumber)
         val sub = findUserAutoQuizSubmission(submissions, userId, weekNumber, today)
         val local = loadAttempts(context, userId, weekNumber, today)
         val fromNote = parseQuizAttemptsFromNote(sub?.note)
+
+        val retryRequestReason = parseQuizRetryRequestFromNote(sub?.note)
+        val retryRequested = retryRequestReason != null
+        val retryApproval = parseQuizRetryApprovalFromAdminNote(sub?.adminNote)
 
         val isApproved = sub?.status == SubmissionStatus.APPROVED.key
         val isPending = sub?.status == SubmissionStatus.PENDING.key
 
         val subAttempts = if (sub != null) maxOf(1, fromNote.attemptsUsed) else 0
-        val attemptsUsed = maxOf(local.attemptsUsed, subAttempts).coerceIn(0, MAX_QUIZ_ATTEMPTS)
-        val remainingAttempts = if (isApproved) 0 else (MAX_QUIZ_ATTEMPTS - attemptsUsed).coerceAtLeast(0)
+        val attemptsUsed = maxOf(local.attemptsUsed, subAttempts).coerceIn(0, maxAttempts)
+        val remainingAttempts = if (isApproved) 0 else (maxAttempts - attemptsUsed).coerceAtLeast(0)
+
+        val retryApprovedByAdmin =
+            needsAdminGate && !isApproved && attemptsUsed < maxAttempts && retryApproval.approved
+        val needsAdminApprovalForRetry =
+            needsAdminGate && !isApproved && attemptsUsed >= 1 && remainingAttempts > 0 && !retryApprovedByAdmin
 
         val scores = when {
             fromNote.scores.size >= local.scores.size && fromNote.scores.isNotEmpty() -> fromNote.scores
@@ -386,17 +466,24 @@ object AutoContentBank {
             else -> null
         }
 
-        val canAttempt = !isApproved && remainingAttempts > 0
+        val canAttempt = !isApproved && remainingAttempts > 0 && !needsAdminApprovalForRetry
         val canReviewAnswers = isApproved || (sub != null && remainingAttempts == 0)
 
         return UserAutoQuizState(
             submission = sub,
+            maxAttempts = maxAttempts,
+            requiresAdminRetryApproval = needsAdminGate,
             attemptsUsed = attemptsUsed,
             remainingAttempts = remainingAttempts,
             bestPoints = bestPoints,
             scores = scores,
             isApproved = isApproved,
             isPending = isPending,
+            retryRequested = retryRequested,
+            retryRequestReason = retryRequestReason,
+            retryApprovedByAdmin = retryApprovedByAdmin,
+            retryApprovalReason = retryApproval.reason,
+            needsAdminApprovalForRetry = needsAdminApprovalForRetry,
             canAttempt = canAttempt,
             canReviewAnswers = canReviewAnswers
         )

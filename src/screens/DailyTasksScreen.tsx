@@ -15,6 +15,7 @@ import {
   LogOut,
   Sparkles,
   Trophy,
+  Unlock,
   X,
 } from 'lucide-react';
 import {
@@ -43,7 +44,6 @@ import {
   getEnabledQuizWeeks,
   getTodayAutoDevotion,
   getUserAutoQuizState,
-  MAX_QUIZ_ATTEMPTS,
 } from '../lib/autoContent';
 import { shareOrCopyText } from '../lib/securityAndExport';
 import {
@@ -95,6 +95,11 @@ interface DailyTasksScreenProps {
     preferredTaskId?: string,
     options?: { attemptNumber?: number; timedOut?: boolean }
   ) => Promise<boolean>;
+  onRequestQuizRetry?: (
+    weekNumber: number,
+    reason: string,
+    preferredTaskId?: string
+  ) => Promise<boolean>;
   onOpenReadingPlan?: () => void;
   onOpenMyRank: () => void;
   onOpenReminders: () => void;
@@ -123,6 +128,7 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
   onDismissAdminReminder,
   onSubmitTask,
   onSubmitAutoQuiz,
+  onRequestQuizRetry,
   onOpenMyRank,
   onOpenReminders,
   onLogout,
@@ -314,6 +320,12 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
               activeAutoQuiz.taskId,
               options
             )
+          }
+          onRequestRetry={
+            onRequestQuizRetry
+              ? (weekNumber, reason) =>
+                  onRequestQuizRetry(weekNumber, reason, activeAutoQuiz.taskId)
+              : undefined
           }
           onClose={() => setActiveAutoQuiz(null)}
         />
@@ -888,7 +900,10 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                                     🚫 <strong>ممنوع عمل Refresh (تحديث)</strong> للصفحة حتى لا يغلق الامتحان وتُحتسب المحاولة. يُفضّل الفتح من رابط الويب على <strong>لابتوب أو كمبيوتر</strong>.
                                   </p>
                                   <p>
-                                    📖 <strong>امتحان مفتوح</strong> (الإنجيل + كتاب في تجسد الكلمة) لكن من خارج الجهاز الذي تمتحن عليه — مع <strong>{MAX_QUIZ_ATTEMPTS} محاولات</strong> كحد أقصى وتُحتسب أعلى درجة بعد اعتماد الأدمن.
+                                    📖 <strong>امتحان مفتوح</strong> (الإنجيل + كتاب في تجسد الكلمة) لكن من خارج الجهاز الذي تمتحن عليه — وتُحتسب أعلى درجة بعد اعتماد الأدمن.
+                                  </p>
+                                  <p className="rounded-lg bg-burgundy/10 border border-burgundy/25 px-2 py-1 font-extrabold text-burgundy">
+                                    🔒 من الأسبوع الثاني: الحد الأقصى <strong>محاولتان فقط (2)</strong>، ولا يُسمح بالمحاولة الثانية إلا بعد الرجوع للأدمن وتوضيح سبب الإعادة والحصول على موافقته.
                                   </p>
                                 </div>
 
@@ -910,7 +925,7 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                                           {quiz.titleAr}
                                         </span>
                                         <span className="rounded-full bg-gold-warm/20 px-2 py-0.5 text-[10px] font-bold text-midnight">
-                                          50 اختيار + 50 ص/خ • 45 دقيقة
+                                          50 اختيار + 50 ص/خ • 45 د • {qState.maxAttempts} محاولات
                                         </span>
                                       </div>
                                       <p className="text-[11px] text-ink-muted">{quiz.subtitleAr}</p>
@@ -948,8 +963,32 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                                                 </span>
                                               </span>
                                               <span>
-                                                المحاولات: {qState.attemptsUsed}/{MAX_QUIZ_ATTEMPTS}
+                                                المحاولات: {qState.attemptsUsed}/{qState.maxAttempts}
                                               </span>
+                                            </div>
+                                          )}
+
+                                          {qState.retryApprovedByAdmin && qState.canAttempt && (
+                                            <div className="flex items-start gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-900">
+                                              <Unlock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                                              <span>
+                                                تمت موافقة الأدمن على فتح المحاولة الثانية
+                                                {qState.retryApprovalReason
+                                                  ? ` — السبب: «${qState.retryApprovalReason}»`
+                                                  : ''}
+                                              </span>
+                                            </div>
+                                          )}
+
+                                          {qState.needsAdminApprovalForRetry && (
+                                            <div className="rounded-lg border border-amber-300 bg-amber-50/90 px-2.5 py-1.5 text-[11px] font-bold text-amber-950">
+                                              {qState.retryRequested
+                                                ? `⏳ تم إرسال طلب المحاولة الثانية للأدمن${
+                                                    qState.retryRequestReason
+                                                      ? ` («${qState.retryRequestReason}»)`
+                                                      : ''
+                                                  } — بانتظار الموافقة`
+                                                : '🔒 المحاولة الثانية مغلقة — تتطلب موافقة الأدمن بعد توضيح سبب الإعادة'}
                                             </div>
                                           )}
 
@@ -969,9 +1008,33 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                                               <span>
                                                 {isAfterEnd
                                                   ? 'انتهت فترة التحدي'
-                                                  : qState.attemptsUsed > 0
-                                                    ? `محاولة إضافية لتحسين الدرجة (متبقي ${qState.remainingAttempts} من ${MAX_QUIZ_ATTEMPTS})`
-                                                    : `ابدأ ${quiz.titleAr} (45 دقيقة • ${MAX_QUIZ_ATTEMPTS} محاولات)`}
+                                                  : qState.retryApprovedByAdmin
+                                                    ? `ابدأ المحاولة الثانية (مفتوحة بموافقة الأدمن • 2/${qState.maxAttempts})`
+                                                    : qState.attemptsUsed > 0
+                                                      ? `محاولة إضافية لتحسين الدرجة (متبقي ${qState.remainingAttempts} من ${qState.maxAttempts})`
+                                                      : `ابدأ ${quiz.titleAr} (45 دقيقة • ${
+                                                          qState.requiresAdminRetryApproval
+                                                            ? 'محاولتان — الثانية بموافقة الأدمن'
+                                                            : `${qState.maxAttempts} محاولات`
+                                                        })`}
+                                              </span>
+                                            </button>
+                                          ) : qState.needsAdminApprovalForRetry ? (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setActiveAutoQuiz({
+                                                  weekNumber: weekNum,
+                                                  taskId: task.id,
+                                                })
+                                              }
+                                              className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-burgundy/40 bg-burgundy/10 px-3 text-xs font-extrabold text-burgundy transition hover:bg-burgundy hover:text-white"
+                                            >
+                                              <Lock className="h-3.5 w-3.5" />
+                                              <span>
+                                                {qState.retryRequested
+                                                  ? 'عرض حالة طلب المحاولة الثانية'
+                                                  : 'طلب المحاولة الثانية من الأدمن (مع توضيح السبب)'}
                                               </span>
                                             </button>
                                           ) : (
@@ -986,7 +1049,9 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                                               className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-midnight/25 bg-parchment/50 px-3 text-xs font-bold text-midnight transition hover:bg-midnight hover:text-white"
                                             >
                                               <Eye className="h-4 w-4" />
-                                              <span>مراجعة الإجابات (استُخدمت الـ {MAX_QUIZ_ATTEMPTS} محاولات)</span>
+                                              <span>
+                                                مراجعة الإجابات (استُخدمت الـ {qState.maxAttempts} محاولات)
+                                              </span>
                                             </button>
                                           )}
                                         </div>
@@ -1009,7 +1074,7 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                           <div className="flex items-center gap-1.5 rounded-xl bg-white px-3 py-2 border border-parchment-outline/70">
                             <Sparkles className="h-3.5 w-3.5 shrink-0 text-gold-warm" />
                             <span className="text-[11px] font-bold text-midnight">
-                              تُحتسب أعلى درجة من محاولاتك الـ 3 وتُضاف للرصيد بعد اعتماد الأدمن
+                              تُحتسب أعلى درجة وتُضاف للرصيد بعد اعتماد الأدمن (من الأسبوع الثاني: محاولتان فقط والثانية بموافقة الأدمن)
                             </span>
                           </div>
                         ) : (

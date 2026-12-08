@@ -557,12 +557,24 @@ class ChallengeRepository(
                 IllegalStateException("انتهت فترة التحدي يوم 5 يناير 2027 — تم إغلاق المسابقات")
             )
         }
+        val maxAttempts = AutoContentBank.getMaxQuizAttempts(weekNumber)
+        val needsAdminGate = AutoContentBank.requiresAdminRetryApproval(weekNumber)
         val periodKey = AutoContentBank.autoQuizPeriodKey(weekNumber, date)
         val allSubs = submissionDao.observeAllSubmissions().first()
         val existing = AutoContentBank.findUserAutoQuizSubmission(allSubs, user.id, weekNumber, date)
         if (existing?.status == SubmissionStatus.APPROVED.key) {
             return Result.failure(
                 IllegalStateException("تم اعتماد نتيجتك في هذه المسابقة بالفعل (${existing.points} نقطة ✅)")
+            )
+        }
+
+        val retryApproval = AutoContentBank.parseQuizRetryApprovalFromAdminNote(existing?.adminNote)
+        val retryReqReason = AutoContentBank.parseQuizRetryRequestFromNote(existing?.note)
+        val parsedPrev = AutoContentBank.parseQuizAttemptsFromNote(existing?.note)
+        val prevAttemptsUsed = if (existing != null) maxOf(1, parsedPrev.attemptsUsed) else 0
+        if (needsAdminGate && prevAttemptsUsed >= 1 && !retryApproval.approved) {
+            return Result.failure(
+                IllegalStateException("المحاولة الثانية غير متاحة إلا بعد موافقة الأدمن وتوضيح سبب الإعادة 🔒")
             )
         }
 
@@ -575,10 +587,9 @@ class ChallengeRepository(
         val now = System.currentTimeMillis()
         val safePoints = earnedPoints.coerceIn(0, maxPoints.coerceAtLeast(0))
 
-        val parsedPrev = AutoContentBank.parseQuizAttemptsFromNote(existing?.note)
-        val combinedFromNote = (parsedPrev.scores + safePoints).takeLast(AutoContentBank.MAX_QUIZ_ATTEMPTS)
+        val combinedFromNote = (parsedPrev.scores + safePoints).takeLast(maxAttempts)
         val mergedScores = if (localScores.size >= combinedFromNote.size && localScores.isNotEmpty()) {
-            localScores.takeLast(AutoContentBank.MAX_QUIZ_ATTEMPTS)
+            localScores.takeLast(maxAttempts)
         } else {
             combinedFromNote
         }
@@ -586,7 +597,7 @@ class ChallengeRepository(
             attemptNumber,
             parsedPrev.attemptsUsed + 1,
             mergedScores.size
-        ).coerceIn(1, AutoContentBank.MAX_QUIZ_ATTEMPTS)
+        ).coerceIn(1, maxAttempts)
 
         val bestPoints = maxOf(
             existing?.points ?: 0,
@@ -600,7 +611,17 @@ class ChallengeRepository(
         }
         val bestCorrect = (bestPoints / pointsPerItem).coerceIn(0, totalItems)
         val timeoutLabel = if (timedOut) " • انتهى وقت التايمر وأُرسلت الإجابات تلقائياً" else ""
-        val remaining = (AutoContentBank.MAX_QUIZ_ATTEMPTS - mergedAttemptCount).coerceAtLeast(0)
+        val remaining = (maxAttempts - mergedAttemptCount).coerceAtLeast(0)
+        val retryReasonUsed = if (mergedAttemptCount >= 2 && needsAdminGate) {
+            retryApproval.reason ?: retryReqReason ?: "بموافقة الأدمن"
+        } else {
+            null
+        }
+        val retryReasonNote = if (retryReasonUsed != null) {
+            " • سبب المحاولة الثانية (بموافقة الأدمن): «${AutoContentBank.sanitizeQuizReason(retryReasonUsed)}»"
+        } else {
+            ""
+        }
 
         val submission = TaskSubmission(
             id = existing?.id ?: UUID.randomUUID().toString(),
@@ -611,9 +632,9 @@ class ChallengeRepository(
             points = bestPoints,
             periodKey = periodKey,
             submissionDate = date.toIsoString(),
-            note = "المحاولة $mergedAttemptCount/${AutoContentBank.MAX_QUIZ_ATTEMPTS}: $correctCount/$totalItems (+$safePoints نقطة) • أعلى نتيجة: $bestPoints/$maxPoints • المحاولات: [${mergedScores.joinToString(", ")}]$timeoutLabel — بانتظار اعتماد الأدمن",
+            note = "المحاولة $mergedAttemptCount/$maxAttempts: $correctCount/$totalItems (+$safePoints نقطة) • أعلى نتيجة: $bestPoints/$maxPoints • المحاولات: [${mergedScores.joinToString(", ")}]$retryReasonNote$timeoutLabel — بانتظار اعتماد الأدمن",
             status = SubmissionStatus.PENDING.key,
-            adminNote = "",
+            adminNote = if (retryReasonUsed != null) AutoContentBank.buildRetryUsedAdminNote(retryReasonUsed) else "",
             submittedAt = now,
             reviewedAt = null
         )
@@ -628,7 +649,11 @@ class ChallengeRepository(
         }
         submissionDao.upsert(submission)
 
-        val remText = if (remaining > 0) " • متبقي لك $remaining محاولة لتحسين نتيجتك" else ""
+        val remText = when {
+            remaining > 0 && needsAdminGate -> " • المحاولة الثانية تتطلب موافقة الأدمن"
+            remaining > 0 -> " • متبقي لك $remaining محاولة لتحسين نتيجتك"
+            else -> ""
+        }
         return Result.success(
             if (isTrial) {
                 "تم إرسال المحاولة $mergedAttemptCount (${safePoints}/$maxPoints • الأعلى: $bestPoints) بانتظار اعتماد الأدمن ⏳ (تجريبي 🧪)$remText"
@@ -636,6 +661,131 @@ class ChallengeRepository(
                 "تم إرسال المحاولة $mergedAttemptCount (${safePoints}/$maxPoints • أعلى نتيجة محفوظة: $bestPoints) بانتظار اعتماد الأدمن ⏳$remText"
             }
         )
+    }
+
+    suspend fun requestQuizRetry(
+        user: YouthUser,
+        weekNumber: Int,
+        quizTitle: String,
+        maxPoints: Int,
+        reason: String,
+        preferredTaskId: String = "task_weekly_exam_incarnation",
+        date: FastDate = FastDate.today()
+    ): Result<String> {
+        val cleanReason = AutoContentBank.sanitizeQuizReason(reason)
+        if (cleanReason.length < 3) {
+            return Result.failure(IllegalArgumentException("يرجى كتابة سبب واضح لطلب المحاولة الثانية (3 أحرف على الأقل)"))
+        }
+        val periodKey = AutoContentBank.autoQuizPeriodKey(weekNumber, date)
+        val maxAttempts = AutoContentBank.getMaxQuizAttempts(weekNumber)
+        val allSubs = submissionDao.observeAllSubmissions().first()
+        val existing = AutoContentBank.findUserAutoQuizSubmission(allSubs, user.id, weekNumber, date)
+        if (existing?.status == SubmissionStatus.APPROVED.key) {
+            return Result.failure(
+                IllegalStateException("تم اعتماد نتيجتك في هذه المسابقة بالفعل — تواصل مع الأدمن إذا احتجت إعادة")
+            )
+        }
+        val allTasksList = taskDao.observeAllTasks().first()
+        val targetTask = allTasksList.firstOrNull { it.id == preferredTaskId }
+            ?: allTasksList.firstOrNull { it.id == "task_weekly_exam_incarnation" }
+            ?: allTasksList.firstOrNull { it.id == "task_weekly_quiz" }
+        val resolvedTaskId = targetTask?.id ?: "task_weekly_exam_incarnation"
+        val now = System.currentTimeMillis()
+        val reqTag = AutoContentBank.buildRetryRequestTag(cleanReason)
+        val baseNote = existing?.note
+            ?.replace(Regex("""\s*•\s*🔁\s*طلب محاولة ثانية\s*:\s*«[^»]*»"""), "")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: "المحاولة 1/$maxAttempts • انقطع الامتحان قبل التسليم (0/$maxPoints)"
+
+        val submission = existing?.copy(
+            note = "$baseNote • $reqTag",
+            status = SubmissionStatus.PENDING.key,
+            submittedAt = now
+        ) ?: TaskSubmission(
+            id = UUID.randomUUID().toString(),
+            userId = user.id,
+            userName = user.fullName,
+            taskId = resolvedTaskId,
+            taskTitle = "$quizTitle (طلب محاولة ثانية)",
+            points = 0,
+            periodKey = periodKey,
+            submissionDate = date.toIsoString(),
+            note = "$baseNote • $reqTag",
+            status = SubmissionStatus.PENDING.key,
+            adminNote = "",
+            submittedAt = now,
+            reviewedAt = null
+        )
+
+        if (supabase.isConfigured) {
+            if (targetTask != null && DefaultChallengeTasks.addonWeeklyTasks.any { it.id == targetTask.id }) {
+                supabase.upsertTask(targetTask)
+            }
+            supabase.upsertSubmission(submission).onFailure {
+                return Result.failure(IllegalStateException("تعذر إرسال طلب الإعادة للأدمن: ${it.message}"))
+            }
+        }
+        submissionDao.upsert(submission)
+        return Result.success("تم إرسال طلب المحاولة الثانية للأدمن بنجاح ⏳ — ستُفتح لك فور موافقته")
+    }
+
+    suspend fun approveQuizRetry(
+        userId: String,
+        weekNumber: Int,
+        quizTitle: String,
+        reason: String,
+        submissionId: String? = null,
+        date: FastDate = FastDate.today()
+    ): Result<String> {
+        val cleanReason = AutoContentBank.sanitizeQuizReason(reason)
+        if (cleanReason.length < 3) {
+            return Result.failure(IllegalArgumentException("يرجى كتابة سبب السماح بالمحاولة الثانية (إلزامي للتوثيق)"))
+        }
+        val periodKey = AutoContentBank.autoQuizPeriodKey(weekNumber, date)
+        val maxAttempts = AutoContentBank.getMaxQuizAttempts(weekNumber)
+        val allSubs = submissionDao.observeAllSubmissions().first()
+        val existing = (if (!submissionId.isNullOrBlank()) allSubs.firstOrNull { it.id == submissionId } else null)
+            ?: allSubs.firstOrNull { it.userId == userId && it.periodKey == periodKey && it.status != SubmissionStatus.REJECTED.key }
+            ?: allSubs.firstOrNull { it.userId == userId && it.periodKey == periodKey }
+        val targetUser = userDao.findById(userId)
+        val allTasksList = taskDao.observeAllTasks().first()
+        val targetTask = allTasksList.firstOrNull { it.id == "task_weekly_exam_incarnation" }
+            ?: allTasksList.firstOrNull { it.id == "task_weekly_quiz" }
+        val resolvedTaskId = existing?.taskId ?: targetTask?.id ?: "task_weekly_exam_incarnation"
+        val now = System.currentTimeMillis()
+        val approvalNote = AutoContentBank.buildRetryApprovalAdminNote(cleanReason)
+
+        val submission = existing?.copy(
+            status = SubmissionStatus.PENDING.key,
+            adminNote = approvalNote,
+            reviewedAt = now
+        ) ?: TaskSubmission(
+            id = UUID.randomUUID().toString(),
+            userId = userId,
+            userName = targetUser?.fullName ?: "مشارك",
+            taskId = resolvedTaskId,
+            taskTitle = "$quizTitle (بانتظار المحاولة الثانية)",
+            points = 0,
+            periodKey = periodKey,
+            submissionDate = date.toIsoString(),
+            note = "المحاولة 1/$maxAttempts • فتح محاولة ثانية بموافقة الأدمن",
+            status = SubmissionStatus.PENDING.key,
+            adminNote = approvalNote,
+            submittedAt = now,
+            reviewedAt = now
+        )
+
+        if (supabase.isConfigured) {
+            if (targetTask != null && DefaultChallengeTasks.addonWeeklyTasks.any { it.id == targetTask.id }) {
+                supabase.upsertTask(targetTask)
+            }
+            supabase.upsertSubmission(submission).onFailure {
+                return Result.failure(IllegalStateException("تعذر حفظ موافقة المحاولة الثانية: ${it.message}"))
+            }
+        }
+        submissionDao.upsert(submission)
+        return Result.success("تم فتح المحاولة الثانية لـ ${submission.userName} ($quizTitle) 🔓")
     }
 
     suspend fun reviewSubmission(

@@ -38,14 +38,19 @@ import {
 } from '../lib/notifications';
 import {
   autoQuizPeriodKey,
+  buildRetryApprovalAdminNote,
+  buildRetryRequestTag,
+  buildRetryUsedAdminNote,
   clearAutoQuizDraft,
   findUserAutoQuizSubmission,
   getAutoWeeklyQuiz,
+  getMaxQuizAttempts,
   getTodayAutoDevotion,
   getUserAutoQuizState,
-  MAX_QUIZ_ATTEMPTS,
   parseQuizAttemptsFromNote,
   recordAutoQuizAttemptScore,
+  requiresAdminRetryApproval,
+  sanitizeQuizReason,
   withToggledQuizWeek,
 } from '../lib/autoContent';
 
@@ -815,6 +820,8 @@ export function useChallengeApp() {
 
       const isTrial = FastCalendar.isTrialMode(today);
       const quiz = getAutoWeeklyQuiz(weekNumber);
+      const maxAttempts = getMaxQuizAttempts(weekNumber);
+      const needsAdminGate = requiresAdminRetryApproval(weekNumber);
       const periodKey = autoQuizPeriodKey(weekNumber, today);
       const targetTask =
         tasks.find((t) => t.id === preferredTaskId) ??
@@ -825,8 +832,16 @@ export function useChallengeApp() {
       const safePoints = Math.min(Math.max(Math.round(earnedPoints), 0), quiz.maxPoints);
 
       const prevState = getUserAutoQuizState(submissions, activeUser.id, weekNumber, today);
+      if (needsAdminGate && prevState.attemptsUsed >= 1 && !prevState.retryApprovedByAdmin) {
+        const isFirstSubmissionForCrash = !existing && (options?.attemptNumber ?? 1) <= 1;
+        if (!isFirstSubmissionForCrash) {
+          showToast('المحاولة الثانية غير متاحة إلا بعد موافقة الأدمن وتوضيح سبب الإعادة 🔒');
+          return false;
+        }
+      }
+
       const attemptNum = Math.min(
-        MAX_QUIZ_ATTEMPTS,
+        maxAttempts,
         Math.max(options?.attemptNumber ?? 0, prevState.attemptsUsed, existing ? 2 : 1)
       );
 
@@ -840,7 +855,7 @@ export function useChallengeApp() {
       const noteScores = parseQuizAttemptsFromNote(existing?.note).scores;
       const combinedScores =
         noteScores.length > 0
-          ? [...noteScores, safePoints].slice(0, MAX_QUIZ_ATTEMPTS)
+          ? [...noteScores, safePoints].slice(-maxAttempts)
           : localRec.scores;
 
       const bestPoints = existing ? Math.max(existing.points, safePoints) : safePoints;
@@ -848,10 +863,17 @@ export function useChallengeApp() {
         !existing || safePoints >= existing.points
           ? correctCount
           : Math.round(bestPoints / Math.max(quiz.pointsPerItem, 1));
-      const remaining = Math.max(0, MAX_QUIZ_ATTEMPTS - attemptNum);
+      const remaining = Math.max(0, maxAttempts - attemptNum);
       const timeoutLabel = options?.timedOut ? ' • انتهى وقت الـ 45 دقيقة وأُرسلت تلقائياً' : '';
       const scoresSummary =
         combinedScores.length > 0 ? ` • المحاولات: [${combinedScores.join('، ')}]` : '';
+      const retryReasonUsed =
+        attemptNum >= 2 && needsAdminGate
+          ? prevState.retryApprovalReason || prevState.retryRequestReason || 'بموافقة الأدمن'
+          : null;
+      const retryReasonNote = retryReasonUsed
+        ? ` • سبب المحاولة الثانية (بموافقة الأدمن): «${sanitizeQuizReason(retryReasonUsed)}»`
+        : '';
 
       const submission: TaskSubmission = {
         id: existing?.id ?? generateUuid(),
@@ -862,9 +884,9 @@ export function useChallengeApp() {
         points: bestPoints,
         periodKey,
         submissionDate: toIsoString(today),
-        note: `المحاولة ${attemptNum}/${MAX_QUIZ_ATTEMPTS} • أعلى نتيجة: ${bestPoints}/${quiz.maxPoints} (${bestCorrect}/${totalItems} صحيح) • هذه المحاولة: ${safePoints} نقطة${scoresSummary}${timeoutLabel} • بانتظار اعتماد الأدمن`,
+        note: `المحاولة ${attemptNum}/${maxAttempts} • أعلى نتيجة: ${bestPoints}/${quiz.maxPoints} (${bestCorrect}/${totalItems} صحيح) • هذه المحاولة: ${safePoints} نقطة${scoresSummary}${retryReasonNote}${timeoutLabel} • بانتظار اعتماد الأدمن`,
         status: 'pending',
-        adminNote: '',
+        adminNote: retryReasonUsed ? buildRetryUsedAdminNote(retryReasonUsed) : '',
         submittedAt: now,
         reviewedAt: null,
       };
@@ -887,7 +909,11 @@ export function useChallengeApp() {
       clearAutoQuizDraft(activeUser.id, weekNumber);
 
       const remainText =
-        remaining > 0 ? ` (متبقي ${remaining} محاولة لتحسين الدرجة)` : ' (استُخدمت المحاولات الـ 3)';
+        remaining > 0
+          ? needsAdminGate
+            ? ' (المحاولة الثانية تتطلب موافقة الأدمن)'
+            : ` (متبقي ${remaining} محاولة لتحسين الدرجة)`
+          : ` (استُخدمت المحاولات الـ ${maxAttempts})`;
       showToast(
         isTrial
           ? `تم إرسال نتيجتك ${safePoints}/${quiz.maxPoints} (الأعلى: ${bestPoints}) لاعتماد الأدمن ⏳${remainText} (تجريبي 🧪)`
@@ -896,6 +922,159 @@ export function useChallengeApp() {
       return true;
     },
     [activeUser, submissions, tasks, showToast]
+  );
+
+  const requestQuizRetry = useCallback(
+    async (
+      weekNumber: number,
+      reason: string,
+      preferredTaskId = 'task_weekly_exam_incarnation'
+    ): Promise<boolean> => {
+      if (!activeUser) return false;
+      const cleanReason = sanitizeQuizReason(reason);
+      if (cleanReason.length < 3) {
+        showToast('يرجى كتابة سبب واضح لطلب المحاولة الثانية (3 أحرف على الأقل)');
+        return false;
+      }
+      const today = todayFastDate();
+      const quiz = getAutoWeeklyQuiz(weekNumber);
+      const maxAttempts = getMaxQuizAttempts(weekNumber);
+      const periodKey = autoQuizPeriodKey(weekNumber, today);
+      const existing = findUserAutoQuizSubmission(submissions, activeUser.id, weekNumber, today);
+      if (existing?.status === 'approved') {
+        showToast('تم اعتماد نتيجتك في هذه المسابقة بالفعل — تواصل مع الأدمن إذا احتجت إعادة');
+        return false;
+      }
+
+      const targetTask =
+        tasks.find((t) => t.id === preferredTaskId) ??
+        tasks.find((t) => t.id === 'task_weekly_exam_incarnation') ??
+        tasks.find((t) => t.id === 'task_weekly_quiz');
+      const resolvedTaskId = targetTask?.id ?? 'task_weekly_exam_incarnation';
+      const now = Date.now();
+      const reqTag = buildRetryRequestTag(cleanReason);
+
+      const baseNote = existing?.note
+        ? existing.note.replace(/\s*•\s*🔁\s*طلب محاولة ثانية\s*:\s*«[^»]*»/g, '').trim()
+        : `المحاولة 1/${maxAttempts} • انقطع الامتحان قبل التسليم (0/${quiz.maxPoints})`;
+
+      const submission: TaskSubmission = existing
+        ? {
+            ...existing,
+            note: `${baseNote} • ${reqTag}`,
+            status: 'pending',
+            submittedAt: now,
+          }
+        : {
+            id: generateUuid(),
+            userId: activeUser.id,
+            userName: activeUser.fullName,
+            taskId: resolvedTaskId,
+            taskTitle: `${quiz.titleAr} (طلب محاولة ثانية)`,
+            points: 0,
+            periodKey,
+            submissionDate: toIsoString(today),
+            note: `${baseNote} • ${reqTag}`,
+            status: 'pending',
+            adminNote: '',
+            submittedAt: now,
+            reviewedAt: null,
+          };
+
+      if (supabaseClient.isConfigured) {
+        try {
+          if (targetTask && ADDON_WEEKLY_TASKS.some((a) => a.id === targetTask.id)) {
+            await supabaseClient.upsertTask(targetTask).catch(() => {});
+          }
+          await supabaseClient.upsertSubmission(submission);
+        } catch (err) {
+          showToast(`تعذر إرسال طلب الإعادة للأدمن: ${err instanceof Error ? err.message : ''}`);
+          return false;
+        }
+      }
+
+      const nextSubs = [submission, ...submissions.filter((s) => s.id !== submission.id)];
+      setSubmissions(nextSubs);
+      localStore.saveSubmissions(nextSubs);
+      showToast('تم إرسال طلب المحاولة الثانية للأدمن بنجاح ⏳ — ستُفتح لك فور موافقته');
+      return true;
+    },
+    [activeUser, submissions, tasks, showToast]
+  );
+
+  const approveQuizRetry = useCallback(
+    async (
+      userId: string,
+      weekNumber: number,
+      reason: string,
+      submissionId?: string
+    ): Promise<boolean> => {
+      const cleanReason = sanitizeQuizReason(reason);
+      if (cleanReason.length < 3) {
+        showToast('يرجى كتابة سبب السماح بالمحاولة الثانية (إلزامي للتوثيق)');
+        return false;
+      }
+      const today = todayFastDate();
+      const quiz = getAutoWeeklyQuiz(weekNumber);
+      const maxAttempts = getMaxQuizAttempts(weekNumber);
+      const periodKey = autoQuizPeriodKey(weekNumber, today);
+      const targetUser = users.find((u) => u.id === userId);
+      const existing =
+        (submissionId ? submissions.find((s) => s.id === submissionId) : undefined) ??
+        submissions.find(
+          (s) => s.userId === userId && s.periodKey === periodKey && s.status !== 'rejected'
+        ) ??
+        submissions.find((s) => s.userId === userId && s.periodKey === periodKey);
+
+      const targetTask =
+        tasks.find((t) => t.id === 'task_weekly_exam_incarnation') ??
+        tasks.find((t) => t.id === 'task_weekly_quiz');
+      const resolvedTaskId = existing?.taskId ?? targetTask?.id ?? 'task_weekly_exam_incarnation';
+      const now = Date.now();
+      const approvalNote = buildRetryApprovalAdminNote(cleanReason);
+
+      const submission: TaskSubmission = existing
+        ? {
+            ...existing,
+            status: 'pending',
+            adminNote: approvalNote,
+            reviewedAt: now,
+          }
+        : {
+            id: generateUuid(),
+            userId,
+            userName: targetUser?.fullName ?? 'مشارك',
+            taskId: resolvedTaskId,
+            taskTitle: `${quiz.titleAr} (بانتظار المحاولة الثانية)`,
+            points: 0,
+            periodKey,
+            submissionDate: toIsoString(today),
+            note: `المحاولة 1/${maxAttempts} • فتح محاولة ثانية بموافقة الأدمن`,
+            status: 'pending',
+            adminNote: approvalNote,
+            submittedAt: now,
+            reviewedAt: now,
+          };
+
+      if (supabaseClient.isConfigured) {
+        try {
+          if (targetTask && ADDON_WEEKLY_TASKS.some((a) => a.id === targetTask.id)) {
+            await supabaseClient.upsertTask(targetTask).catch(() => {});
+          }
+          await supabaseClient.upsertSubmission(submission);
+        } catch (err) {
+          showToast(`تعذر حفظ موافقة المحاولة الثانية: ${err instanceof Error ? err.message : ''}`);
+          return false;
+        }
+      }
+
+      const nextSubs = [submission, ...submissions.filter((s) => s.id !== submission.id)];
+      setSubmissions(nextSubs);
+      localStore.saveSubmissions(nextSubs);
+      showToast(`تم فتح المحاولة الثانية لـ ${submission.userName} (${quiz.titleAr}) 🔓`);
+      return true;
+    },
+    [users, submissions, tasks, showToast]
   );
 
   // Admin actions
@@ -1783,6 +1962,8 @@ export function useChallengeApp() {
     updateOwnProfile,
     submitTask,
     submitAutoQuizResult,
+    requestQuizRetry,
+    approveQuizRetry,
     openAdmin,
     closeAdmin,
     unlockAdmin,

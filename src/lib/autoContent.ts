@@ -9,6 +9,61 @@ import { compareFastDate, daysBetween, FastCalendar, todayFastDate } from './fas
 
 export const QUIZ_DURATION_SECONDS = 45 * 60;
 export const MAX_QUIZ_ATTEMPTS = 3;
+export const MAX_QUIZ_ATTEMPTS_FROM_WEEK_2 = 2;
+
+export function getMaxQuizAttempts(weekNumber: number): number {
+  return weekNumber <= 1 ? MAX_QUIZ_ATTEMPTS : MAX_QUIZ_ATTEMPTS_FROM_WEEK_2;
+}
+
+export function requiresAdminRetryApproval(weekNumber: number): boolean {
+  return weekNumber >= 2;
+}
+
+export function extractQuizWeekFromPeriodKey(periodKey: string): number | null {
+  const match = periodKey.trim().match(/^(?:TRIAL_)?QUIZ_WEEK_([1-5])$/i);
+  if (!match) return null;
+  const num = Number(match[1]);
+  return Number.isFinite(num) && num >= 1 && num <= 5 ? num : null;
+}
+
+export function sanitizeQuizReason(raw: string): string {
+  return raw.replace(/[«»]/g, '"').replace(/\s+/g, ' ').trim();
+}
+
+export function buildRetryRequestTag(reason: string): string {
+  return `🔁 طلب محاولة ثانية: «${sanitizeQuizReason(reason)}»`;
+}
+
+export function buildRetryApprovalAdminNote(reason: string): string {
+  return `🔓 موافقة الأدمن على المحاولة الثانية — السبب: «${sanitizeQuizReason(reason)}»`;
+}
+
+export function buildRetryUsedAdminNote(reason: string): string {
+  return `تم استهلاك المحاولة الثانية — السبب: «${sanitizeQuizReason(reason)}»`;
+}
+
+export function parseQuizRetryRequestFromNote(note?: string): string | null {
+  if (!note) return null;
+  const match = note.match(/طلب محاولة ثانية\s*:\s*«([^»]+)»/);
+  return match?.[1]?.trim() || null;
+}
+
+export function parseQuizRetryApprovalFromAdminNote(adminNote?: string): {
+  approved: boolean;
+  used: boolean;
+  reason: string | null;
+} {
+  if (!adminNote) return { approved: false, used: false, reason: null };
+  const usedMatch = adminNote.match(/تم استهلاك المحاولة الثانية(?:\s*—\s*السبب\s*:\s*«([^»]+)»)?/);
+  if (usedMatch) {
+    return { approved: false, used: true, reason: usedMatch[1]?.trim() || null };
+  }
+  const approvedMatch = adminNote.match(/موافقة الأدمن على المحاولة الثانية(?:\s*—\s*السبب\s*:\s*«([^»]+)»)?/);
+  if (approvedMatch) {
+    return { approved: true, used: false, reason: approvedMatch[1]?.trim() || null };
+  }
+  return { approved: false, used: false, reason: null };
+}
 
 export interface DailyDevotion {
   dayNumber: number;
@@ -86,12 +141,19 @@ export interface AutoQuizAttemptRecord {
 
 export interface UserAutoQuizState {
   submission: TaskSubmission | undefined;
+  maxAttempts: number;
+  requiresAdminRetryApproval: boolean;
   attemptsUsed: number;
   remainingAttempts: number;
   bestPoints: number | null;
   scores: number[];
   isApproved: boolean;
   isPending: boolean;
+  retryRequested: boolean;
+  retryRequestReason: string | null;
+  retryApprovedByAdmin: boolean;
+  retryApprovalReason: string | null;
+  needsAdminApprovalForRetry: boolean;
   canAttempt: boolean;
   canReviewAnswers: boolean;
 }
@@ -242,6 +304,7 @@ export function loadAutoQuizAttempts(
   weekNumber: number,
   today: FastDate = todayFastDate()
 ): AutoQuizAttemptRecord {
+  const maxAttempts = getMaxQuizAttempts(weekNumber);
   try {
     const raw = localStorage.getItem(attemptsStorageKey(userId, weekNumber, today));
     if (!raw) return { attemptsUsed: 0, scores: [], bestPoints: 0 };
@@ -250,7 +313,7 @@ export function loadAutoQuizAttempts(
       ? parsed.scores.filter((n): n is number => typeof n === 'number' && Number.isFinite(n))
       : [];
     const attemptsUsed = Math.min(
-      MAX_QUIZ_ATTEMPTS,
+      maxAttempts,
       Math.max(typeof parsed.attemptsUsed === 'number' ? parsed.attemptsUsed : 0, scores.length)
     );
     const bestPoints =
@@ -285,17 +348,18 @@ function saveAutoQuizAttempts(
 
 /**
  * Increments attemptsUsed immediately when the participant starts an attempt,
- * ensuring refreshes or early exits still count against the 3-attempt cap.
+ * ensuring refreshes or early exits still count against the attempt cap.
  */
 export function recordAutoQuizAttemptStart(
   userId: string,
   weekNumber: number,
   today: FastDate = todayFastDate()
 ): AutoQuizAttemptRecord {
+  const maxAttempts = getMaxQuizAttempts(weekNumber);
   const current = loadAutoQuizAttempts(userId, weekNumber, today);
   const next: AutoQuizAttemptRecord = {
     ...current,
-    attemptsUsed: Math.min(MAX_QUIZ_ATTEMPTS, current.attemptsUsed + 1),
+    attemptsUsed: Math.min(maxAttempts, current.attemptsUsed + 1),
   };
   saveAutoQuizAttempts(userId, weekNumber, next, today);
   return next;
@@ -308,10 +372,11 @@ export function recordAutoQuizAttemptScore(
   attemptNumber?: number,
   today: FastDate = todayFastDate()
 ): AutoQuizAttemptRecord {
+  const maxAttempts = getMaxQuizAttempts(weekNumber);
   const current = loadAutoQuizAttempts(userId, weekNumber, today);
-  const nextScores = [...current.scores, earnedPoints].slice(0, MAX_QUIZ_ATTEMPTS);
+  const nextScores = [...current.scores, earnedPoints].slice(-maxAttempts);
   const nextAttemptsUsed = Math.min(
-    MAX_QUIZ_ATTEMPTS,
+    maxAttempts,
     Math.max(current.attemptsUsed, attemptNumber ?? 0, nextScores.length)
   );
   const nextBest = Math.max(current.bestPoints, earnedPoints, ...(nextScores.length ? nextScores : [0]));
@@ -331,13 +396,20 @@ export function getUserAutoQuizState(
   weekNumber: number,
   today: FastDate = todayFastDate()
 ): UserAutoQuizState {
+  const maxAttempts = getMaxQuizAttempts(weekNumber);
+  const needsAdminGate = requiresAdminRetryApproval(weekNumber);
   const submission = findUserAutoQuizSubmission(submissions, userId, weekNumber, today);
   const local = loadAutoQuizAttempts(userId, weekNumber, today);
   const noteParsed = parseQuizAttemptsFromNote(submission?.note);
 
+  const retryRequestReason = parseQuizRetryRequestFromNote(submission?.note);
+  const retryRequested = Boolean(retryRequestReason);
+  const retryApproval = parseQuizRetryApprovalFromAdminNote(submission?.adminNote);
+
+  const subAttempts = submission ? Math.max(1, noteParsed.attemptsUsed) : 0;
   const attemptsUsed = Math.min(
-    MAX_QUIZ_ATTEMPTS,
-    Math.max(local.attemptsUsed, noteParsed.attemptsUsed, submission ? 1 : 0)
+    maxAttempts,
+    Math.max(local.attemptsUsed, subAttempts)
   );
 
   const mergedScores =
@@ -345,7 +417,12 @@ export function getUserAutoQuizState(
 
   const isApproved = submission?.status === 'approved';
   const isPending = submission?.status === 'pending';
-  const remainingAttempts = isApproved ? 0 : Math.max(0, MAX_QUIZ_ATTEMPTS - attemptsUsed);
+  const remainingAttempts = isApproved ? 0 : Math.max(0, maxAttempts - attemptsUsed);
+
+  const retryApprovedByAdmin =
+    needsAdminGate && !isApproved && attemptsUsed < maxAttempts && retryApproval.approved;
+  const needsAdminApprovalForRetry =
+    needsAdminGate && !isApproved && attemptsUsed >= 1 && remainingAttempts > 0 && !retryApprovedByAdmin;
 
   const bestPoints = submission
     ? Math.max(submission.points, local.bestPoints)
@@ -353,17 +430,24 @@ export function getUserAutoQuizState(
       ? local.bestPoints
       : null;
 
-  const canAttempt = !isApproved && remainingAttempts > 0;
-  const canReviewAnswers = isApproved || (attemptsUsed >= MAX_QUIZ_ATTEMPTS && Boolean(submission));
+  const canAttempt = !isApproved && remainingAttempts > 0 && !needsAdminApprovalForRetry;
+  const canReviewAnswers = isApproved || (attemptsUsed >= maxAttempts && Boolean(submission));
 
   return {
     submission,
+    maxAttempts,
+    requiresAdminRetryApproval: needsAdminGate,
     attemptsUsed,
     remainingAttempts,
     bestPoints,
     scores: mergedScores,
     isApproved,
     isPending,
+    retryRequested,
+    retryRequestReason,
+    retryApprovedByAdmin,
+    retryApprovalReason: retryApproval.reason,
+    needsAdminApprovalForRetry,
     canAttempt,
     canReviewAnswers,
   };

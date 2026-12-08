@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PersonAdd
@@ -160,6 +161,13 @@ fun AdminDashboardScreen(
     onUpdateTask: (ChallengeTask) -> Unit,
     onUpdateConfig: (AppConfigEntity) -> Unit,
     onToggleQuizWeek: (Int, Boolean) -> Unit,
+    onApproveQuizRetry: (
+        userId: String,
+        weekNumber: Int,
+        reason: String,
+        submissionId: String?,
+        onDone: (Boolean) -> Unit
+    ) -> Unit,
     onSendAdminReminder: (
         OfficialReadingPlan.AdminReminderScope,
         List<String>,
@@ -203,6 +211,7 @@ fun AdminDashboardScreen(
     var showAddUserDialog by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
     var editingTask by remember { mutableStateOf<ChallengeTask?>(null) }
+    var retryApprovalTarget by remember { mutableStateOf<RetryApprovalTarget?>(null) }
 
     // 0) Direct Encouraging Reminder Dialog
     if (showReminderDialog) {
@@ -397,6 +406,118 @@ fun AdminDashboardScreen(
             },
             dismissButton = {
                 TextButton(onClick = { rejectingSubmission = null }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    // 4b) Approve Quiz 2nd Attempt Dialog (Weeks 2..5)
+    retryApprovalTarget?.let { target ->
+        var reasonText by remember(target.submission.id, target.requestedReason) {
+            mutableStateOf(target.requestedReason.orEmpty())
+        }
+        var isSubmitting by remember(target.submission.id) { mutableStateOf(false) }
+        val quickReasons = listOf(
+            "فصل الإنترنت أثناء الحل",
+            "إغلاق التطبيق بالخطأ",
+            "مشكلة تقنية في الجهاز",
+            "ظرف طارئ"
+        )
+        AlertDialog(
+            onDismissRequest = { if (!isSubmitting) retryApprovalTarget = null },
+            title = {
+                Text("🔓 فتح المحاولة الثانية • مسابقة الأسبوع ${target.weekNumber}")
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "المشارك: ${target.submission.userName} — سيتم فتح المحاولة الثانية والأخيرة وتوثيق سبب الإعادة في سجل المسابقة.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (!target.requestedReason.isNullOrBlank()) {
+                        Surface(
+                            color = PendingAmberBg,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, PendingAmber.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "سبب طلب المشارك: «${target.requestedReason}»",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PendingAmber,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        quickReasons.forEach { preset ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.clickable(enabled = !isSubmitting) {
+                                    reasonText = preset
+                                }
+                            ) {
+                                Text(
+                                    text = preset,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = reasonText,
+                        onValueChange = { reasonText = it },
+                        label = { Text("سبب السماح بالمحاولة الثانية (إجباري)") },
+                        placeholder = { Text("اكتب السبب بوضوح للتوثيق والمراجعة...") },
+                        enabled = !isSubmitting,
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_quiz_retry_reason_input")
+                    )
+                }
+            },
+            confirmButton = {
+                val trimmed = reasonText.trim()
+                Button(
+                    enabled = trimmed.length >= 3 && !isSubmitting,
+                    onClick = {
+                        isSubmitting = true
+                        onApproveQuizRetry(
+                            target.submission.userId,
+                            target.weekNumber,
+                            trimmed,
+                            target.submission.id
+                        ) { ok ->
+                            isSubmitting = false
+                            if (ok) retryApprovalTarget = null
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ApprovedEmerald),
+                    modifier = Modifier.testTag("admin_confirm_quiz_retry_button")
+                ) {
+                    Text(
+                        text = if (isSubmitting) "جاري الفتح..." else "موافقة وفتح المحاولة الثانية",
+                        color = Color.White
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isSubmitting,
+                    onClick = { retryApprovalTarget = null }
+                ) {
+                    Text("إلغاء")
+                }
             }
         )
     }
@@ -779,7 +900,10 @@ fun AdminDashboardScreen(
                     onApprove = { sub -> onReviewSubmission(sub.id, true, "") },
                     onReject = { sub -> rejectingSubmission = sub },
                     onApproveAll = onApproveAllPending,
-                    onApproveSelected = onApproveSelectedPending
+                    onApproveSelected = onApproveSelectedPending,
+                    onApproveQuizRetryClick = { sub, week, req ->
+                        retryApprovalTarget = RetryApprovalTarget(sub, week, req)
+                    }
                 )
                 1 -> AdminLeaderboardAndUsersTab(
                     entries = uiState.leaderboard,
@@ -801,6 +925,9 @@ fun AdminDashboardScreen(
                     onDeleteUserClick = { deletingUserEntry = it },
                     onNoPhoneFeedback = {
                         onFeedback("لا يوجد رقم واتساب مسجل لهذا المشارك — اضغط «تعديل» لإضافته")
+                    },
+                    onApproveQuizRetryClick = { sub, week, req ->
+                        retryApprovalTarget = RetryApprovalTarget(sub, week, req)
                     }
                 )
                 2 -> AdminSpiritualAnalyticsTab(
@@ -934,6 +1061,12 @@ private fun normalizeSearchDigits(raw: String): String {
     return sb.toString().trim()
 }
 
+private data class RetryApprovalTarget(
+    val submission: TaskSubmission,
+    val weekNumber: Int,
+    val requestedReason: String?
+)
+
 @Composable
 private fun AdminPendingQueueTab(
     pending: List<TaskSubmission>,
@@ -942,7 +1075,8 @@ private fun AdminPendingQueueTab(
     onApprove: (TaskSubmission) -> Unit,
     onReject: (TaskSubmission) -> Unit,
     onApproveAll: () -> Unit,
-    onApproveSelected: (List<String>) -> Unit
+    onApproveSelected: (List<String>) -> Unit,
+    onApproveQuizRetryClick: (TaskSubmission, Int, String?) -> Unit
 ) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val accentPointsColor = if (isDark) BrightGold else MidnightTeal
@@ -1664,6 +1798,93 @@ private fun AdminPendingQueueTab(
                                                 }
                                             }
 
+                                            val quizWeek = AutoContentBank.extractQuizWeekFromPeriodKey(sub.periodKey)
+                                            val needsAdminRetry = quizWeek != null && AutoContentBank.requiresAdminRetryApproval(quizWeek)
+                                            val retryReq = if (needsAdminRetry) AutoContentBank.parseQuizRetryRequestFromNote(sub.note) else null
+                                            val retryApproval = if (needsAdminRetry) AutoContentBank.parseQuizRetryApprovalFromAdminNote(sub.adminNote) else null
+                                            val quizAttemptsUsed = if (needsAdminRetry) AutoContentBank.parseQuizAttemptsFromNote(sub.note).attemptsUsed else 0
+                                            val canUnlockSecondAttempt =
+                                                needsAdminRetry &&
+                                                    quizWeek != null &&
+                                                    quizAttemptsUsed < AutoContentBank.getMaxQuizAttempts(quizWeek) &&
+                                                    retryApproval != null &&
+                                                    !retryApproval.approved &&
+                                                    !retryApproval.used
+
+                                            if (retryReq != null && retryApproval != null && !retryApproval.approved && !retryApproval.used) {
+                                                Surface(
+                                                    color = PendingAmberBg,
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    border = BorderStroke(1.dp, PendingAmber.copy(alpha = 0.55f)),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Text(
+                                                        text = "🔁 طلب محاولة ثانية من المشارك — السبب: «$retryReq»",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = PendingAmber,
+                                                        modifier = Modifier.padding(8.dp)
+                                                    )
+                                                }
+                                            } else if (retryApproval != null && retryApproval.approved) {
+                                                Surface(
+                                                    color = ApprovedEmeraldBg,
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    border = BorderStroke(1.dp, ApprovedEmerald.copy(alpha = 0.5f)),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Text(
+                                                        text = "🔓 المحاولة الثانية مفتوحة${if (!retryApproval.reason.isNullOrBlank()) " — السبب: «${retryApproval.reason}»" else ""}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = ApprovedEmerald,
+                                                        modifier = Modifier.padding(8.dp)
+                                                    )
+                                                }
+                                            } else if (retryApproval != null && retryApproval.used) {
+                                                Surface(
+                                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Text(
+                                                        text = "✓ تم استهلاك المحاولة الثانية${if (!retryApproval.reason.isNullOrBlank()) " — السبب: «${retryApproval.reason}»" else ""}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.padding(8.dp)
+                                                    )
+                                                }
+                                            }
+
+                                            if (canUnlockSecondAttempt && quizWeek != null) {
+                                                OutlinedButton(
+                                                    onClick = { onApproveQuizRetryClick(sub, quizWeek, retryReq) },
+                                                    border = BorderStroke(1.dp, WarmGold),
+                                                    colors = ButtonDefaults.outlinedButtonColors(
+                                                        containerColor = PendingAmberBg.copy(alpha = if (isDark) 0.16f else 0.75f),
+                                                        contentColor = if (isDark) BrightGold else PendingAmber
+                                                    ),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(38.dp)
+                                                        .testTag("pending_unlock_quiz_retry_${sub.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.LockOpen,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = "🔓 فتح المحاولة الثانية (مع تسجيل السبب)",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1905,7 +2126,8 @@ private fun AdminLeaderboardAndUsersTab(
     onDeleteBonusRecordClick: (LeaderboardEntry, TaskSubmission, Int) -> Unit,
     onEditUserClick: (LeaderboardEntry) -> Unit,
     onDeleteUserClick: (LeaderboardEntry) -> Unit,
-    onNoPhoneFeedback: () -> Unit
+    onNoPhoneFeedback: () -> Unit,
+    onApproveQuizRetryClick: (TaskSubmission, Int, String?) -> Unit
 ) {
     val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -2987,6 +3209,96 @@ private fun AdminLeaderboardAndUsersTab(
                                                                 )
                                                             }
 
+                                                            val profileQuizWeek = AutoContentBank.extractQuizWeekFromPeriodKey(sub.periodKey)
+                                                            val profileNeedsAdminRetry = profileQuizWeek != null && AutoContentBank.requiresAdminRetryApproval(profileQuizWeek)
+                                                            val profileRetryReq = if (profileNeedsAdminRetry) AutoContentBank.parseQuizRetryRequestFromNote(sub.note) else null
+                                                            val profileRetryApproval = if (profileNeedsAdminRetry) AutoContentBank.parseQuizRetryApprovalFromAdminNote(sub.adminNote) else null
+                                                            val profileAttemptsUsed = if (profileNeedsAdminRetry) AutoContentBank.parseQuizAttemptsFromNote(sub.note).attemptsUsed else 0
+                                                            val profileCanUnlockRetry =
+                                                                profileNeedsAdminRetry &&
+                                                                    profileQuizWeek != null &&
+                                                                    !isRejected &&
+                                                                    profileAttemptsUsed < AutoContentBank.getMaxQuizAttempts(profileQuizWeek) &&
+                                                                    profileRetryApproval != null &&
+                                                                    !profileRetryApproval.approved &&
+                                                                    !profileRetryApproval.used
+
+                                                            if (profileRetryReq != null && profileRetryApproval != null && !profileRetryApproval.approved && !profileRetryApproval.used) {
+                                                                Surface(
+                                                                    color = PendingAmberBg,
+                                                                    shape = RoundedCornerShape(8.dp),
+                                                                    border = BorderStroke(1.dp, PendingAmber.copy(alpha = 0.55f)),
+                                                                    modifier = Modifier.fillMaxWidth()
+                                                                ) {
+                                                                    Text(
+                                                                        text = "🔁 طلب محاولة ثانية من المشارك — السبب: «$profileRetryReq»",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        color = PendingAmber,
+                                                                        modifier = Modifier.padding(7.dp)
+                                                                    )
+                                                                }
+                                                            } else if (profileRetryApproval != null && profileRetryApproval.approved) {
+                                                                Surface(
+                                                                    color = ApprovedEmeraldBg,
+                                                                    shape = RoundedCornerShape(8.dp),
+                                                                    border = BorderStroke(1.dp, ApprovedEmerald.copy(alpha = 0.5f)),
+                                                                    modifier = Modifier.fillMaxWidth()
+                                                                ) {
+                                                                    Text(
+                                                                        text = "🔓 المحاولة الثانية مفتوحة${if (!profileRetryApproval.reason.isNullOrBlank()) " — السبب: «${profileRetryApproval.reason}»" else ""}",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        color = ApprovedEmerald,
+                                                                        modifier = Modifier.padding(7.dp)
+                                                                    )
+                                                                }
+                                                            } else if (profileRetryApproval != null && profileRetryApproval.used) {
+                                                                Surface(
+                                                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                                                    shape = RoundedCornerShape(8.dp),
+                                                                    modifier = Modifier.fillMaxWidth()
+                                                                ) {
+                                                                    Text(
+                                                                        text = "✓ تم استهلاك المحاولة الثانية${if (!profileRetryApproval.reason.isNullOrBlank()) " — السبب: «${profileRetryApproval.reason}»" else ""}",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                        modifier = Modifier.padding(7.dp)
+                                                                    )
+                                                                }
+                                                            }
+
+                                                            if (profileCanUnlockRetry && profileQuizWeek != null) {
+                                                                OutlinedButton(
+                                                                    onClick = {
+                                                                        onApproveQuizRetryClick(sub, profileQuizWeek, profileRetryReq)
+                                                                    },
+                                                                    border = BorderStroke(1.dp, WarmGold),
+                                                                    colors = ButtonDefaults.outlinedButtonColors(
+                                                                        containerColor = PendingAmberBg.copy(alpha = if (isDark) 0.16f else 0.75f),
+                                                                        contentColor = if (isDark) BrightGold else PendingAmber
+                                                                    ),
+                                                                    shape = RoundedCornerShape(9.dp),
+                                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                                    modifier = Modifier
+                                                                        .fillMaxWidth()
+                                                                        .height(36.dp)
+                                                                        .testTag("profile_unlock_quiz_retry_${sub.id}")
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Filled.LockOpen,
+                                                                        contentDescription = null,
+                                                                        modifier = Modifier.size(14.dp)
+                                                                    )
+                                                                    Spacer(modifier = Modifier.width(5.dp))
+                                                                    Text(
+                                                                        text = "🔓 فتح المحاولة الثانية (مع تسجيل السبب)",
+                                                                        fontSize = 11.sp,
+                                                                        fontWeight = FontWeight.Bold
+                                                                    )
+                                                                }
+                                                            }
+
                                                             Row(
                                                                 modifier = Modifier.fillMaxWidth(),
                                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -3192,7 +3504,7 @@ private fun AdminTasksAndQuizTab(
                     }
 
                     Text(
-                        text = "جميع المسابقات جاهزة تلقائياً (100 سؤال لكل أسبوع: 50 اختيار من متعدد + 50 صح وخطأ × 2 نقطة = 200 نقطة). عند التفعيل يظهر للمشاركين تنبيه التعليمات وتايمر 45 دقيقة، ويُتاح لكل مشترك 3 محاولات بحد أقصى مع احتساب أعلى درجة وإرسالها للمراجعة والاعتماد من الأدمن.",
+                        text = "جميع المسابقات جاهزة تلقائياً (100 سؤال لكل أسبوع: 50 اختيار من متعدد + 50 صح وخطأ × 2 نقطة = 200 نقطة • تايمر 45 دقيقة). الأسبوع الأول: 3 محاولات، ومن الأسبوع الثاني فصاعداً: محاولتان فقط بحد أقصى، ولا تُفتح المحاولة الثانية إلا بموافقة الأدمن وتوثيق سبب الإعادة.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -3284,7 +3596,11 @@ private fun AdminTasksAndQuizTab(
                                 ) {
                                     Text(
                                         text = if (isEnabled) {
-                                            "ظاهرة للشباب • تايمر 45 د • 3 محاولات • اعتماد الأدمن"
+                                            if (AutoContentBank.requiresAdminRetryApproval(quiz.weekNumber)) {
+                                                "ظاهرة للشباب • تايمر 45 د • محاولتان (الثانية بموافقة الأدمن + سبب)"
+                                            } else {
+                                                "ظاهرة للشباب • تايمر 45 د • 3 محاولات • اعتماد الأدمن"
+                                            }
                                         } else {
                                             "مخفية حتى التفعيل"
                                         },

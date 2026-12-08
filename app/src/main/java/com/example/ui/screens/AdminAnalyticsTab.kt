@@ -120,6 +120,7 @@ private data class PerTaskChartRow(
     val fullTitle: String,
     val shortTitle: String,
     val frequency: TaskFrequency,
+    val isKiahkTask: Boolean = false,
     val pct: Int,
     val completedCount: Int,
     val expectedTotal: Int,
@@ -214,6 +215,9 @@ private fun shortTaskName(title: String): String = when {
     title.length > 20 -> title.take(19) + "…"
     else -> title
 }
+
+private fun isKiahkTasbehaTask(task: ChallengeTask): Boolean =
+    task.id == "task_kiahk_tasbeha" || task.title.contains("كيهك")
 
 @Composable
 fun AdminSpiritualAnalyticsTab(
@@ -381,6 +385,7 @@ fun AdminSpiritualAnalyticsTab(
         today,
         safeUsers,
         safeWeekly,
+        weeklyTasks,
         safeDaily
     ) {
         val rows = mutableListOf<WeeklyChartPoint>()
@@ -454,11 +459,13 @@ fun AdminSpiritualAnalyticsTab(
                 activeDays.size.coerceAtLeast(1)
             }
 
+            val weekWeeklyDenom = weeklyTasks.count { !(w == 1 && isKiahkTasbehaTask(it)) }.coerceAtLeast(1)
+
             rows.add(
                 WeeklyChartPoint(
                     key = weekKey,
                     label = "أ$w",
-                    weeklyPct = min(100, ((weeklyPairs.size.toDouble() / (safeUsers * safeWeekly)) * 100.0).roundToInt()),
+                    weeklyPct = min(100, ((weeklyPairs.size.toDouble() / (safeUsers * weekWeeklyDenom)) * 100.0).roundToInt()),
                     dailyAvgPct = min(100, ((dailyPairs.size.toDouble() / (safeUsers * safeDaily * elapsed)) * 100.0).roundToInt()),
                     weeklyCompleted = weeklyPairs.size,
                     activeYouth = weekUsers.size
@@ -485,6 +492,7 @@ fun AdminSpiritualAnalyticsTab(
                 if (!isTrialNow && !FastCalendar.isOfficialSubmission(s)) return@forEach
                 completedCount++
             }
+            val isKiahkTask = isKiahkTasbehaTask(task)
             val expectedPeriodsPerUser = when (freq) {
                 TaskFrequency.DAILY -> {
                     if (isTrialNow) {
@@ -500,7 +508,14 @@ fun AdminSpiritualAnalyticsTab(
                         activeDays.coerceAtLeast(1)
                     }
                 }
-                TaskFrequency.WEEKLY -> elapsedWeeks
+                TaskFrequency.WEEKLY -> {
+                    // Kiahk Tasbeha begins in Week 2 and runs through Week 5 (4 weeks max)
+                    if (isKiahkTask) {
+                        if (isTrialNow) 0 else min(4, (elapsedWeeks - 1).coerceAtLeast(0))
+                    } else {
+                        elapsedWeeks
+                    }
+                }
                 TaskFrequency.ONCE -> 1
             }
             val expectedTotal = usersCount * expectedPeriodsPerUser
@@ -514,6 +529,7 @@ fun AdminSpiritualAnalyticsTab(
                 fullTitle = task.title,
                 shortTitle = shortTaskName(task.title),
                 frequency = freq,
+                isKiahkTask = isKiahkTask,
                 pct = pct,
                 completedCount = completedCount,
                 expectedTotal = expectedTotal,
@@ -740,10 +756,15 @@ fun AdminSpiritualAnalyticsTab(
                         icon = Icons.Filled.LocalFireDepartment,
                         modifier = Modifier.weight(1f)
                     )
+                    val currentWeekApplicableWeekly = if (isTrialNow) {
+                        weeklyTasks.size
+                    } else {
+                        weeklyTasks.count { !(currentWeek == 1 && isKiahkTasbehaTask(it)) }
+                    }
                     AnalyticsKpiCard(
                         title = if (isTrialNow) "الالتزام الأسبوعي (تجريبي)" else "الالتزام الأسبوعي (أ$currentWeek)",
                         value = "${currentWeekRow?.weeklyPct ?: 0}%",
-                        subtitle = "من ${weeklyTasks.size} مهام أسبوعية",
+                        subtitle = "من $currentWeekApplicableWeekly مهام أسبوعية",
                         accent = burgundyChartColor,
                         icon = Icons.Filled.CalendarMonth,
                         modifier = Modifier.weight(1f)
@@ -1583,8 +1604,13 @@ fun AdminSpiritualAnalyticsTab(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                val freqLabel = if (row.isKiahkTask) {
+                                    "أسبوعي • أ2–أ5 (4 أسابيع)"
+                                } else {
+                                    row.frequency.labelAr
+                                }
                                 Text(
-                                    text = "${row.shortTitle} (${row.frequency.labelAr})",
+                                    text = "${row.shortTitle} ($freqLabel)",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,

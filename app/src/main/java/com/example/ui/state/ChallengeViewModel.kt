@@ -311,6 +311,61 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun requestQuizRetry(
+        weekNumber: Int,
+        reason: String,
+        preferredTaskId: String = "task_weekly_exam_incarnation",
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        val user = uiState.value.activeUser ?: return
+        val quiz = AutoContentBank.getAutoWeeklyQuiz(appContext, weekNumber)
+        viewModelScope.launch {
+            val result = repository.requestQuizRetry(
+                user = user,
+                weekNumber = weekNumber,
+                quizTitle = quiz.titleAr,
+                maxPoints = quiz.maxPoints,
+                reason = reason,
+                preferredTaskId = preferredTaskId,
+                date = FastDate.today()
+            )
+            result.onSuccess { msg ->
+                emitMessage(msg)
+                onComplete(true)
+            }.onFailure { err ->
+                emitMessage(err.message ?: "تعذر إرسال طلب الإعادة")
+                onComplete(false)
+            }
+        }
+    }
+
+    fun approveQuizRetry(
+        userId: String,
+        weekNumber: Int,
+        reason: String,
+        submissionId: String? = null,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        val quiz = AutoContentBank.getAutoWeeklyQuiz(appContext, weekNumber)
+        viewModelScope.launch {
+            val result = repository.approveQuizRetry(
+                userId = userId,
+                weekNumber = weekNumber,
+                quizTitle = quiz.titleAr,
+                reason = reason,
+                submissionId = submissionId,
+                date = FastDate.today()
+            )
+            result.onSuccess { msg ->
+                emitMessage(msg)
+                onComplete(true)
+            }.onFailure { err ->
+                emitMessage(err.message ?: "تعذر فتح المحاولة الثانية")
+                onComplete(false)
+            }
+        }
+    }
+
     fun openAdmin() {
         _isAdminOpen.value = true
     }

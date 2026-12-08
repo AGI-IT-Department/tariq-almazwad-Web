@@ -33,10 +33,13 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
@@ -53,6 +56,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -106,10 +110,18 @@ private enum class AutoQuizPhase {
     BRIEFING,
     ACTIVE,
     SUBMITTED,
-    REVIEW
+    REVIEW,
+    LOCKED_RETRY
 }
 
 private val ARABIC_LETTERS = listOf("أ", "ب", "ج", "د")
+
+private val RETRY_REASON_QUICK_CHIPS = listOf(
+    "فصل الإنترنت أثناء الحل",
+    "إغلاق التطبيق أو Refresh بالخطأ",
+    "مشكلة تقنية في الجهاز",
+    "ظرف طارئ أثناء الامتحان"
+)
 
 @Composable
 fun AutoWeeklyQuizDialog(
@@ -127,6 +139,11 @@ fun AutoWeeklyQuizDialog(
         timedOut: Boolean,
         onDone: (Boolean) -> Unit
     ) -> Unit)? = null,
+    onRequestRetry: ((
+        weekNumber: Int,
+        reason: String,
+        onDone: (Boolean) -> Unit
+    ) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -134,21 +151,34 @@ fun AutoWeeklyQuizDialog(
 
     val resolvedState = quizState ?: remember(quiz.weekNumber, userId, completedPoints) {
         val local = AutoContentBank.loadAttempts(context, userId, quiz.weekNumber, today)
+        val maxAttempts = AutoContentBank.getMaxQuizAttempts(quiz.weekNumber)
+        val requiresAdminGate = AutoContentBank.requiresAdminRetryApproval(quiz.weekNumber)
         val isApproved = completedPoints != null
         val used = if (isApproved) maxOf(1, local.attemptsUsed) else local.attemptsUsed
-        val rem = if (isApproved) 0 else (AutoContentBank.MAX_QUIZ_ATTEMPTS - used).coerceAtLeast(0)
+        val rem = if (isApproved) 0 else (maxAttempts - used).coerceAtLeast(0)
+        val needsAdminApproval = requiresAdminGate && !isApproved && used >= 1 && rem > 0
         UserAutoQuizState(
             submission = null,
+            maxAttempts = maxAttempts,
+            requiresAdminRetryApproval = requiresAdminGate,
             attemptsUsed = used,
             remainingAttempts = rem,
             bestPoints = completedPoints ?: if (local.scores.isNotEmpty()) local.bestPoints else null,
             scores = local.scores,
             isApproved = isApproved,
             isPending = false,
-            canAttempt = !isApproved && rem > 0,
-            canReviewAnswers = isApproved || rem == 0
+            retryRequested = false,
+            retryRequestReason = null,
+            retryApprovedByAdmin = false,
+            retryApprovalReason = null,
+            needsAdminApprovalForRetry = needsAdminApproval,
+            canAttempt = !isApproved && rem > 0 && !needsAdminApproval,
+            canReviewAnswers = isApproved || (rem == 0 && !needsAdminApproval)
         )
     }
+
+    val maxAttempts = resolvedState.maxAttempts
+    val needsAdminGate = resolvedState.requiresAdminRetryApproval
 
     var localAttemptsUsed by remember(quiz.weekNumber, userId) {
         mutableIntStateOf(resolvedState.attemptsUsed)
@@ -176,16 +206,16 @@ fun AutoWeeklyQuizDialog(
     val effectiveRemaining = if (resolvedState.isApproved) {
         0
     } else {
-        (AutoContentBank.MAX_QUIZ_ATTEMPTS - localAttemptsUsed).coerceAtLeast(0)
+        (maxAttempts - localAttemptsUsed).coerceAtLeast(0)
     }
 
     var phase by remember(quiz.weekNumber, userId, adminPreview) {
         mutableStateOf(
             when {
                 adminPreview -> AutoQuizPhase.REVIEW
-                resolvedState.isApproved -> AutoQuizPhase.REVIEW
-                effectiveRemaining > 0 -> AutoQuizPhase.BRIEFING
-                else -> AutoQuizPhase.REVIEW
+                resolvedState.canReviewAnswers -> AutoQuizPhase.REVIEW
+                resolvedState.needsAdminApprovalForRetry -> AutoQuizPhase.LOCKED_RETRY
+                else -> AutoQuizPhase.BRIEFING
             }
         )
     }
@@ -194,7 +224,7 @@ fun AutoWeeklyQuizDialog(
     var section by remember { mutableStateOf(AutoQuizSectionTab.MCQ) }
     var onlyUnanswered by remember { mutableStateOf(false) }
     var draft by remember(quiz.weekNumber, userId) { mutableStateOf(AutoQuizDraft()) }
-    var activeAttemptNumber by remember { mutableIntStateOf((localAttemptsUsed + 1).coerceAtMost(AutoContentBank.MAX_QUIZ_ATTEMPTS)) }
+    var activeAttemptNumber by remember { mutableIntStateOf((localAttemptsUsed + 1).coerceAtMost(maxAttempts)) }
     var endsAtMs by remember { mutableLongStateOf(0L) }
     var remainingSeconds by remember { mutableIntStateOf(AutoContentBank.QUIZ_DURATION_SECONDS) }
     var hasAutoSubmitted by remember { mutableStateOf(false) }
@@ -203,6 +233,21 @@ fun AutoWeeklyQuizDialog(
     var isSubmitting by remember { mutableStateOf(false) }
     var showIncompleteConfirm by remember { mutableStateOf(false) }
     var showExitConfirm by remember { mutableStateOf(false) }
+
+    var retryReason by remember(quiz.weekNumber, userId) {
+        mutableStateOf(resolvedState.retryRequestReason.orEmpty())
+    }
+    var isSendingRetryRequest by remember { mutableStateOf(false) }
+    var retryRequestedLocal by remember(quiz.weekNumber, userId) {
+        mutableStateOf(resolvedState.retryRequested)
+    }
+    var retryReasonSentLocal by remember(quiz.weekNumber, userId) {
+        mutableStateOf(resolvedState.retryRequestReason)
+    }
+    var editingRetryRequest by remember { mutableStateOf(false) }
+
+    val effectiveRetryRequested = retryRequestedLocal || resolvedState.retryRequested
+    val effectiveRetryReason = retryReasonSentLocal ?: resolvedState.retryRequestReason
 
     val showAnswers = phase == AutoQuizPhase.REVIEW
 
@@ -259,7 +304,7 @@ fun AutoWeeklyQuizDialog(
             if (ok) {
                 val updatedBest = maxOf(localBestPoints ?: 0, grade.earnedPoints)
                 localBestPoints = updatedBest
-                localScores = (localScores + grade.earnedPoints).takeLast(AutoContentBank.MAX_QUIZ_ATTEMPTS)
+                localScores = (localScores + grade.earnedPoints).takeLast(maxAttempts)
                 submittedResult = grade
                 phase = AutoQuizPhase.SUBMITTED
             } else if (timedOut) {
@@ -371,7 +416,7 @@ fun AutoWeeklyQuizDialog(
                                             color = Color.White.copy(alpha = 0.15f)
                                         ) {
                                             Text(
-                                                text = "$activeAttemptNumber/${AutoContentBank.MAX_QUIZ_ATTEMPTS}",
+                                                text = "$activeAttemptNumber/$maxAttempts",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = BrightGold,
                                                 fontWeight = FontWeight.ExtraBold,
@@ -573,7 +618,7 @@ fun AutoWeeklyQuizDialog(
                 // Body by Phase
                 when (phase) {
                     AutoQuizPhase.BRIEFING -> {
-                        val nextAttemptNum = (localAttemptsUsed + 1).coerceAtMost(AutoContentBank.MAX_QUIZ_ATTEMPTS)
+                        val nextAttemptNum = (localAttemptsUsed + 1).coerceAtMost(maxAttempts)
                         Column(
                             modifier = Modifier
                                 .weight(1f)
@@ -582,6 +627,45 @@ fun AutoWeeklyQuizDialog(
                                 .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            if (resolvedState.retryApprovedByAdmin && needsAdminGate) {
+                                Card(
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = CardDefaults.cardColors(containerColor = ApprovedEmeraldBg),
+                                    border = BorderStroke(1.2.dp, ApprovedEmerald)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.LockOpen,
+                                            contentDescription = null,
+                                            tint = ApprovedEmerald,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = "تمت موافقة الأدمن على فتح المحاولة الثانية (الأخيرة) لك 🔓",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = ApprovedEmerald,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                            if (!resolvedState.retryApprovalReason.isNullOrBlank()) {
+                                                Text(
+                                                    text = "السبب الموثّق: «${resolvedState.retryApprovalReason}»",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MidnightTealDark,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             if (localAttemptsUsed > 0) {
                                 Card(
                                     shape = RoundedCornerShape(18.dp),
@@ -605,7 +689,7 @@ fun AutoWeeklyQuizDialog(
                                                 modifier = Modifier.size(20.dp)
                                             )
                                             Text(
-                                                text = "المحاولة التالية: $nextAttemptNum من ${AutoContentBank.MAX_QUIZ_ATTEMPTS} (متبقي $effectiveRemaining محاولة)",
+                                                text = "المحاولة التالية: $nextAttemptNum من $maxAttempts (متبقي $effectiveRemaining محاولة)",
                                                 style = MaterialTheme.typography.titleSmall,
                                                 color = PendingAmber,
                                                 fontWeight = FontWeight.ExtraBold
@@ -683,12 +767,21 @@ fun AutoWeeklyQuizDialog(
                                         title = "امتحان مفتوح الكتاب (Open Book) — من خارج الجهاز",
                                         body = "مسموح بالاستعانة بالكتاب المقدس وكتاب «في تجسد الكلمة» ورقياً أو من جهاز آخر (خارج الجهاز الذي تمتحن عليه) حتى لا يفصل منك، مع ضبط السرعة والوقت."
                                     )
-                                    RuleBulletRow(
-                                        icon = Icons.Filled.Security,
-                                        tint = WarmGold,
-                                        title = "حد أقصى 3 محاولات واحتساب أعلى نتيجة بعد اعتماد الأدمن",
-                                        body = "إذا فصل منك أو لم تُكمل، متاح لك محاولتان إضافيتان (إجمالي 3 محاولات)، ويتم احتساب أعلى درجة فقط وتُضاف لرصيدك بعد اعتماد الأدمن."
-                                    )
+                                    if (needsAdminGate) {
+                                        RuleBulletRow(
+                                            icon = Icons.Filled.Lock,
+                                            tint = NativityBurgundy,
+                                            title = "تنبيه هام (من الأسبوع الثاني): محاولتان فقط — والثانية بموافقة الأدمن!",
+                                            body = "الحد الأقصى للمسابقة محاولتان فقط (2). المحاولة الأولى متاحة مباشرة، أما المحاولة الثانية فتظل مغلقة ولا يُسمح بها إلا بعد الرجوع للأدمن وتوضيح سبب الإعادة للحصول على موافقته. تُحتسب أعلى درجة بعد اعتماد الأدمن."
+                                        )
+                                    } else {
+                                        RuleBulletRow(
+                                            icon = Icons.Filled.Security,
+                                            tint = WarmGold,
+                                            title = "حد أقصى $maxAttempts محاولات واحتساب أعلى نتيجة بعد اعتماد الأدمن",
+                                            body = "إذا فصل منك أو لم تُكمل، متاح لك محاولتان إضافيتان (إجمالي $maxAttempts محاولات)، ويتم احتساب أعلى درجة فقط وتُضاف لرصيدك بعد اعتماد الأدمن."
+                                        )
+                                    }
                                 }
                             }
 
@@ -718,7 +811,11 @@ fun AutoWeeklyQuizDialog(
                                         colors = CheckboxDefaults.colors(checkedColor = ApprovedEmerald)
                                     )
                                     Text(
-                                        text = "قرأت التعليمات وأعلم أن المدة 45 دقيقة فقط ولن أغلق التطبيق أثناء الحل، وستُضاف أعلى نتيجة بعد اعتماد الأدمن.",
+                                        text = if (needsAdminGate) {
+                                            "قرأت التعليمات وأعلم أن الحد الأقصى محاولتان فقط وأن المحاولة الثانية لا تُفتح إلا بموافقة الأدمن بعد توضيح السبب، ولن أغلق التطبيق أثناء الحل."
+                                        } else {
+                                            "قرأت التعليمات وأعلم أن المدة 45 دقيقة فقط ولن أغلق التطبيق أثناء الحل، وستُضاف أعلى نتيجة بعد اعتماد الأدمن."
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         fontWeight = FontWeight.Bold
@@ -763,7 +860,7 @@ fun AutoWeeklyQuizDialog(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "ابدأ المسابقة الآن — المحاولة $nextAttemptNum/3 (45:00)",
+                                        text = "ابدأ المسابقة الآن — المحاولة $nextAttemptNum/$maxAttempts (45:00)",
                                         color = Color.White,
                                         fontWeight = FontWeight.ExtraBold
                                     )
@@ -772,10 +869,265 @@ fun AutoWeeklyQuizDialog(
                         }
                     }
 
+                    AutoQuizPhase.LOCKED_RETRY -> {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Card(
+                                shape = RoundedCornerShape(22.dp),
+                                colors = CardDefaults.cardColors(containerColor = MidnightTeal),
+                                border = BorderStroke(1.5.dp, WarmGold)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = PendingAmber.copy(alpha = 0.25f),
+                                            border = BorderStroke(1.dp, WarmGold)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Lock,
+                                                contentDescription = null,
+                                                tint = BrightGold,
+                                                modifier = Modifier
+                                                    .padding(10.dp)
+                                                    .size(26.dp)
+                                            )
+                                        }
+                                        Column {
+                                            Text(
+                                                text = "المحاولة الثانية مغلقة بانتظار موافقة الأدمن",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = BrightGold,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                            Text(
+                                                text = "أتممت المحاولة 1 من $maxAttempts",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                            if (localBestPoints != null) {
+                                                Text(
+                                                    text = "نتيجتك المسجلة حتى الآن: $localBestPoints / ${quiz.maxPoints} نقطة (بانتظار اعتماد الأدمن)",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = Color.White.copy(alpha = 0.88f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = "من الأسبوع الثاني: الحد الأقصى للمسابقة محاولتان فقط، ولا يُسمح ببدء المحاولة الثانية إلا بعد موافقة الأدمن وتوضيح سبب الإعادة. تبقى الإجابات الصحيحة مخفية لحين الاعتماد أو إتمام المحاولة الثانية.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.9f)
+                                    )
+                                }
+                            }
+
+                            Card(
+                                shape = RoundedCornerShape(20.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    if (effectiveRetryRequested && !editingRetryRequest) {
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = PendingAmberBg,
+                                            border = BorderStroke(1.dp, PendingAmber)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "⏳ تم إرسال طلب المحاولة الثانية للأدمن",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    color = PendingAmber,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                                if (!effectiveRetryReason.isNullOrBlank()) {
+                                                    Text(
+                                                        text = "السبب المُرسل: «$effectiveRetryReason»",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MidnightTealDark,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                                Text(
+                                                    text = "فور موافقة الأدمن وفتح المحاولة الثانية سيظهر لك زر البدء مباشرة في التطبيق.",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MidnightTealDark
+                                                )
+                                            }
+                                        }
+                                        if (onRequestRetry != null) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    retryReason = effectiveRetryReason.orEmpty()
+                                                    editingRetryRequest = true
+                                                },
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 48.dp)
+                                            ) {
+                                                Text("تعديل سبب الطلب", fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    } else if (onRequestRetry != null) {
+                                        Text(
+                                            text = "طلب فتح المحاولة الثانية من الأدمن",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MidnightTeal,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                        Text(
+                                            text = "اذكر بوضوح سبب الحاجة لإعادة المحاولة ليتمكن الأدمن من مراجعته وفتح المحاولة الثانية لك:",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            RETRY_REASON_QUICK_CHIPS.chunked(2).forEach { rowChips ->
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    rowChips.forEach { chip ->
+                                                        val picked = retryReason.trim() == chip
+                                                        Surface(
+                                                            onClick = { retryReason = chip },
+                                                            shape = RoundedCornerShape(50),
+                                                            color = if (picked) MidnightTeal else PendingAmberBg,
+                                                            border = BorderStroke(
+                                                                1.dp,
+                                                                if (picked) MidnightTeal else WarmGold
+                                                            ),
+                                                            modifier = Modifier.weight(1f)
+                                                        ) {
+                                                            Text(
+                                                                text = chip,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = if (picked) Color.White else MidnightTealDark,
+                                                                fontWeight = FontWeight.Bold,
+                                                                textAlign = TextAlign.Center,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        OutlinedTextField(
+                                            value = retryReason,
+                                            onValueChange = { if (it.length <= 140) retryReason = it },
+                                            label = { Text("سبب طلب المحاولة الثانية (إلزامي)") },
+                                            placeholder = { Text("مثال: فصل النت أثناء الحل...") },
+                                            minLines = 2,
+                                            maxLines = 3,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("quiz_retry_reason_input")
+                                        )
+
+                                        Button(
+                                            onClick = {
+                                                val trimmed = retryReason.trim()
+                                                if (trimmed.length >= 3 && !isSendingRetryRequest) {
+                                                    isSendingRetryRequest = true
+                                                    onRequestRetry(quiz.weekNumber, trimmed) { ok ->
+                                                        isSendingRetryRequest = false
+                                                        if (ok) {
+                                                            retryRequestedLocal = true
+                                                            retryReasonSentLocal = trimmed
+                                                            editingRetryRequest = false
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            enabled = !isSendingRetryRequest && retryReason.trim().length >= 3,
+                                            colors = ButtonDefaults.buttonColors(containerColor = NativityBurgundy),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("quiz_request_retry_submit")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                                contentDescription = null,
+                                                tint = BrightGold,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = if (isSendingRetryRequest) {
+                                                    "جارٍ إرسال الطلب للأدمن..."
+                                                } else {
+                                                    "إرسال طلب المحاولة الثانية للأدمن"
+                                                },
+                                                color = Color.White,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shadowElevation = 6.dp
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                            ) {
+                                Button(
+                                    onClick = onDismiss,
+                                    colors = ButtonDefaults.buttonColors(containerColor = MidnightTeal),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                ) {
+                                    Text("العودة إلى التطبيق", color = Color.White, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
                     AutoQuizPhase.SUBMITTED -> {
                         val grade = submittedResult
                         val bestSaved = maxOf(localBestPoints ?: 0, grade?.earnedPoints ?: 0)
-                        val remainingAfter = (AutoContentBank.MAX_QUIZ_ATTEMPTS - localAttemptsUsed).coerceAtLeast(0)
+                        val remainingAfter = (maxAttempts - localAttemptsUsed).coerceAtLeast(0)
+                        val needsAdminApprovalAfter =
+                            needsAdminGate && !resolvedState.isApproved && remainingAfter > 0 && !resolvedState.retryApprovedByAdmin
 
                         Column(
                             modifier = Modifier
@@ -819,7 +1171,7 @@ fun AutoWeeklyQuizDialog(
                                                 text = if (wasTimedOut) {
                                                     "انتهى وقت الـ 45 دقيقة وأُرسلت إجاباتك تلقائياً ⏱️"
                                                 } else {
-                                                    "تم إرسال المحاولة $activeAttemptNumber/${AutoContentBank.MAX_QUIZ_ATTEMPTS} بنجاح ⏳"
+                                                    "تم إرسال المحاولة $activeAttemptNumber/$maxAttempts بنجاح ⏳"
                                                 },
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = BrightGold,
@@ -901,20 +1253,20 @@ fun AutoWeeklyQuizDialog(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
-                                        text = if (remainingAfter > 0) {
-                                            "متبقي لك $remainingAfter محاولة إضافية لتحسين نتيجتك"
-                                        } else {
-                                            "استخدمت جميع المحاولات المتاحة (${AutoContentBank.MAX_QUIZ_ATTEMPTS}/${AutoContentBank.MAX_QUIZ_ATTEMPTS})"
+                                        text = when {
+                                            needsAdminApprovalAfter -> "المحاولة الثانية مغلقة — تتطلب موافقة الأدمن"
+                                            remainingAfter > 0 -> "متبقي لك $remainingAfter محاولة إضافية لتحسين نتيجتك"
+                                            else -> "استخدمت جميع المحاولات المتاحة ($maxAttempts/$maxAttempts)"
                                         },
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = MidnightTeal,
+                                        color = if (needsAdminApprovalAfter) NativityBurgundy else MidnightTeal,
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                     Text(
-                                        text = if (remainingAfter > 0) {
-                                            "نموذج الإجابات الصحيحة يظل مخفياً طالما لديك محاولات متبقية، وسيتم الاحتفاظ بأعلى درجة تحققها في أي محاولة."
-                                        } else {
-                                            "تم حفظ أعلى درجة حققتها ($bestSaved نقطة) للمراجعة والاعتماد من الأدمن. يمكنك الآن مراجعة الإجابات الصحيحة."
+                                        text = when {
+                                            needsAdminApprovalAfter -> "لإعادة المحاولة الثانية في مسابقة الأسبوع ${quiz.weekNumber} يجب الرجوع للأدمن وتوضيح سبب الإعادة للحصول على موافقته. تظل الإجابات الصحيحة مخفية لحين الاعتماد أو إتمام المحاولة الثانية."
+                                            remainingAfter > 0 -> "نموذج الإجابات الصحيحة يظل مخفياً طالما لديك محاولات متبقية، وسيتم الاحتفاظ بأعلى درجة تحققها في أي محاولة."
+                                            else -> "تم حفظ أعلى درجة حققتها ($bestSaved نقطة) للمراجعة والاعتماد من الأدمن. يمكنك الآن مراجعة الإجابات الصحيحة."
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -942,7 +1294,31 @@ fun AutoWeeklyQuizDialog(
                                 ) {
                                     Text("إغلاق")
                                 }
-                                if (remainingAfter > 0) {
+                                if (needsAdminApprovalAfter) {
+                                    if (onRequestRetry != null) {
+                                        Button(
+                                            onClick = { phase = AutoQuizPhase.LOCKED_RETRY },
+                                            colors = ButtonDefaults.buttonColors(containerColor = NativityBurgundy),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier
+                                                .weight(1.4f)
+                                                .heightIn(min = 48.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Lock,
+                                                contentDescription = null,
+                                                tint = BrightGold,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "طلب المحاولة الثانية",
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                } else if (remainingAfter > 0) {
                                     Button(
                                         onClick = {
                                             ackChecked = false
@@ -955,7 +1331,7 @@ fun AutoWeeklyQuizDialog(
                                             .heightIn(min = 48.dp)
                                     ) {
                                         Text(
-                                            text = "محاولة جديدة (${localAttemptsUsed + 1}/3)",
+                                            text = "محاولة جديدة (${localAttemptsUsed + 1}/$maxAttempts)",
                                             color = Color.White,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -1470,7 +1846,12 @@ fun AutoWeeklyQuizDialog(
             },
             text = {
                 Text(
-                    text = "لقد بدأت المحاولة $activeAttemptNumber من ${AutoContentBank.MAX_QUIZ_ATTEMPTS} والتايمر يعمل الآن (${AutoContentBank.formatCountdown(remainingSeconds)} متبقية). الخروج بدون إرسال سيُنهي هذه المحاولة دون حفظ درجتها. يُفضَّل إكمال الحل أو إرسال إجاباتك الحالية ($totalAnswered/$totalItems)."
+                    text = "لقد بدأت المحاولة $activeAttemptNumber من $maxAttempts والتايمر يعمل الآن (${AutoContentBank.formatCountdown(remainingSeconds)} متبقية). الخروج بدون إرسال سيُنهي هذه المحاولة دون حفظ درجتها." +
+                        if (needsAdminGate && activeAttemptNumber < maxAttempts) {
+                            " وتذكّر أن المحاولة الثانية لا تُفتح إلا بموافقة الأدمن بعد توضيح السبب."
+                        } else {
+                            " يُفضَّل إكمال الحل أو إرسال إجاباتك الحالية ($totalAnswered/$totalItems)."
+                        }
                 )
             },
             confirmButton = {

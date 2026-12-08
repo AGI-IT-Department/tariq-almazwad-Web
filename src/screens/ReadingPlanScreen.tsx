@@ -12,6 +12,7 @@ import {
   PlayCircle,
   Sparkles,
   Trophy,
+  Unlock,
 } from 'lucide-react';
 import type { AppConfig, ChallengeTask, TaskSubmission } from '../types';
 import { FastCalendar, todayFastDate } from '../lib/fastCalendar';
@@ -25,7 +26,6 @@ import {
   getAutoWeeklyQuiz,
   getEnabledQuizWeeks,
   getUserAutoQuizState,
-  MAX_QUIZ_ATTEMPTS,
 } from '../lib/autoContent';
 import { StatusBadge, TaskSubmissionSheet } from '../components/SharedUi';
 import { AutoWeeklyQuizModal } from '../components/AutoWeeklyQuizModal';
@@ -44,6 +44,11 @@ interface ReadingPlanScreenProps {
     preferredTaskId?: string,
     options?: { attemptNumber?: number; timedOut?: boolean }
   ) => Promise<boolean>;
+  onRequestQuizRetry?: (
+    weekNumber: number,
+    reason: string,
+    preferredTaskId?: string
+  ) => Promise<boolean>;
   onFeedback?: (msg: string) => void;
 }
 
@@ -54,6 +59,7 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
   appConfig,
   onSubmitTask,
   onSubmitAutoQuiz,
+  onRequestQuizRetry,
   onFeedback,
 }) => {
   const today = useMemo(() => todayFastDate(), []);
@@ -127,6 +133,12 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
               'task_weekly_exam_incarnation',
               options
             )
+          }
+          onRequestRetry={
+            onRequestQuizRetry
+              ? (weekNumber, reason) =>
+                  onRequestQuizRetry(weekNumber, reason, 'task_weekly_exam_incarnation')
+              : undefined
           }
           onClose={() => setActiveAutoQuizWeek(null)}
         />
@@ -268,7 +280,11 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
             </div>
 
             <p className="text-xs leading-relaxed text-ink-muted">
-              {activeAutoQuizData.subtitleAr} — 100 سؤال (200 نقطة) • تايمر 45 دقيقة • حتى {MAX_QUIZ_ATTEMPTS} محاولات وتُحتسب أعلى درجة بعد اعتماد الأدمن.
+              {activeAutoQuizData.subtitleAr} — 100 سؤال (200 نقطة) • تايمر 45 دقيقة •{' '}
+              {activeWeekQuizState.requiresAdminRetryApproval
+                ? `حد أقصى محاولتان (2) — والمحاولة الثانية بموافقة الأدمن بعد توضيح السبب`
+                : `حتى ${activeWeekQuizState.maxAttempts} محاولات وتُحتسب أعلى درجة بعد اعتماد الأدمن`}
+              .
             </p>
 
             {isActiveWeekQuizEnabled && !activeWeekQuizState.isApproved && (
@@ -280,6 +296,11 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
                 <p>
                   ممنوع عمل Refresh أثناء الحل، ويُفضّل الفتح من لابتوب أو كمبيوتر. الامتحان مفتوح (الإنجيل والكتاب من خارج الجهاز) والوقت 45 دقيقة فقط.
                 </p>
+                {activeWeekQuizState.requiresAdminRetryApproval && (
+                  <p className="font-extrabold text-burgundy">
+                    🔒 من الأسبوع الثاني: محاولتان فقط (2)، والمحاولة الثانية لا تُفتح إلا بموافقة الأدمن بعد توضيح سبب الإعادة.
+                  </p>
+                )}
               </div>
             )}
 
@@ -312,8 +333,30 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
                         </span>
                       </span>
                       <span>
-                        المحاولات: {activeWeekQuizState.attemptsUsed}/{MAX_QUIZ_ATTEMPTS}
+                        المحاولات: {activeWeekQuizState.attemptsUsed}/{activeWeekQuizState.maxAttempts}
                       </span>
+                    </div>
+                  )}
+                  {activeWeekQuizState.retryApprovedByAdmin && activeWeekQuizState.canAttempt && (
+                    <div className="flex items-start gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-emerald-900">
+                      <Unlock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                      <span>
+                        تمت موافقة الأدمن على فتح المحاولة الثانية
+                        {activeWeekQuizState.retryApprovalReason
+                          ? ` — السبب: «${activeWeekQuizState.retryApprovalReason}»`
+                          : ''}
+                      </span>
+                    </div>
+                  )}
+                  {activeWeekQuizState.needsAdminApprovalForRetry && (
+                    <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] font-bold text-amber-950">
+                      {activeWeekQuizState.retryRequested
+                        ? `⏳ تم إرسال طلب المحاولة الثانية للأدمن${
+                            activeWeekQuizState.retryRequestReason
+                              ? ` («${activeWeekQuizState.retryRequestReason}»)`
+                              : ''
+                          } — بانتظار الموافقة`
+                        : '🔒 المحاولة الثانية مغلقة — تتطلب موافقة الأدمن بعد توضيح سبب الإعادة'}
                     </div>
                   )}
                   {activeWeekQuizState.canAttempt ? (
@@ -327,9 +370,28 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
                       <span>
                         {isAfterEnd
                           ? 'انتهت فترة التحدي'
-                          : activeWeekQuizState.attemptsUsed > 0
-                            ? `محاولة إضافية لتحسين الدرجة (متبقي ${activeWeekQuizState.remainingAttempts} من ${MAX_QUIZ_ATTEMPTS})`
-                            : `ابدأ ${activeAutoQuizData.titleAr} (45 دقيقة • ${MAX_QUIZ_ATTEMPTS} محاولات)`}
+                          : activeWeekQuizState.retryApprovedByAdmin
+                            ? `ابدأ المحاولة الثانية (مفتوحة بموافقة الأدمن • 2/${activeWeekQuizState.maxAttempts})`
+                            : activeWeekQuizState.attemptsUsed > 0
+                              ? `محاولة إضافية لتحسين الدرجة (متبقي ${activeWeekQuizState.remainingAttempts} من ${activeWeekQuizState.maxAttempts})`
+                              : `ابدأ ${activeAutoQuizData.titleAr} (45 دقيقة • ${
+                                  activeWeekQuizState.requiresAdminRetryApproval
+                                    ? 'محاولتان — الثانية بموافقة الأدمن'
+                                    : `${activeWeekQuizState.maxAttempts} محاولات`
+                                })`}
+                      </span>
+                    </button>
+                  ) : activeWeekQuizState.needsAdminApprovalForRetry ? (
+                    <button
+                      type="button"
+                      onClick={() => setActiveAutoQuizWeek(activeWeekNum)}
+                      className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-burgundy/40 bg-burgundy/10 px-3.5 text-xs font-extrabold text-burgundy hover:bg-burgundy hover:text-white"
+                    >
+                      <Lock className="h-4 w-4" />
+                      <span>
+                        {activeWeekQuizState.retryRequested
+                          ? 'عرض حالة طلب المحاولة الثانية'
+                          : 'طلب المحاولة الثانية من الأدمن (توضيح السبب)'}
                       </span>
                     </button>
                   ) : (
@@ -339,7 +401,9 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
                       className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-midnight/25 bg-white px-3.5 text-xs font-bold text-midnight hover:bg-midnight hover:text-white"
                     >
                       <Eye className="h-4 w-4" />
-                      <span>مراجعة الإجابات (استُخدمت الـ {MAX_QUIZ_ATTEMPTS} محاولات)</span>
+                      <span>
+                        مراجعة الإجابات (استُخدمت الـ {activeWeekQuizState.maxAttempts} محاولات)
+                      </span>
                     </button>
                   )}
                 </div>
@@ -479,8 +543,26 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
                             قيد اعتماد الأدمن • الأعلى: {weekQuizState.bestPoints ?? 0}/{weekQuiz.maxPoints}
                           </span>
                           <span>
-                            المحاولات: {weekQuizState.attemptsUsed}/{MAX_QUIZ_ATTEMPTS}
+                            المحاولات: {weekQuizState.attemptsUsed}/{weekQuizState.maxAttempts}
                           </span>
+                        </div>
+                      )}
+                      {weekQuizState.retryApprovedByAdmin && weekQuizState.canAttempt && (
+                        <div className="flex items-start gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-900">
+                          <Unlock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                          <span>
+                            المحاولة الثانية مفتوحة بموافقة الأدمن
+                            {weekQuizState.retryApprovalReason
+                              ? ` («${weekQuizState.retryApprovalReason}»)`
+                              : ''}
+                          </span>
+                        </div>
+                      )}
+                      {weekQuizState.needsAdminApprovalForRetry && (
+                        <div className="rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-950">
+                          {weekQuizState.retryRequested
+                            ? `⏳ تم إرسال طلب المحاولة الثانية للأدمن — بانتظار الموافقة`
+                            : '🔒 المحاولة الثانية مغلقة — تتطلب موافقة الأدمن بعد توضيح السبب'}
                         </div>
                       )}
                       {weekQuizState.canAttempt ? (
@@ -492,9 +574,28 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
                         >
                           <PlayCircle className="h-4 w-4 text-gold-bright" />
                           <span>
-                            {weekQuizState.attemptsUsed > 0
-                              ? `محاولة إضافية (متبقي ${weekQuizState.remainingAttempts} من ${MAX_QUIZ_ATTEMPTS})`
-                              : `ابدأ ${weekQuiz.titleAr} (45 دقيقة • ${MAX_QUIZ_ATTEMPTS} محاولات)`}
+                            {weekQuizState.retryApprovedByAdmin
+                              ? `ابدأ المحاولة الثانية (2/${weekQuizState.maxAttempts})`
+                              : weekQuizState.attemptsUsed > 0
+                                ? `محاولة إضافية (متبقي ${weekQuizState.remainingAttempts} من ${weekQuizState.maxAttempts})`
+                                : `ابدأ ${weekQuiz.titleAr} (45 دقيقة • ${
+                                    weekQuizState.requiresAdminRetryApproval
+                                      ? 'محاولتان — الثانية بموافقة الأدمن'
+                                      : `${weekQuizState.maxAttempts} محاولات`
+                                  })`}
+                          </span>
+                        </button>
+                      ) : weekQuizState.needsAdminApprovalForRetry ? (
+                        <button
+                          type="button"
+                          onClick={() => setActiveAutoQuizWeek(week.weekNumber)}
+                          className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-burgundy/40 bg-burgundy/10 px-3 text-xs font-extrabold text-burgundy hover:bg-burgundy hover:text-white"
+                        >
+                          <Lock className="h-3.5 w-3.5" />
+                          <span>
+                            {weekQuizState.retryRequested
+                              ? 'عرض حالة طلب المحاولة الثانية'
+                              : 'طلب المحاولة الثانية من الأدمن'}
                           </span>
                         </button>
                       ) : (
@@ -504,7 +605,9 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
                           className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-midnight/25 bg-white px-3 text-xs font-bold text-midnight hover:bg-midnight hover:text-white"
                         >
                           <Eye className="h-4 w-4" />
-                          <span>مراجعة الإجابات (استُخدمت الـ {MAX_QUIZ_ATTEMPTS} محاولات)</span>
+                          <span>
+                            مراجعة الإجابات (استُخدمت الـ {weekQuizState.maxAttempts} محاولات)
+                          </span>
                         </button>
                       )}
                     </div>

@@ -584,6 +584,8 @@ function computeAdminDataset(
   const activeTasks = sortedTasks.filter((t) => t.isActive);
   const activeDailyTasks = activeTasks.filter((t) => t.frequency === 'daily');
   const activeWeeklyTasks = activeTasks.filter((t) => t.frequency === 'weekly');
+  const isKiahkTasbehaTask = (task: ChallengeTask): boolean =>
+    task.id === 'task_kiahk_tasbeha' || task.title.includes('كيهك');
 
   const taskById = new Map<string, ChallengeTask>();
   tasks.forEach((t) => taskById.set(t.id, t));
@@ -773,16 +775,21 @@ function computeAdminDataset(
         ? Math.max(1, Math.min(daysInWeek, ((FastCalendar.currentFastDayIndex(today) - 1) % 7) + 1))
         : Math.max(activeDays.size, 1);
 
+    const weekWeeklyDenom = Math.max(
+      activeWeeklyTasks.filter((t) => !(w === 1 && isKiahkTasbehaTask(t))).length,
+      1
+    );
+
     weeklyTrendRows.push({
       key: weekKey,
       label: `الأسبوع ${w}`,
       weeklyAllPct: Math.min(
         100,
-        Math.round((weeklyAll.size / (safeUsersCount * safeWeeklyCount)) * 100)
+        Math.round((weeklyAll.size / (safeUsersCount * weekWeeklyDenom)) * 100)
       ),
       weeklyApprovedPct: Math.min(
         100,
-        Math.round((weeklyApproved.size / (safeUsersCount * safeWeeklyCount)) * 100)
+        Math.round((weeklyApproved.size / (safeUsersCount * weekWeeklyDenom)) * 100)
       ),
       dailyAvgPct: Math.min(
         100,
@@ -828,7 +835,12 @@ function computeAdminDataset(
         expectedPeriodsPerUser = Math.max(activeDays, 1);
       }
     } else if (task.frequency === 'weekly') {
-      expectedPeriodsPerUser = elapsedWeeks;
+      // Kiahk Tasbeha starts in Week 2 and spans 4 weeks (Weeks 2..5)
+      expectedPeriodsPerUser = isKiahkTasbehaTask(task)
+        ? isTrialNow
+          ? 0
+          : Math.min(4, Math.max(0, elapsedWeeks - 1))
+        : elapsedWeeks;
     } else {
       expectedPeriodsPerUser = 1;
     }
@@ -1192,7 +1204,17 @@ function buildLeaderboardSheetXml(
 
   const rowsXml: string[] = [buildHeaderRow(headers)];
   const totalDaily = Math.max(ds.activeDailyTasks.length, 1);
-  const totalWeekly = Math.max(ds.activeWeeklyTasks.length, 1);
+  const totalWeekly = Math.max(
+    ds.activeWeeklyTasks.filter(
+      (t) =>
+        !(
+          !ds.isTrialNow &&
+          ds.currentWeek === 1 &&
+          (t.id === 'task_kiahk_tasbeha' || t.title.includes('كيهك'))
+        )
+    ).length,
+    1
+  );
 
   if (leaderboard.length === 0) {
     rowsXml.push(buildEmptyNoticeRow(headers.length, 'لا يوجد مشاركون مسجلون بعد'));
@@ -1370,9 +1392,15 @@ function buildTasksAnalyticsSheetXml(ds: ComputedAdminDataset): string {
       const numStyle = isOdd ? 3 : 5;
       const pctStyle = isOdd ? 11 : 12;
 
+      const isKiahkTask =
+        row.task.id === 'task_kiahk_tasbeha' || row.task.title.includes('كيهك');
+      const freqLabel = isKiahkTask
+        ? 'أسبوعي (أ2–أ5 • 4 أسابيع)'
+        : FREQUENCY_LABELS[row.task.frequency];
+
       const cells = [
         strCell(`A${rowNum}`, textRight, sanitizeUserText(row.task.title)),
-        strCell(`B${rowNum}`, textStyle, FREQUENCY_LABELS[row.task.frequency]),
+        strCell(`B${rowNum}`, textStyle, freqLabel),
         numCell(`C${rowNum}`, numStyle, row.task.points),
         strCell(`D${rowNum}`, row.task.isActive ? 6 : 7, row.task.isActive ? 'مفعّلة' : 'موقوفة'),
         pctCell(`E${rowNum}`, pctStyle, row.cumulativeAchievementPct),
@@ -1385,7 +1413,7 @@ function buildTasksAnalyticsSheetXml(ds: ComputedAdminDataset): string {
 
   return wrapWorksheetXml({
     rowsXml,
-    colWidths: [34, 16, 12, 13, 26, 24, 26],
+    colWidths: [34, 24, 12, 13, 26, 24, 26],
     totalRows: Math.max(ds.perTaskRows.length + 1, 2),
     dataBar:
       ds.perTaskRows.length > 0

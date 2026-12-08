@@ -105,6 +105,10 @@ function shortenTaskTitle(title: string): string {
   return title.length > 18 ? `${title.slice(0, 17)}…` : title;
 }
 
+function isKiahkTasbehaTask(task: ChallengeTask): boolean {
+  return task.id === 'task_kiahk_tasbeha' || task.title.includes('كيهك');
+}
+
 function inferFrequency(sub: TaskSubmission, taskById: Map<string, ChallengeTask>): TaskFrequency {
   const task = taskById.get(sub.taskId);
   if (task) return task.frequency;
@@ -453,12 +457,17 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
             )
           : Math.max(activeDaysInWeek.size, 1);
 
+      const weekWeeklyDenom = Math.max(
+        weeklyTasks.filter((t) => !(w === 1 && isKiahkTasbehaTask(t))).length,
+        1
+      );
+
       rows.push({
         key: weekKey,
         label: `أسبوع ${w}`,
         weeklyPct: Math.min(
           100,
-          Math.round((weeklyPairs.size / (safeUsersCount * safeWeeklyCount)) * 100)
+          Math.round((weeklyPairs.size / (safeUsersCount * weekWeeklyDenom)) * 100)
         ),
         dailyAvgPct: Math.min(
           100,
@@ -480,6 +489,7 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
     today,
     safeUsersCount,
     safeWeeklyCount,
+    weeklyTasks,
     safeDailyCount,
   ]);
 
@@ -503,6 +513,7 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
         completedCount += 1;
       });
 
+      const isKiahkTask = isKiahkTasbehaTask(task);
       let expectedPeriodsPerUser = 1;
       if (task.frequency === 'daily') {
         if (isTrialNow) {
@@ -518,7 +529,12 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
           expectedPeriodsPerUser = Math.max(activeDays, 1);
         }
       } else if (task.frequency === 'weekly') {
-        expectedPeriodsPerUser = elapsedWeeks;
+        // Kiahk Tasbeha begins in Week 2 and runs through Week 5 (4 weeks max)
+        expectedPeriodsPerUser = isKiahkTask
+          ? isTrialNow
+            ? 0
+            : Math.min(4, Math.max(0, elapsedWeeks - 1))
+          : elapsedWeeks;
       } else {
         expectedPeriodsPerUser = 1;
       }
@@ -532,6 +548,7 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
         fullTitle: task.title,
         shortTitle: shortenTaskTitle(task.title),
         frequency: task.frequency,
+        isKiahkTask,
         pct,
         completedCount,
         expectedTotal,
@@ -738,7 +755,11 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
           </div>
           <p className="mt-1.5 text-2xl font-extrabold text-burgundy">{kpis.currentWeeklyPct}%</p>
           <p className="mt-0.5 text-[11px] text-ink-muted">
-            من {weeklyTasks.length} مهام أسبوعية
+            من{' '}
+            {isTrialNow
+              ? weeklyTasks.length
+              : weeklyTasks.filter((t) => !(currentWeek === 1 && isKiahkTasbehaTask(t))).length}{' '}
+            مهام أسبوعية
           </p>
         </div>
 
@@ -1219,7 +1240,7 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
                         {row.shortTitle}
                       </span>
                       <span className="shrink-0 rounded-md bg-parchment px-1.5 py-0.5 text-[10px] font-semibold text-ink-muted">
-                        {FREQUENCY_LABELS[row.frequency]}
+                        {row.isKiahkTask ? 'أسبوعي • أ2–أ5 (4 أسابيع)' : FREQUENCY_LABELS[row.frequency]}
                       </span>
                     </div>
                     <span

@@ -11,11 +11,14 @@ import {
   HelpCircle,
   Hourglass,
   Laptop,
+  Lock,
   Play,
   RefreshCw,
+  Send,
   ShieldCheck,
   Sparkles,
   Trophy,
+  Unlock,
   X,
   XCircle,
 } from 'lucide-react';
@@ -26,15 +29,23 @@ import {
   type UserAutoQuizState,
   emptyAutoQuizDraft,
   formatQuizCountdown,
+  getMaxQuizAttempts,
   gradeAutoQuiz,
-  MAX_QUIZ_ATTEMPTS,
   QUIZ_DURATION_SECONDS,
   recordAutoQuizAttemptStart,
+  requiresAdminRetryApproval,
   saveAutoQuizDraft,
 } from '../lib/autoContent';
 
 type QuizSectionTab = 'mcq' | 'tf';
-type QuizPhase = 'briefing' | 'active' | 'submitted' | 'review';
+type QuizPhase = 'briefing' | 'active' | 'submitted' | 'review' | 'locked_retry';
+
+const RETRY_REASON_QUICK_CHIPS = [
+  'فصل الإنترنت أثناء الحل',
+  'إغلاق التطبيق أو تحديث الصفحة بالخطأ',
+  'مشكلة تقنية في الجهاز',
+  'ظرف طارئ أثناء الامتحان',
+];
 
 interface AutoWeeklyQuizModalProps {
   quiz: AutoWeeklyQuiz;
@@ -49,6 +60,7 @@ interface AutoWeeklyQuizModalProps {
     earnedPoints: number,
     options?: { attemptNumber?: number; timedOut?: boolean }
   ) => Promise<boolean>;
+  onRequestRetry?: (weekNumber: number, reason: string) => Promise<boolean>;
   onClose: () => void;
 }
 
@@ -61,14 +73,25 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
   quizState = null,
   completedPoints = null,
   onSubmitResult,
+  onRequestRetry,
   onClose,
 }) => {
+  const maxAttempts = quizState?.maxAttempts ?? getMaxQuizAttempts(quiz.weekNumber);
+  const needsAdminGate = requiresAdminRetryApproval(quiz.weekNumber);
   const isApproved = Boolean(quizState?.isApproved || (!quizState && completedPoints !== null));
-  const initialAttemptsUsed = quizState?.attemptsUsed ?? (completedPoints !== null ? MAX_QUIZ_ATTEMPTS : 0);
-  const initialCanAttempt = !adminPreview && !isApproved && initialAttemptsUsed < MAX_QUIZ_ATTEMPTS;
+  const initialAttemptsUsed = quizState?.attemptsUsed ?? (completedPoints !== null ? maxAttempts : 0);
+  const retryApprovedByAdmin = Boolean(quizState?.retryApprovedByAdmin);
+  const retryApprovalReason = quizState?.retryApprovalReason ?? null;
+  const initialNeedsAdminApproval =
+    !adminPreview && !isApproved && Boolean(quizState?.needsAdminApprovalForRetry);
+  const initialCanReview =
+    adminPreview ||
+    Boolean(quizState?.canReviewAnswers) ||
+    (!quizState && completedPoints !== null);
 
   const [phase, setPhase] = useState<QuizPhase>(() => {
-    if (adminPreview || !initialCanAttempt) return 'review';
+    if (initialCanReview) return 'review';
+    if (initialNeedsAdminApproval) return 'locked_retry';
     return 'briefing';
   });
   const [acknowledgedRules, setAcknowledgedRules] = useState(false);
@@ -84,16 +107,45 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
   const [confirmIncomplete, setConfirmIncomplete] = useState(false);
   const [confirmEarlyExit, setConfirmEarlyExit] = useState(false);
 
+  const [retryReason, setRetryReason] = useState<string>(quizState?.retryRequestReason ?? '');
+  const [isRequestingRetry, setIsRequestingRetry] = useState(false);
+  const [retryRequestedLocal, setRetryRequestedLocal] = useState<boolean>(
+    Boolean(quizState?.retryRequested)
+  );
+  const [retryRequestedReasonLocal, setRetryRequestedReasonLocal] = useState<string | null>(
+    quizState?.retryRequestReason ?? null
+  );
+  const [editingRetryRequest, setEditingRetryRequest] = useState(false);
+
   const autoSubmitFiredRef = useRef(false);
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
   const attemptsUsedAfterRun = Math.max(initialAttemptsUsed, currentAttemptNumber);
-  const remainingAfterRun = isApproved ? 0 : Math.max(0, MAX_QUIZ_ATTEMPTS - attemptsUsedAfterRun);
+  const remainingAfterRun = isApproved ? 0 : Math.max(0, maxAttempts - attemptsUsedAfterRun);
+  const needsAdminApprovalAfterRun =
+    needsAdminGate && !isApproved && remainingAfterRun > 0 && !retryApprovedByAdmin;
   const canShowAnswers =
     adminPreview ||
     phase === 'review' ||
     (phase === 'submitted' && (isApproved || remainingAfterRun === 0));
+
+  const effectiveRetryRequested = retryRequestedLocal || Boolean(quizState?.retryRequested);
+  const effectiveRetryReason = retryRequestedReasonLocal ?? quizState?.retryRequestReason ?? null;
+
+  const handleSendRetryRequest = async () => {
+    if (!onRequestRetry || isRequestingRetry) return;
+    const trimmed = retryReason.trim();
+    if (trimmed.length < 3) return;
+    setIsRequestingRetry(true);
+    const ok = await onRequestRetry(quiz.weekNumber, trimmed);
+    setIsRequestingRetry(false);
+    if (ok) {
+      setRetryRequestedLocal(true);
+      setRetryRequestedReasonLocal(trimmed);
+      setEditingRetryRequest(false);
+    }
+  };
 
   const progress = useMemo(() => {
     const mcqAnswered = quiz.mcq.filter((q) => typeof draft.mcqAnswers[q.id] === 'number').length;
@@ -177,7 +229,7 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
   const handleStartExam = () => {
     if (!acknowledgedRules) return;
     const rec = recordAutoQuizAttemptStart(userId, quiz.weekNumber);
-    const nextAttempt = Math.min(MAX_QUIZ_ATTEMPTS, Math.max(rec.attemptsUsed, attemptsUsedAfterRun + 1));
+    const nextAttempt = Math.min(maxAttempts, Math.max(rec.attemptsUsed, attemptsUsedAfterRun + 1));
     autoSubmitFiredRef.current = false;
     setCurrentAttemptNumber(nextAttempt);
     setDraft(emptyAutoQuizDraft());
@@ -278,7 +330,7 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
                   )}
                   {phase === 'active' && (
                     <span className="inline-flex shrink-0 items-center rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold text-[#F3DA9E]">
-                      محاولة {currentAttemptNumber}/{MAX_QUIZ_ATTEMPTS}
+                      محاولة {currentAttemptNumber}/{maxAttempts}
                     </span>
                   )}
                   {!adminPreview && phase === 'review' && (
@@ -397,7 +449,7 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
                     <h3 className="text-base font-extrabold">تعليمات هامة قبل بدء المسابقة</h3>
                   </div>
                   <span className="rounded-full bg-[#C99B3B] px-3 py-1 text-xs font-black text-[#10323F]">
-                    المحاولة القادمة: {attemptsUsedAfterRun + 1} من {MAX_QUIZ_ATTEMPTS}
+                    المحاولة القادمة: {attemptsUsedAfterRun + 1} من {maxAttempts}
                   </span>
                 </div>
                 <div className="grid grid-cols-3 gap-2 text-center">
@@ -412,10 +464,25 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
                   <div className="rounded-2xl bg-white/10 p-2.5">
                     <div className="text-[11px] text-[#D3E5EC]">المحاولات المتبقية</div>
                     <div className="text-sm font-black text-[#F3DA9E]">
-                      {remainingAfterRun} من {MAX_QUIZ_ATTEMPTS}
+                      {remainingAfterRun} من {maxAttempts}
                     </div>
                   </div>
                 </div>
+                {retryApprovedByAdmin && needsAdminGate && (
+                  <div className="mt-3 rounded-2xl bg-emerald-500/20 border border-emerald-300/60 px-3.5 py-2.5 text-xs font-bold text-emerald-100 flex items-start gap-2">
+                    <Unlock className="w-4 h-4 shrink-0 text-emerald-300 mt-0.5" />
+                    <div className="space-y-0.5">
+                      <p className="font-extrabold text-white">
+                        تمت موافقة الأدمن على فتح المحاولة الثانية (الأخيرة) لك 🔓
+                      </p>
+                      {retryApprovalReason && (
+                        <p className="text-[11px] text-emerald-100">
+                          السبب الموثّق: «{retryApprovalReason}»
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
                 {quizState?.bestPoints !== null && quizState?.bestPoints !== undefined && (
                   <div className="mt-3 rounded-2xl bg-white/10 border border-[#F3DA9E]/35 px-3.5 py-2 text-xs font-bold text-[#F3DA9E] flex items-center justify-between gap-2">
                     <span>أعلى درجة حققتها حتى الآن (بانتظار اعتماد الأدمن):</span>
@@ -476,17 +543,31 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-start gap-3 rounded-2xl bg-[#FAF6EC] border border-[#E5CF97] p-3.5">
-                  <ShieldCheck className="w-5 h-5 text-[#8A6114] shrink-0 mt-0.5" />
-                  <div className="space-y-0.5">
-                    <p className="text-xs font-extrabold text-[#10323F]">
-                      حتى 3 محاولات — وتُحتسب أعلى درجة بعد اعتماد الأدمن
-                    </p>
-                    <p className="text-xs text-[#4A575E] leading-relaxed">
-                      متاح لكل مشارك المحاولة الأولى + محاولتان إضافيتان لمن دخل ولم يكمل أو فصل منه الجهاز. يتم تلقائياً حفظ <strong>أكبر عدد نقاط</strong> بين محاولاتك وتُضاف لرصيدك بعد اعتمادها من الأدمن.
-                    </p>
+                {needsAdminGate ? (
+                  <div className="flex items-start gap-3 rounded-2xl bg-burgundy/8 border-2 border-burgundy/35 p-3.5">
+                    <Lock className="w-5 h-5 text-[#7A1E2C] shrink-0 mt-0.5" />
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-extrabold text-[#7A1E2C]">
+                        تنبيه هام (من الأسبوع الثاني): محاولتان فقط — والمحاولة الثانية بموافقة الأدمن!
+                      </p>
+                      <p className="text-xs text-[#3F4E56] leading-relaxed">
+                        الحد الأقصى للمسابقة <strong>محاولتان فقط (2)</strong>. المحاولة الأولى متاحة مباشرة، أما <strong>المحاولة الثانية فتظل مغلقة</strong> ولا يُسمح بها إلا بعد الرجوع للأدمن وتوضيح <strong>سبب الإعادة</strong> للحصول على موافقته. يتم تلقائياً حفظ <strong>أعلى درجة</strong> بين محاولاتك وتُضاف لرصيدك بعد اعتمادها من الأدمن.
+                      </p>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="flex items-start gap-3 rounded-2xl bg-[#FAF6EC] border border-[#E5CF97] p-3.5">
+                    <ShieldCheck className="w-5 h-5 text-[#8A6114] shrink-0 mt-0.5" />
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-extrabold text-[#10323F]">
+                        حتى {maxAttempts} محاولات — وتُحتسب أعلى درجة بعد اعتماد الأدمن
+                      </p>
+                      <p className="text-xs text-[#4A575E] leading-relaxed">
+                        متاح لكل مشارك المحاولة الأولى + محاولتان إضافيتان لمن دخل ولم يكمل أو فصل منه الجهاز. يتم تلقائياً حفظ <strong>أكبر عدد نقاط</strong> بين محاولاتك وتُضاف لرصيدك بعد اعتمادها من الأدمن.
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 {/* Acknowledgment checkbox */}
                 <label className="flex items-start gap-3 rounded-2xl border-2 border-[#10323F]/20 bg-[#F9F6F0] p-3.5 cursor-pointer select-none min-h-[52px]">
@@ -498,7 +579,9 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
                     className="mt-0.5 h-5 w-5 accent-[#10323F] rounded shrink-0"
                   />
                   <span className="text-xs font-extrabold text-[#10323F] leading-relaxed">
-                    قرأت جميع التعليمات وأتعهد بعدم عمل Refresh أثناء الحل، وجاهز الآن لبدء عدّاد الـ 45 دقيقة.
+                    {needsAdminGate
+                      ? 'قرأت جميع التعليمات (وأعلم أن الحد الأقصى محاولتان وأن المحاولة الثانية لا تُفتح إلا بموافقة الأدمن بعد توضيح السبب) وأتعهد بعدم عمل Refresh، وجاهز لبدء عدّاد الـ 45 دقيقة.'
+                      : 'قرأت جميع التعليمات وأتعهد بعدم عمل Refresh أثناء الحل، وجاهز الآن لبدء عدّاد الـ 45 دقيقة.'}
                   </span>
                 </label>
 
@@ -511,9 +594,135 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
                 >
                   <Play className="w-5 h-5 text-[#F3DA9E]" />
                   <span>
-                    ابدأ {quiz.titleAr} الآن (تايمر 45 دقيقة • المحاولة {attemptsUsedAfterRun + 1} من {MAX_QUIZ_ATTEMPTS})
+                    ابدأ {quiz.titleAr} الآن (تايمر 45 دقيقة • المحاولة {attemptsUsedAfterRun + 1} من {maxAttempts})
                   </span>
                 </button>
+              </div>
+            </div>
+          )}
+
+          {/* PHASE: LOCKED RETRY (Week 2+ after Attempt 1 before Admin approval — NEVER leaks answers) */}
+          {phase === 'locked_retry' && (
+            <div className="space-y-4">
+              <div className="rounded-3xl bg-gradient-to-l from-[#10323F] to-[#1A4B5C] p-5 text-white shadow-lg border border-[#C99B3B]/40 space-y-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-2xl bg-amber-400/20 border border-amber-300/60 flex items-center justify-center text-[#F3DA9E] shrink-0">
+                    <Lock className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <div className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-2.5 py-0.5 text-[11px] font-bold text-[#F3DA9E] mb-1">
+                      <Hourglass className="w-3 h-3" />
+                      <span>المحاولة الثانية مغلقة بانتظار موافقة الأدمن</span>
+                    </div>
+                    <h3 className="text-base font-black text-white">
+                      أتممت المحاولة 1 من {maxAttempts}
+                    </h3>
+                    {quizState?.bestPoints !== null && quizState?.bestPoints !== undefined ? (
+                      <p className="text-xs text-[#D3E5EC]">
+                        نتيجتك المسجلة حتى الآن:{' '}
+                        <strong className="text-[#F3DA9E]">
+                          {quizState.bestPoints} / {quiz.maxPoints} نقطة
+                        </strong>{' '}
+                        (بانتظار اعتماد الأدمن)
+                      </p>
+                    ) : (
+                      <p className="text-xs text-[#D3E5EC]">
+                        تم احتساب المحاولة الأولى عند فتح الامتحان — إن انقطع الاتصال أو أُغلق التطبيق يمكنك طلب فتح المحاولة الثانية من الأدمن.
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="rounded-2xl bg-white/10 border border-white/15 p-3 text-xs text-[#E4F0F4] leading-relaxed">
+                  بدايةً من الأسبوع الثاني: الحد الأقصى للمسابقة <strong>محاولتان فقط</strong>، ولا يُسمح ببدء المحاولة الثانية إلا بعد موافقة الأدمن وتوضيح سبب الإعادة. تبقى الإجابات الصحيحة مخفية لحين اعتماد نتيجتك أو إتمام المحاولة الثانية.
+                </div>
+              </div>
+
+              {/* Retry Request Form or Pending Confirmation */}
+              <div className="rounded-3xl bg-white border border-[#E5DEC9] p-4 shadow-sm space-y-3">
+                {effectiveRetryRequested && !editingRetryRequest ? (
+                  <div className="space-y-3">
+                    <div className="rounded-2xl bg-amber-50 border border-amber-300 p-3.5 space-y-1">
+                      <div className="flex items-center gap-2 text-amber-900 font-extrabold text-xs">
+                        <Hourglass className="w-4 h-4 shrink-0 text-amber-700" />
+                        <span>تم إرسال طلب المحاولة الثانية للأدمن ⏳</span>
+                      </div>
+                      {effectiveRetryReason && (
+                        <p className="text-xs font-semibold text-amber-950">
+                          السبب المُرسل: «{effectiveRetryReason}»
+                        </p>
+                      )}
+                      <p className="text-[11px] text-amber-900 leading-relaxed">
+                        فور موافقة الأدمن وفتح المحاولة الثانية سيظهر لك زر البدء مباشرة في التطبيق.
+                      </p>
+                    </div>
+                    {onRequestRetry && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRetryReason(effectiveRetryReason ?? '');
+                          setEditingRetryRequest(true);
+                        }}
+                        className="w-full rounded-xl border border-[#10323F]/25 bg-[#F9F6F0] py-2.5 text-xs font-bold text-[#10323F] hover:bg-[#EFE8D8] min-h-[44px]"
+                      >
+                        تعديل سبب الطلب
+                      </button>
+                    )}
+                  </div>
+                ) : onRequestRetry ? (
+                  <div className="space-y-3">
+                    <div>
+                      <h4 className="text-sm font-extrabold text-[#10323F]">
+                        طلب فتح المحاولة الثانية من الأدمن
+                      </h4>
+                      <p className="text-xs text-[#5C6B73] mt-0.5">
+                        اذكر بوضوح سبب الحاجة لإعادة المحاولة (مثال: فصل النت، خروج مفاجئ...) ليتمكن الأدمن من مراجعته وفتح المحاولة الثانية لك:
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {RETRY_REASON_QUICK_CHIPS.map((chip) => (
+                        <button
+                          key={chip}
+                          type="button"
+                          onClick={() => setRetryReason(chip)}
+                          className={`rounded-full px-3 py-1.5 text-[11px] font-bold border transition ${
+                            retryReason.trim() === chip
+                              ? 'bg-[#10323F] text-white border-[#10323F]'
+                              : 'bg-[#FAF6EC] text-[#10323F] border-[#E5CF97] hover:bg-[#F3E9D2]'
+                          }`}
+                        >
+                          {chip}
+                        </button>
+                      ))}
+                    </div>
+
+                    <textarea
+                      value={retryReason}
+                      onChange={(e) => setRetryReason(e.target.value)}
+                      rows={3}
+                      maxLength={140}
+                      data-testid="quiz_retry_reason_input"
+                      placeholder="اكتب سبب طلب المحاولة الثانية هنا (إلزامي)..."
+                      className="w-full rounded-2xl border border-[#D8CEB8] bg-[#FAF8F4] px-3.5 py-2.5 text-xs font-semibold text-[#10323F] focus:border-[#10323F] focus:outline-none"
+                    />
+
+                    <button
+                      type="button"
+                      disabled={isRequestingRetry || retryReason.trim().length < 3}
+                      onClick={() => void handleSendRetryRequest()}
+                      data-testid="quiz_request_retry_submit"
+                      className="w-full rounded-2xl bg-gradient-to-l from-[#7A1E2C] to-[#9B2739] hover:opacity-95 disabled:opacity-45 text-white py-3 px-4 text-xs font-black shadow-sm flex items-center justify-center gap-2 min-h-[48px]"
+                    >
+                      <Send className="w-4 h-4 text-[#F3DA9E]" />
+                      <span>
+                        {isRequestingRetry
+                          ? 'جارٍ إرسال الطلب للأدمن...'
+                          : 'إرسال طلب المحاولة الثانية للأدمن'}
+                      </span>
+                    </button>
+                  </div>
+                ) : null}
               </div>
             </div>
           )}
@@ -542,7 +751,7 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
                       {submittedResult.earnedPoints} / {submittedResult.maxPoints} نقطة
                     </div>
                     <div className="text-xs text-[#D3E5EC]">
-                      {submittedResult.correctCount} إجابة صحيحة من {submittedResult.totalItems} سؤال ({submittedResult.percent}%) • المحاولة {attemptsUsedAfterRun} من {MAX_QUIZ_ATTEMPTS}
+                      {submittedResult.correctCount} إجابة صحيحة من {submittedResult.totalItems} سؤال ({submittedResult.percent}%) • المحاولة {attemptsUsedAfterRun} من {maxAttempts}
                     </div>
                   </div>
                 </div>
@@ -569,12 +778,14 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
                 </div>
 
                 <p className="text-xs text-[#E4F0F4] mt-3 leading-relaxed">
-                  {remainingAfterRun > 0
-                    ? `تُحتسب أعلى محاولة تلقائياً وتُضاف لرصيدك بعد اعتماد الأدمن. متبقي لك ${remainingAfterRun} محاولة إضافية إن أردت تحسين درجتك (تظهر الإجابات الصحيحة بعد استنفاد المحاولات أو بعد اعتماد الأدمن).`
-                    : 'استنفدت جميع المحاولات (3/3) وتم حفظ أعلى نتيجة لك بانتظار اعتماد الأدمن. يمكنك الآن مراجعة الإجابات الصحيحة أدناه.'}
+                  {needsAdminApprovalAfterRun
+                    ? 'تم تسجيل نتيجتك في المحاولة الأولى وبانتظار اعتماد الأدمن. المحاولة الثانية مغلقة ولا تُفتح إلا بموافقة الأدمن بعد توضيح سبب الإعادة (وتبقى الإجابات الصحيحة مخفية حتى الاعتماد أو إتمام المحاولة الثانية).'
+                    : remainingAfterRun > 0
+                      ? `تُحتسب أعلى محاولة تلقائياً وتُضاف لرصيدك بعد اعتماد الأدمن. متبقي لك ${remainingAfterRun} محاولة إضافية إن أردت تحسين درجتك (تظهر الإجابات الصحيحة بعد استنفاد المحاولات أو بعد اعتماد الأدمن).`
+                      : `استنفدت جميع المحاولات (${maxAttempts}/${maxAttempts}) وتم حفظ أعلى نتيجة لك بانتظار اعتماد الأدمن. يمكنك الآن مراجعة الإجابات الصحيحة أدناه.`}
                 </p>
 
-                {remainingAfterRun > 0 && !isApproved && (
+                {remainingAfterRun > 0 && !isApproved && !needsAdminApprovalAfterRun && (
                   <button
                     type="button"
                     onClick={() => {
@@ -585,8 +796,19 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
                   >
                     <Play className="w-4 h-4" />
                     <span>
-                      بدء محاولة إضافية لتحسين الدرجة (المتبقي {remainingAfterRun} من {MAX_QUIZ_ATTEMPTS})
+                      بدء محاولة إضافية لتحسين الدرجة (المتبقي {remainingAfterRun} من {maxAttempts})
                     </span>
+                  </button>
+                )}
+
+                {needsAdminApprovalAfterRun && onRequestRetry && (
+                  <button
+                    type="button"
+                    onClick={() => setPhase('locked_retry')}
+                    className="mt-3 w-full rounded-2xl bg-[#C99B3B] hover:opacity-95 text-[#10323F] py-3 px-4 text-xs font-black min-h-[48px] flex items-center justify-center gap-2"
+                  >
+                    <Lock className="w-4 h-4" />
+                    <span>طلب المحاولة الثانية من الأدمن (توضيح السبب)</span>
                   </button>
                 )}
               </div>
@@ -827,7 +1049,7 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
               أجبت على <strong>{progress.answered}</strong> سؤالاً من أصل{' '}
               <strong>{progress.total}</strong>، ومتبقي{' '}
               <strong className="text-rose-700">{progress.total - progress.answered}</strong> سؤال
-              بدون إجابة. ستُرسل نتيجتك للمراجعة والاعتماد من الأدمن (ويتم الاحتفاظ دائماً بأعلى درجة بين محاولاتك الـ 3).
+              بدون إجابة. ستُرسل نتيجتك للمراجعة والاعتماد من الأدمن (ويتم الاحتفاظ دائماً بأعلى درجة بين محاولاتك الـ {maxAttempts}).
             </p>
             <div className="flex items-center gap-2.5">
               <button
@@ -858,9 +1080,11 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
               <h3 className="text-base font-extrabold">تحذير: الخروج قبل تسليم المسابقة!</h3>
             </div>
             <p className="text-sm text-[#3F4E56] leading-relaxed">
-              المسابقة قيد التشغيل الآن (المحاولة {currentAttemptNumber} من {MAX_QUIZ_ATTEMPTS}).
-              إذا خرجت بدون تسليم ستُحتسب هذه المحاولة وتفقد إجاباتك الحالية. يمكنك تسليم إجاباتك
-              الحالية الآن أو متابعة الحل.
+              المسابقة قيد التشغيل الآن (المحاولة {currentAttemptNumber} من {maxAttempts}).
+              إذا خرجت بدون تسليم ستُحتسب هذه المحاولة وتفقد إجاباتك الحالية.{' '}
+              {needsAdminGate && currentAttemptNumber < maxAttempts
+                ? 'وتذكّر أن المحاولة الثانية لا تُفتح إلا بموافقة الأدمن بعد توضيح السبب.'
+                : 'يمكنك تسليم إجاباتك الحالية الآن أو متابعة الحل.'}
             </p>
             <div className="flex flex-col gap-2">
               <button

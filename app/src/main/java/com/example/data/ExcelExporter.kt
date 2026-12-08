@@ -454,6 +454,8 @@ object ExcelExporter {
         val activeTasks = sortedTasks.filter { it.isActive }
         val activeDailyTasks = activeTasks.filter { TaskFrequency.fromKey(it.frequency) == TaskFrequency.DAILY }
         val activeWeeklyTasks = activeTasks.filter { TaskFrequency.fromKey(it.frequency) == TaskFrequency.WEEKLY }
+        fun isKiahkTasbehaTask(task: ChallengeTask): Boolean =
+            task.id == "task_kiahk_tasbeha" || task.title.contains("كيهك")
 
         val taskById = input.tasks.associateBy { it.id }
 
@@ -626,12 +628,17 @@ object ExcelExporter {
                 max(activeDays.size, 1)
             }
 
+            val weekWeeklyDenom = max(
+                activeWeeklyTasks.count { !(w == 1 && isKiahkTasbehaTask(it)) },
+                1
+            )
+
             weeklyTrendRows.add(
                 WeeklyTrendRow(
                     key = weekKey,
                     label = "الأسبوع $w",
-                    weeklyAllPct = ((weeklyAll.size * 100.0) / (safeUsersCount * safeWeeklyCount)).roundToInt().coerceIn(0, 100),
-                    weeklyApprovedPct = ((weeklyApproved.size * 100.0) / (safeUsersCount * safeWeeklyCount)).roundToInt().coerceIn(0, 100),
+                    weeklyAllPct = ((weeklyAll.size * 100.0) / (safeUsersCount * weekWeeklyDenom)).roundToInt().coerceIn(0, 100),
+                    weeklyApprovedPct = ((weeklyApproved.size * 100.0) / (safeUsersCount * weekWeeklyDenom)).roundToInt().coerceIn(0, 100),
                     dailyAvgPct = ((dailyAll.size * 100.0) / (safeUsersCount * safeDailyCount * elapsedDays)).roundToInt().coerceIn(0, 100),
                     weeklyCompleted = weeklyAll.size,
                     dailyCompleted = dailyAll.size,
@@ -677,7 +684,14 @@ object ExcelExporter {
                         max(activeDays, 1)
                     }
                 }
-                TaskFrequency.WEEKLY -> elapsedWeeks
+                TaskFrequency.WEEKLY -> {
+                    // Kiahk Tasbeha begins in Week 2 and runs through Week 5 (4 weeks max)
+                    if (isKiahkTasbehaTask(task)) {
+                        if (isTrialNow) 0 else min(4, max(0, elapsedWeeks - 1))
+                    } else {
+                        elapsedWeeks
+                    }
+                }
                 TaskFrequency.ONCE -> 1
             }
 
@@ -1011,7 +1025,12 @@ object ExcelExporter {
 
         val rows = mutableListOf(buildHeaderRow(headers))
         val totalDaily = max(ds.activeDailyTasks.size, 1)
-        val totalWeekly = max(ds.activeWeeklyTasks.size, 1)
+        val totalWeekly = max(
+            ds.activeWeeklyTasks.count {
+                !(!ds.isTrialNow && ds.currentWeek == 1 && (it.id == "task_kiahk_tasbeha" || it.title.contains("كيهك")))
+            },
+            1
+        )
 
         if (input.leaderboard.isEmpty()) {
             rows.add(buildEmptyNoticeRow(headers.size, "لا يوجد مشاركون مسجلون بعد"))
@@ -1157,8 +1176,11 @@ object ExcelExporter {
                 val pctStyle = if (isOdd) 11 else 12
                 val freq = TaskFrequency.fromKey(row.task.frequency)
 
+                val isKiahkTask = row.task.id == "task_kiahk_tasbeha" || row.task.title.contains("كيهك")
+                val freqLabel = if (isKiahkTask) "أسبوعي (أ2–أ5 • 4 أسابيع)" else freq.labelAr
+
                 val cells = strCell("A$rowNum", textRight, sanitizeUserText(row.task.title)) +
-                    strCell("B$rowNum", textStyle, freq.labelAr) +
+                    strCell("B$rowNum", textStyle, freqLabel) +
                     numCell("C$rowNum", numStyle, row.task.points) +
                     strCell("D$rowNum", if (row.task.isActive) 6 else 7, if (row.task.isActive) "مفعّلة" else "موقوفة") +
                     pctCell("E$rowNum", pctStyle, row.cumulativeAchievementPct) +
@@ -1170,7 +1192,7 @@ object ExcelExporter {
 
         return wrapWorksheetXml(
             rowsXml = rows,
-            colWidths = listOf(34, 16, 12, 13, 26, 24, 26),
+            colWidths = listOf(34, 24, 12, 13, 26, 24, 26),
             totalRows = max(ds.perTaskRows.size + 1, 2),
             dataBar = if (ds.perTaskRows.isNotEmpty()) {
                 DataBarSpec("E", 2, ds.perTaskRows.size + 1, "A1B2C3D4-5678-4A9B-8C7D-202611300005", "FF13313D")

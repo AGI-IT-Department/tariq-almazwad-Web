@@ -201,6 +201,15 @@ fun TariqAlMazwadApp(
                     onUpdateTask = viewModel::updateTask,
                     onUpdateConfig = viewModel::updateAppConfig,
                     onToggleQuizWeek = viewModel::toggleQuizWeek,
+                    onApproveQuizRetry = { userId, weekNumber, reason, submissionId, onDone ->
+                        viewModel.approveQuizRetry(
+                            userId = userId,
+                            weekNumber = weekNumber,
+                            reason = reason,
+                            submissionId = submissionId,
+                            onComplete = onDone
+                        )
+                    },
                     onSendAdminReminder = viewModel::sendAdminReminder,
                     onExportCsv = viewModel::exportLeaderboardCsv,
                     onChangeAdminPin = viewModel::changeAdminPin,
@@ -309,6 +318,14 @@ fun TariqAlMazwadApp(
                                         onComplete = onDone
                                     )
                                 },
+                                onRequestQuizRetry = { week, reason, taskId, onDone ->
+                                    viewModel.requestQuizRetry(
+                                        weekNumber = week,
+                                        reason = reason,
+                                        preferredTaskId = taskId,
+                                        onComplete = onDone
+                                    )
+                                },
                                 onOpenReadingPlan = { viewModel.selectTab(YouthTab.READING_PLAN) },
                                 onOpenMyRank = { viewModel.selectTab(YouthTab.MY_RANK) },
                                 onOpenReminders = { showRemindersDialog = true },
@@ -335,6 +352,14 @@ fun TariqAlMazwadApp(
                                         earnedPoints = points,
                                         attemptNumber = attemptNumber,
                                         timedOut = timedOut,
+                                        preferredTaskId = taskId,
+                                        onComplete = onDone
+                                    )
+                                },
+                                onRequestQuizRetry = { week, reason, taskId, onDone ->
+                                    viewModel.requestQuizRetry(
+                                        weekNumber = week,
+                                        reason = reason,
                                         preferredTaskId = taskId,
                                         onComplete = onDone
                                     )

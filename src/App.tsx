@@ -93,6 +93,7 @@ export const App: React.FC = () => {
           onUpdateTask={app.updateTask}
           onUpdateConfig={app.updateAppConfig}
           onToggleQuizWeek={app.toggleQuizWeek}
+          onApproveQuizRetry={app.approveQuizRetry}
           onSendAdminReminder={app.sendAdminReminder}
           onExportCsv={app.exportLeaderboardCsv}
           onChangeAdminPin={app.changeAdminPin}
@@ -129,6 +130,7 @@ export const App: React.FC = () => {
                 onDismissAdminReminder={app.dismissAdminReminder}
                 onSubmitTask={app.submitTask}
                 onSubmitAutoQuiz={app.submitAutoQuizResult}
+                onRequestQuizRetry={app.requestQuizRetry}
                 onOpenReadingPlan={() => app.setSelectedTab('plan')}
                 onOpenMyRank={() => app.setSelectedTab('my_rank')}
                 onOpenReminders={() => setShowReminders(true)}
@@ -144,6 +146,7 @@ export const App: React.FC = () => {
                 appConfig={app.appConfig}
                 onSubmitTask={app.submitTask}
                 onSubmitAutoQuiz={app.submitAutoQuizResult}
+                onRequestQuizRetry={app.requestQuizRetry}
                 onFeedback={app.showToast}
               />
             )}
