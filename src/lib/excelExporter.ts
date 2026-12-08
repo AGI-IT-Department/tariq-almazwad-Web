@@ -500,6 +500,7 @@ interface ComputedAdminDataset {
     expectedPeriodsPerUser: number;
     expectedTotal: number;
     cumulativeAchievementPct: number;
+    activeYouthCount: number;
     allTimeApproved: number;
     allTimePending: number;
     allTimeRejected: number;
@@ -807,17 +808,27 @@ function computeAdminDataset(
   const elapsedFastDays = isTrialNow ? 1 : Math.max(1, FastCalendar.currentFastDayIndex(today));
   const elapsedWeeks = isTrialNow ? 1 : Math.max(1, currentWeek);
 
+  const effectiveUserIdSet = new Set(users.map((u) => u.id));
+
   const perTaskRows = sortedTasks.map((task) => {
     let allTimeApproved = 0;
     let allTimePending = 0;
     let allTimeRejected = 0;
+    const approvedYouthIds = new Set<string>();
 
     nonBonusSubmissions.forEach((s) => {
       if (s.taskId !== task.id) return;
       if (!isTrialNow && !FastCalendar.isOfficialSubmission(s)) return;
-      if (s.status === 'approved') allTimeApproved += 1;
-      else if (s.status === 'pending') allTimePending += 1;
-      else if (s.status === 'rejected') allTimeRejected += 1;
+      if (s.status === 'approved') {
+        allTimeApproved += 1;
+        if (effectiveUserIdSet.has(s.userId)) {
+          approvedYouthIds.add(s.userId);
+        }
+      } else if (s.status === 'pending') {
+        allTimePending += 1;
+      } else if (s.status === 'rejected') {
+        allTimeRejected += 1;
+      }
     });
 
     let expectedPeriodsPerUser = 1;
@@ -856,6 +867,7 @@ function computeAdminDataset(
       expectedPeriodsPerUser,
       expectedTotal,
       cumulativeAchievementPct,
+      activeYouthCount: approvedYouthIds.size,
       allTimeApproved,
       allTimePending,
       allTimeRejected,
@@ -1376,6 +1388,7 @@ function buildTasksAnalyticsSheetXml(ds: ComputedAdminDataset): string {
     'النقاط',
     'الحالة',
     'نسبة الإنجاز حتى التقرير %',
+    'الشباب المتفاعلون',
     'المفترض إنجازه حتى التقرير',
     'المرات المنجزة فعلياً (المعتمدة)',
   ];
@@ -1404,8 +1417,9 @@ function buildTasksAnalyticsSheetXml(ds: ComputedAdminDataset): string {
         numCell(`C${rowNum}`, numStyle, row.task.points),
         strCell(`D${rowNum}`, row.task.isActive ? 6 : 7, row.task.isActive ? 'مفعّلة' : 'موقوفة'),
         pctCell(`E${rowNum}`, pctStyle, row.cumulativeAchievementPct),
-        numCell(`F${rowNum}`, numStyle, row.expectedTotal),
-        numCell(`G${rowNum}`, numStyle, row.allTimeApproved),
+        numCell(`F${rowNum}`, numStyle, row.activeYouthCount),
+        numCell(`G${rowNum}`, numStyle, row.expectedTotal),
+        numCell(`H${rowNum}`, numStyle, row.allTimeApproved),
       ].join('');
       rowsXml.push(`<row r="${rowNum}" ht="26" customHeight="1">${cells}</row>`);
     });
@@ -1413,7 +1427,7 @@ function buildTasksAnalyticsSheetXml(ds: ComputedAdminDataset): string {
 
   return wrapWorksheetXml({
     rowsXml,
-    colWidths: [34, 24, 12, 13, 26, 24, 26],
+    colWidths: [34, 24, 12, 13, 26, 20, 24, 26],
     totalRows: Math.max(ds.perTaskRows.length + 1, 2),
     dataBar:
       ds.perTaskRows.length > 0

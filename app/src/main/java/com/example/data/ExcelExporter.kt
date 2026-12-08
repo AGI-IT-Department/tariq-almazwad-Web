@@ -349,6 +349,7 @@ object ExcelExporter {
         val expectedPeriodsPerUser: Int,
         val expectedTotal: Int,
         val cumulativeAchievementPct: Int,
+        val activeYouthCount: Int,
         val allTimeApproved: Int,
         val allTimePending: Int,
         val allTimeRejected: Int
@@ -653,17 +654,25 @@ object ExcelExporter {
         val elapsedFastDays = if (isTrialNow) 1 else max(1, FastCalendar.currentFastDayIndex(today))
         val elapsedWeeks = if (isTrialNow) 1 else max(1, currentWeek)
 
+        val effectiveUserIdSet = input.users.map { it.id }.toHashSet()
+
         val perTaskRows = sortedTasks.map { task ->
             var allTimeApproved = 0
             var allTimePending = 0
             var allTimeRejected = 0
+            val approvedYouthIds = HashSet<String>()
             val taskFreq = TaskFrequency.fromKey(task.frequency)
 
             for (s in nonBonusSubmissions) {
                 if (s.taskId != task.id) continue
                 if (!isTrialNow && !FastCalendar.isOfficialSubmission(s)) continue
                 when (SubmissionStatus.fromKey(s.status)) {
-                    SubmissionStatus.APPROVED -> allTimeApproved += 1
+                    SubmissionStatus.APPROVED -> {
+                        allTimeApproved += 1
+                        if (s.userId in effectiveUserIdSet) {
+                            approvedYouthIds.add(s.userId)
+                        }
+                    }
                     SubmissionStatus.PENDING -> allTimePending += 1
                     SubmissionStatus.REJECTED -> allTimeRejected += 1
                 }
@@ -707,6 +716,7 @@ object ExcelExporter {
                 expectedPeriodsPerUser = expectedPeriodsPerUser,
                 expectedTotal = expectedTotal,
                 cumulativeAchievementPct = cumulativeAchievementPct,
+                activeYouthCount = approvedYouthIds.size,
                 allTimeApproved = allTimeApproved,
                 allTimePending = allTimePending,
                 allTimeRejected = allTimeRejected
@@ -1160,6 +1170,7 @@ object ExcelExporter {
             "النقاط",
             "الحالة",
             "نسبة الإنجاز حتى التقرير %",
+            "الشباب المتفاعلون",
             "المفترض إنجازه حتى التقرير",
             "المرات المنجزة فعلياً (المعتمدة)"
         )
@@ -1184,15 +1195,16 @@ object ExcelExporter {
                     numCell("C$rowNum", numStyle, row.task.points) +
                     strCell("D$rowNum", if (row.task.isActive) 6 else 7, if (row.task.isActive) "مفعّلة" else "موقوفة") +
                     pctCell("E$rowNum", pctStyle, row.cumulativeAchievementPct) +
-                    numCell("F$rowNum", numStyle, row.expectedTotal) +
-                    numCell("G$rowNum", numStyle, row.allTimeApproved)
+                    numCell("F$rowNum", numStyle, row.activeYouthCount) +
+                    numCell("G$rowNum", numStyle, row.expectedTotal) +
+                    numCell("H$rowNum", numStyle, row.allTimeApproved)
                 rows.add("""<row r="$rowNum" ht="26" customHeight="1">$cells</row>""")
             }
         }
 
         return wrapWorksheetXml(
             rowsXml = rows,
-            colWidths = listOf(34, 24, 12, 13, 26, 24, 26),
+            colWidths = listOf(34, 24, 12, 13, 26, 20, 24, 26),
             totalRows = max(ds.perTaskRows.size + 1, 2),
             dataBar = if (ds.perTaskRows.isNotEmpty()) {
                 DataBarSpec("E", 2, ds.perTaskRows.size + 1, "A1B2C3D4-5678-4A9B-8C7D-202611300005", "FF13313D")
