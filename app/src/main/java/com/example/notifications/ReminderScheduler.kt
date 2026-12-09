@@ -100,6 +100,15 @@ object ReminderScheduler {
         }
     }
 
+    fun hasAnyScheduledReminderEnabled(settings: ReminderSettings): Boolean =
+        settings.morningPrayerEnabled ||
+            settings.nightPrayerEnabled ||
+            settings.liturgyEnabled ||
+            settings.meetingEnabled ||
+            settings.dailyEncouragementEnabled ||
+            settings.dailyTasksReminderEnabled ||
+            settings.bibleReadingReminderEnabled
+
     fun applyAllReminders(context: Context, settings: ReminderSettings) {
         ensureNotificationChannel(context)
 
@@ -345,7 +354,7 @@ object ReminderScheduler {
         }
     }
 
-    private fun cancelReminder(context: Context, requestCode: Int) {
+    fun cancelReminder(context: Context, requestCode: Int) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = Intent(context, ReminderReceiver::class.java)
         val pendingIntent = PendingIntent.getBroadcast(

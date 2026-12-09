@@ -468,6 +468,16 @@ export async function checkAndFireScheduledReminders(
 ): Promise<void> {
   if (!activeUserId) return;
 
+  const hasAnyPersonalReminder =
+    settings.bibleReadingReminderEnabled ||
+    settings.dailyTasksReminderEnabled ||
+    settings.morningPrayerEnabled ||
+    settings.nightPrayerEnabled ||
+    settings.dailyEncouragementEnabled ||
+    settings.liturgyEnabled ||
+    settings.meetingEnabled;
+  if (!hasAnyPersonalReminder) return;
+
   const now = new Date();
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
   const todayCalendarDayOfWeek = now.getDay() + 1; // Matches Calendar.DAY_OF_WEEK (1=Sun..7=Sat)

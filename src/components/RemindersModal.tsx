@@ -61,6 +61,18 @@ export const RemindersModal: React.FC<RemindersModalProps> = ({
     [activeWeek.weekNumber]
   );
 
+  const enabledPersonalCount = useMemo(() => {
+    let count = 0;
+    if (settings.bibleReadingReminderEnabled) count += 1;
+    if (settings.dailyTasksReminderEnabled) count += 1;
+    if (settings.morningPrayerEnabled) count += 1;
+    if (settings.nightPrayerEnabled) count += 1;
+    if (settings.liturgyEnabled) count += 1;
+    if (settings.meetingEnabled) count += 1;
+    if (settings.dailyEncouragementEnabled) count += 1;
+    return count;
+  }, [settings]);
+
   const requestPermission = async () => {
     if (!supportsNotif) return;
     const result = await requestBrowserNotificationPermission();
@@ -73,7 +85,7 @@ export const RemindersModal: React.FC<RemindersModalProps> = ({
   const handleExportToCalendar = () => {
     const count = downloadRemindersCalendarIcs(settings);
     if (count === 0) {
-      setCalendarExportNotice('يرجى تفعيل تنبيه واحد على الأقل أولاً قبل الإضافة للتقويم.');
+      setCalendarExportNotice('يرجى تفعيل تنبيه شخصي واحد على الأقل أولاً قبل الإضافة للتقويم.');
       return;
     }
     setCalendarExportNotice(
@@ -93,7 +105,7 @@ export const RemindersModal: React.FC<RemindersModalProps> = ({
         <div className="mb-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <BellRing className="h-5 w-5 text-gold-warm" />
-            <h3 className="text-lg font-bold text-ink-deep">الإشعارات وورد الكتاب المقدس</h3>
+            <h3 className="text-lg font-bold text-ink-deep">الإشعارات والتذكيرات الشخصية</h3>
           </div>
           <button
             type="button"
@@ -105,10 +117,20 @@ export const RemindersModal: React.FC<RemindersModalProps> = ({
           </button>
         </div>
 
+        {/* Clear Opt-in Assurance Banner */}
+        <div className="mb-3.5 rounded-2xl border border-midnight/20 bg-parchment/75 px-3.5 py-2.5">
+          <p className="text-xs font-bold text-midnight-dark">
+            لا توجد تنبيهات تلقائية مزعجة 🔕
+          </p>
+          <p className="mt-0.5 text-[11px] leading-relaxed text-ink-muted">
+            التطبيق لا يرسل أي تنبيهات عامة ثابتة من تلقاء نفسه. تصلك فقط تنبيهات خدام التحدي واعتماد النقاط، وأي تذكير شخصي تختار تفعيله وتحديد وقته بنفسك أدناه.
+          </p>
+        </div>
+
         {supportsNotif && permission !== 'granted' && (
           <div className="mb-4 rounded-2xl bg-burgundy-container p-3.5">
             <p className="text-xs leading-relaxed text-burgundy">
-              يرجى السماح بصلاحية الإشعارات لاستلام تنبيه الإنجازات اليومية، وإصحاح الكتاب المقدس اليومي، واعتماد نقاطك الجديدة.
+              يرجى السماح بصلاحية الإشعارات لاستلام تنبيهات خدام التحدي واعتماد نقاطك الجديدة، وأي تذكير شخصي تختار تفعيله أدناه.
             </p>
             <button
               type="button"
@@ -123,39 +145,56 @@ export const RemindersModal: React.FC<RemindersModalProps> = ({
         {supportsNotif && permission === 'granted' && (
           <div className="mb-3 flex items-center gap-2 rounded-2xl border border-status-approved/30 bg-status-approvedBg px-3.5 py-2.5 text-xs font-semibold text-status-approved">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span>الإشعارات مفعّلة حسب المواعيد التي تحددها أدناه</span>
+            <span>
+              {enabledPersonalCount > 0
+                ? `الإشعارات مفعّلة (${enabledPersonalCount} تذكير شخصي مفعّل + تنبيهات الأدمن واعتماد النقاط)`
+                : 'الإشعارات مفعّلة لتنبيهات الأدمن واعتماد النقاط فقط — يمكنك تفعيل أي تذكير شخصي أدناه'}
+            </span>
           </div>
         )}
 
-        <div className="mb-4 rounded-2xl border border-gold-warm/50 bg-midnight/[0.04] p-3.5">
-          <div className="flex items-start gap-2.5">
-            <CalendarPlus className="mt-0.5 h-5 w-5 shrink-0 text-midnight" />
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-bold text-ink-deep">
-                لو الإشعارات بتظهر فقط لما تفتح التطبيق 📱
-              </p>
-              <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">
-                متصفحات الموبايل توقف التنبيهات تلقائياً عند إغلاق التطبيق. أضف مواعيدك لتقويم الموبايل بضغطة واحدة لتصلك التنبيهات على الشاشة الرئيسية بدقة في موعدها يومياً.
-              </p>
-              <button
-                type="button"
-                data-testid="export_reminders_calendar_button"
-                onClick={handleExportToCalendar}
-                className="mt-2.5 inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-midnight px-3.5 py-2 text-xs font-bold text-white transition hover:bg-midnight-dark"
-              >
-                <CalendarPlus className="h-4 w-4" />
-                <span>تثبيت المواعيد في تنبيهات الموبايل (التقويم)</span>
-              </button>
-              {calendarExportNotice && (
-                <p className="mt-2 rounded-xl bg-status-approvedBg px-2.5 py-1.5 text-[11px] font-semibold leading-relaxed text-status-approved">
-                  {calendarExportNotice}
+        {enabledPersonalCount > 0 && (
+          <div className="mb-4 rounded-2xl border border-gold-warm/50 bg-midnight/[0.04] p-3.5">
+            <div className="flex items-start gap-2.5">
+              <CalendarPlus className="mt-0.5 h-5 w-5 shrink-0 text-midnight" />
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold text-ink-deep">
+                  لو الإشعارات بتظهر فقط لما تفتح التطبيق 📱
                 </p>
-              )}
+                <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">
+                  متصفحات الموبايل توقف التنبيهات تلقائياً عند إغلاق التطبيق. أضف مواعيدك المفعّلة لتقويم الموبايل بضغطة واحدة لتصلك في موعدها بدقة.
+                </p>
+                <button
+                  type="button"
+                  data-testid="export_reminders_calendar_button"
+                  onClick={handleExportToCalendar}
+                  className="mt-2.5 inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-midnight px-3.5 py-2 text-xs font-bold text-white transition hover:bg-midnight-dark"
+                >
+                  <CalendarPlus className="h-4 w-4" />
+                  <span>تثبيت مواعيدي في تنبيهات الموبايل (التقويم)</span>
+                </button>
+                {calendarExportNotice && (
+                  <p className="mt-2 rounded-xl bg-status-approvedBg px-2.5 py-1.5 text-[11px] font-semibold leading-relaxed text-status-approved">
+                    {calendarExportNotice}
+                  </p>
+                )}
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         <div className="space-y-3.5">
+          {/* Admin / Points Approval Alerts */}
+          <ReminderToggleRow
+            title="إشعارات اعتماد النقاط وتنبيهات الخدام 🎉"
+            timeLabel="تنبيه فوري عند اعتماد خدام التحدي لمهامك أو إضافة نقاط بونص"
+            checked={settings.pointsApprovalEnabled}
+            onChange={(v) => onUpdateSettings({ ...settings, pointsApprovalEnabled: v })}
+          />
+
+          <p className="pt-1 text-xs font-bold text-ink-muted">
+            تذكيرات شخصية اختيارية (مغلقة افتراضياً — فعّل ما يناسبك فقط)
+          </p>
           {/* 1. Daily Bible Book & Chapter Plan */}
           <div className="rounded-2xl border border-gold-warm/50 bg-parchment/55 p-3.5">
             <div className="flex items-center justify-between gap-2">
@@ -302,16 +341,8 @@ export const RemindersModal: React.FC<RemindersModalProps> = ({
             </div>
           </div>
 
-          {/* 3. Instant Points Approval Alerts */}
-          <ReminderToggleRow
-            title="إشعارات اعتماد النقاط الجديدة 🎉"
-            timeLabel="تنبيه فوري عند اعتماد خدام التحدي لمهامك أو إضافة نقاط بونص"
-            checked={settings.pointsApprovalEnabled}
-            onChange={(v) => onUpdateSettings({ ...settings, pointsApprovalEnabled: v })}
-          />
-
           {/* 4. Customizable Spiritual Reminders */}
-          <p className="pt-1 text-xs font-bold text-ink-muted">تذكيرات روحية إضافية</p>
+          <p className="pt-1 text-xs font-bold text-ink-muted">تذكيرات روحية إضافية (اختيارية)</p>
 
           <ReminderToggleRow
             title="صلاة باكر + تذكير الصوم والميطانيات"

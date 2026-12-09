@@ -175,6 +175,7 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
             _isSyncing.value = true
             repository.initializeAndSync()
             _isSyncing.value = false
+            preferences.ensureOptInRemindersMigration()
             val settings = preferences.getReminderSettingsSnapshot()
             ReminderScheduler.applyAllReminders(appContext, settings)
         }

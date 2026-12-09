@@ -50,6 +50,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,13 +104,17 @@ fun RemindersDialog(
     var hasPermission by remember { mutableStateOf(ReminderScheduler.hasNotificationPermission(context)) }
     var canExactAlarm by remember { mutableStateOf(ReminderScheduler.canScheduleExactAlarms(context)) }
     var showBookPicker by remember { mutableStateOf(false) }
+    val latestSettings by rememberUpdatedState(settings)
+    val hasPersonalReminders = remember(settings) {
+        ReminderScheduler.hasAnyScheduledReminderEnabled(settings)
+    }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasPermission = ReminderScheduler.hasNotificationPermission(context)
                 canExactAlarm = ReminderScheduler.canScheduleExactAlarms(context)
-                ReminderScheduler.applyAllReminders(context, settings)
+                ReminderScheduler.applyAllReminders(context, latestSettings)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -121,13 +126,13 @@ fun RemindersDialog(
     ) { granted ->
         hasPermission = granted
         if (granted) {
-            ReminderScheduler.applyAllReminders(context, settings)
+            ReminderScheduler.applyAllReminders(context, latestSettings)
         }
     }
 
-    fun updateAndEnsurePermission(next: ReminderSettings) {
+    fun updateAndEnsurePermission(next: ReminderSettings, turnedOn: Boolean) {
         onUpdateSettings(next)
-        if (!hasPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (turnedOn && !hasPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
@@ -162,7 +167,7 @@ fun RemindersDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(Icons.Filled.NotificationsActive, contentDescription = null, tint = WarmGold)
-                Text("الإشعارات وورد الكتاب المقدس", style = MaterialTheme.typography.titleMedium)
+                Text("الإشعارات والتذكيرات الشخصية", style = MaterialTheme.typography.titleMedium)
             }
         },
         text = {
@@ -172,6 +177,30 @@ fun RemindersDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                Surface(
+                    color = MidnightTeal.copy(alpha = 0.06f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MidnightTeal.copy(alpha = 0.2f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "لا توجد تنبيهات تلقائية مزعجة 🔕",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MidnightTealDark
+                        )
+                        Text(
+                            text = "التطبيق لا يرسل أي تنبيهات عامة ثابتة من تلقاء نفسه. تصلك فقط تنبيهات خدام التحدي واعتماد النقاط، وأي تذكير شخصي تختار تفعيله وتحديد وقته بنفسك أدناه.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
                 if (!hasPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     Surface(
                         color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -183,7 +212,7 @@ fun RemindersDialog(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "يرجى السماح بصلاحية الإشعارات لاستلام تنبيه الإنجازات اليومية وإصحاح اليوم واعتماد نقاطك الجديدة حتى والتطبيق مغلق.",
+                                text = "يرجى السماح بصلاحية الإشعارات لاستلام تنبيهات خدام التحدي واعتماد نقاطك الجديدة، وأي تذكير شخصي تختار تفعيله أدناه.",
                                 style = MaterialTheme.typography.bodySmall
                             )
                             Button(
@@ -196,7 +225,7 @@ fun RemindersDialog(
                     }
                 }
 
-                if (!canExactAlarm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (hasPersonalReminders && !canExactAlarm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     Surface(
                         color = PendingAmberBg,
                         shape = RoundedCornerShape(12.dp),
@@ -208,7 +237,7 @@ fun RemindersDialog(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "لتصل التنبيهات في موعدها الدقيق حتى والتطبيق مغلق تماماً، اسمح بصلاحية «المنبهات والتذكيرات» (Alarms & Reminders):",
+                                text = "لتصل تذكيراتك الشخصية في موعدها الدقيق حتى والتطبيق مغلق تماماً، اسمح بصلاحية «المنبهات والتذكيرات» (Alarms & Reminders):",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MidnightTealDark
                             )
@@ -230,6 +259,24 @@ fun RemindersDialog(
                         }
                     }
                 }
+
+                // Admin / Points Approval Alerts
+                ReminderToggleRow(
+                    title = "إشعارات اعتماد النقاط وتنبيهات الخدام 🎉",
+                    timeLabel = "تنبيه فوري عند اعتماد خدام التحدي لمهامك أو إضافة نقاط بونص",
+                    checked = settings.pointsApprovalEnabled,
+                    onCheckedChange = {
+                        updateAndEnsurePermission(settings.copy(pointsApprovalEnabled = it), it)
+                    }
+                )
+
+                HorizontalDivider()
+
+                Text(
+                    text = "تذكيرات شخصية اختيارية (مغلقة افتراضياً — فعّل ما يناسبك فقط)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
                 // 1. Daily Bible Reading Plan (Book + Custom Time)
                 Surface(
@@ -274,7 +321,7 @@ fun RemindersDialog(
                             Switch(
                                 checked = settings.bibleReadingReminderEnabled,
                                 onCheckedChange = {
-                                    updateAndEnsurePermission(settings.copy(bibleReadingReminderEnabled = it))
+                                    updateAndEnsurePermission(settings.copy(bibleReadingReminderEnabled = it), it)
                                 }
                             )
                         }
@@ -400,7 +447,7 @@ fun RemindersDialog(
                             Switch(
                                 checked = settings.dailyTasksReminderEnabled,
                                 onCheckedChange = {
-                                    updateAndEnsurePermission(settings.copy(dailyTasksReminderEnabled = it))
+                                    updateAndEnsurePermission(settings.copy(dailyTasksReminderEnabled = it), it)
                                 }
                             )
                         }
@@ -459,18 +506,10 @@ fun RemindersDialog(
                     }
                 }
 
-                // 3. Points Approval Alerts
-                ReminderToggleRow(
-                    title = "إشعارات اعتماد النقاط الجديدة 🎉",
-                    timeLabel = "تنبيه فوري عند اعتماد خدام التحدي لمهامك أو إضافة نقاط بونص",
-                    checked = settings.pointsApprovalEnabled,
-                    onCheckedChange = { onUpdateSettings(settings.copy(pointsApprovalEnabled = it)) }
-                )
-
                 HorizontalDivider()
 
                 Text(
-                    text = "تذكيرات روحية إضافية (اضغط على الوقت للتعديل)",
+                    text = "تذكيرات روحية إضافية اختيارية (اضغط على الوقت للتعديل)",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -479,7 +518,7 @@ fun RemindersDialog(
                     title = "صلاة باكر + تذكير الصوم والميطانيات",
                     timeLabel = formatTimeArabic(settings.morningPrayerHour, settings.morningPrayerMinute),
                     checked = settings.morningPrayerEnabled,
-                    onCheckedChange = { onUpdateSettings(settings.copy(morningPrayerEnabled = it)) },
+                    onCheckedChange = { updateAndEnsurePermission(settings.copy(morningPrayerEnabled = it), it) },
                     onEditTime = {
                         openTimePicker(context, settings.morningPrayerHour, settings.morningPrayerMinute) { h, m ->
                             onUpdateSettings(settings.copy(morningPrayerHour = h, morningPrayerMinute = m))
@@ -490,7 +529,7 @@ fun RemindersDialog(
                     title = "صلاة النوم والأجبية",
                     timeLabel = formatTimeArabic(settings.nightPrayerHour, settings.nightPrayerMinute),
                     checked = settings.nightPrayerEnabled,
-                    onCheckedChange = { onUpdateSettings(settings.copy(nightPrayerEnabled = it)) },
+                    onCheckedChange = { updateAndEnsurePermission(settings.copy(nightPrayerEnabled = it), it) },
                     onEditTime = {
                         openTimePicker(context, settings.nightPrayerHour, settings.nightPrayerMinute) { h, m ->
                             onUpdateSettings(settings.copy(nightPrayerHour = h, nightPrayerMinute = m))
@@ -501,7 +540,7 @@ fun RemindersDialog(
                     title = "القداس والتناول الأسبوعي",
                     timeLabel = "الجمعة • ${formatTimeArabic(settings.liturgyHour, settings.liturgyMinute)}",
                     checked = settings.liturgyEnabled,
-                    onCheckedChange = { onUpdateSettings(settings.copy(liturgyEnabled = it)) },
+                    onCheckedChange = { updateAndEnsurePermission(settings.copy(liturgyEnabled = it), it) },
                     onEditTime = {
                         openTimePicker(context, settings.liturgyHour, settings.liturgyMinute) { h, m ->
                             onUpdateSettings(settings.copy(liturgyHour = h, liturgyMinute = m))
@@ -512,7 +551,7 @@ fun RemindersDialog(
                     title = "اجتماع الخريجين والتسبحة",
                     timeLabel = "الخميس • ${formatTimeArabic(settings.meetingHour, settings.meetingMinute)}",
                     checked = settings.meetingEnabled,
-                    onCheckedChange = { onUpdateSettings(settings.copy(meetingEnabled = it)) },
+                    onCheckedChange = { updateAndEnsurePermission(settings.copy(meetingEnabled = it), it) },
                     onEditTime = {
                         openTimePicker(context, settings.meetingHour, settings.meetingMinute) { h, m ->
                             onUpdateSettings(settings.copy(meetingHour = h, meetingMinute = m))
@@ -523,7 +562,7 @@ fun RemindersDialog(
                     title = "تشجيع وآية اليوم",
                     timeLabel = formatTimeArabic(settings.dailyEncouragementHour, settings.dailyEncouragementMinute),
                     checked = settings.dailyEncouragementEnabled,
-                    onCheckedChange = { onUpdateSettings(settings.copy(dailyEncouragementEnabled = it)) },
+                    onCheckedChange = { updateAndEnsurePermission(settings.copy(dailyEncouragementEnabled = it), it) },
                     onEditTime = {
                         openTimePicker(context, settings.dailyEncouragementHour, settings.dailyEncouragementMinute) { h, m ->
                             onUpdateSettings(settings.copy(dailyEncouragementHour = h, dailyEncouragementMinute = m))

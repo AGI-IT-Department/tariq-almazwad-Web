@@ -25,29 +25,29 @@ data class ApprovalSnapshot(
 
 data class ReminderSettings(
     val pointsApprovalEnabled: Boolean = true,
-    val dailyTasksReminderEnabled: Boolean = true,
+    val dailyTasksReminderEnabled: Boolean = false,
     val dailyTasksReminderHour: Int = 20,
     val dailyTasksReminderMinute: Int = 0,
-    val bibleReadingReminderEnabled: Boolean = true,
+    val bibleReadingReminderEnabled: Boolean = false,
     val bibleBookId: String = BibleReadingPlan.DEFAULT_BOOK_ID,
     val bibleReadingHour: Int = 8,
     val bibleReadingMinute: Int = 0,
     val bibleStartDateIso: String = "",
-    val morningPrayerEnabled: Boolean = true,
+    val morningPrayerEnabled: Boolean = false,
     val morningPrayerHour: Int = 7,
     val morningPrayerMinute: Int = 30,
-    val nightPrayerEnabled: Boolean = true,
+    val nightPrayerEnabled: Boolean = false,
     val nightPrayerHour: Int = 22,
     val nightPrayerMinute: Int = 0,
-    val liturgyEnabled: Boolean = true,
+    val liturgyEnabled: Boolean = false,
     val liturgyDayOfWeek: Int = java.util.Calendar.FRIDAY,
     val liturgyHour: Int = 7,
     val liturgyMinute: Int = 0,
-    val meetingEnabled: Boolean = true,
+    val meetingEnabled: Boolean = false,
     val meetingDayOfWeek: Int = java.util.Calendar.THURSDAY,
     val meetingHour: Int = 18,
     val meetingMinute: Int = 0,
-    val dailyEncouragementEnabled: Boolean = true,
+    val dailyEncouragementEnabled: Boolean = false,
     val dailyEncouragementHour: Int = 14,
     val dailyEncouragementMinute: Int = 0
 )
@@ -85,6 +85,7 @@ class PreferencesManager(private val context: Context) {
         val ENCOURAGEMENT_ENABLED = booleanPreferencesKey("encouragement_enabled")
         val ENCOURAGEMENT_HOUR = intPreferencesKey("encouragement_hour")
         val ENCOURAGEMENT_MIN = intPreferencesKey("encouragement_min")
+        val OPT_IN_REMINDERS_MIGRATED_V2 = booleanPreferencesKey("opt_in_reminders_migrated_v2")
     }
 
     val activeUserIdFlow: Flow<String?> = context.dataStore.data.map { prefs ->
@@ -96,35 +97,55 @@ class PreferencesManager(private val context: Context) {
     }
 
     val reminderSettingsFlow: Flow<ReminderSettings> = context.dataStore.data.map { prefs ->
+        val migrated = prefs[Keys.OPT_IN_REMINDERS_MIGRATED_V2] == true
         ReminderSettings(
             pointsApprovalEnabled = prefs[Keys.POINTS_APPROVAL_ENABLED] ?: true,
-            dailyTasksReminderEnabled = prefs[Keys.DAILY_TASKS_ENABLED] ?: true,
+            dailyTasksReminderEnabled = if (migrated) (prefs[Keys.DAILY_TASKS_ENABLED] ?: false) else false,
             dailyTasksReminderHour = prefs[Keys.DAILY_TASKS_HOUR] ?: 20,
             dailyTasksReminderMinute = prefs[Keys.DAILY_TASKS_MIN] ?: 0,
-            bibleReadingReminderEnabled = prefs[Keys.BIBLE_READING_ENABLED] ?: true,
+            bibleReadingReminderEnabled = if (migrated) (prefs[Keys.BIBLE_READING_ENABLED] ?: false) else false,
             bibleBookId = prefs[Keys.BIBLE_BOOK_ID]?.takeIf { it.isNotBlank() }
                 ?: BibleReadingPlan.DEFAULT_BOOK_ID,
             bibleReadingHour = prefs[Keys.BIBLE_READING_HOUR] ?: 8,
             bibleReadingMinute = prefs[Keys.BIBLE_READING_MIN] ?: 0,
             bibleStartDateIso = prefs[Keys.BIBLE_START_DATE_ISO] ?: "",
-            morningPrayerEnabled = prefs[Keys.MORNING_ENABLED] ?: true,
+            morningPrayerEnabled = if (migrated) (prefs[Keys.MORNING_ENABLED] ?: false) else false,
             morningPrayerHour = prefs[Keys.MORNING_HOUR] ?: 7,
             morningPrayerMinute = prefs[Keys.MORNING_MIN] ?: 30,
-            nightPrayerEnabled = prefs[Keys.NIGHT_ENABLED] ?: true,
+            nightPrayerEnabled = if (migrated) (prefs[Keys.NIGHT_ENABLED] ?: false) else false,
             nightPrayerHour = prefs[Keys.NIGHT_HOUR] ?: 22,
             nightPrayerMinute = prefs[Keys.NIGHT_MIN] ?: 0,
-            liturgyEnabled = prefs[Keys.LITURGY_ENABLED] ?: true,
+            liturgyEnabled = if (migrated) (prefs[Keys.LITURGY_ENABLED] ?: false) else false,
             liturgyDayOfWeek = prefs[Keys.LITURGY_DOW] ?: java.util.Calendar.FRIDAY,
             liturgyHour = prefs[Keys.LITURGY_HOUR] ?: 7,
             liturgyMinute = prefs[Keys.LITURGY_MIN] ?: 0,
-            meetingEnabled = prefs[Keys.MEETING_ENABLED] ?: true,
+            meetingEnabled = if (migrated) (prefs[Keys.MEETING_ENABLED] ?: false) else false,
             meetingDayOfWeek = prefs[Keys.MEETING_DOW] ?: java.util.Calendar.THURSDAY,
             meetingHour = prefs[Keys.MEETING_HOUR] ?: 18,
             meetingMinute = prefs[Keys.MEETING_MIN] ?: 0,
-            dailyEncouragementEnabled = prefs[Keys.ENCOURAGEMENT_ENABLED] ?: true,
+            dailyEncouragementEnabled = if (migrated) (prefs[Keys.ENCOURAGEMENT_ENABLED] ?: false) else false,
             dailyEncouragementHour = prefs[Keys.ENCOURAGEMENT_HOUR] ?: 14,
             dailyEncouragementMinute = prefs[Keys.ENCOURAGEMENT_MIN] ?: 0
         )
+    }
+
+    /**
+     * One-time migration for existing installs: disables all legacy auto-enabled fixed reminders
+     * so the app only sends Admin reminders/approvals and personal reminders explicitly enabled by the user.
+     */
+    suspend fun ensureOptInRemindersMigration() {
+        val current = context.dataStore.data.first()
+        if (current[Keys.OPT_IN_REMINDERS_MIGRATED_V2] == true) return
+        context.dataStore.edit { prefs ->
+            prefs[Keys.DAILY_TASKS_ENABLED] = false
+            prefs[Keys.BIBLE_READING_ENABLED] = false
+            prefs[Keys.MORNING_ENABLED] = false
+            prefs[Keys.NIGHT_ENABLED] = false
+            prefs[Keys.LITURGY_ENABLED] = false
+            prefs[Keys.MEETING_ENABLED] = false
+            prefs[Keys.ENCOURAGEMENT_ENABLED] = false
+            prefs[Keys.OPT_IN_REMINDERS_MIGRATED_V2] = true
+        }
     }
 
     suspend fun getReminderSettingsSnapshot(): ReminderSettings = reminderSettingsFlow.first()
@@ -182,6 +203,7 @@ class PreferencesManager(private val context: Context) {
             prefs[Keys.ENCOURAGEMENT_ENABLED] = settings.dailyEncouragementEnabled
             prefs[Keys.ENCOURAGEMENT_HOUR] = settings.dailyEncouragementHour
             prefs[Keys.ENCOURAGEMENT_MIN] = settings.dailyEncouragementMinute
+            prefs[Keys.OPT_IN_REMINDERS_MIGRATED_V2] = true
         }
     }
 

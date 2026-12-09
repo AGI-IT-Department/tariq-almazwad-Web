@@ -9,6 +9,7 @@ import com.example.data.BibleReadingPlan
 import com.example.data.FastCalendar
 import com.example.data.FastDate
 import com.example.data.PreferencesManager
+import com.example.data.ReminderSettings
 import com.example.data.SpiritualGuides
 import com.example.data.SubmissionStatus
 import com.example.data.TaskFrequency
@@ -19,11 +20,26 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class ReminderReceiver : BroadcastReceiver() {
+
+    private fun isReminderEnabledForUser(
+        settings: ReminderSettings,
+        reminderType: String,
+        id: Int
+    ): Boolean = when {
+        reminderType == ReminderScheduler.TYPE_BIBLE_CHAPTER || id == ReminderScheduler.ID_BIBLE_CHAPTER_DAILY ->
+            settings.bibleReadingReminderEnabled
+        reminderType == ReminderScheduler.TYPE_DAILY_TASKS || id == ReminderScheduler.ID_DAILY_TASKS_ACHIEVEMENTS ->
+            settings.dailyTasksReminderEnabled
+        id == ReminderScheduler.ID_MORNING_PRAYER -> settings.morningPrayerEnabled
+        id == ReminderScheduler.ID_NIGHT_PRAYER -> settings.nightPrayerEnabled
+        id == ReminderScheduler.ID_WEEKLY_LITURGY -> settings.liturgyEnabled
+        id == ReminderScheduler.ID_YOUTH_MEETING -> settings.meetingEnabled
+        id == ReminderScheduler.ID_DAILY_ENCOURAGEMENT -> settings.dailyEncouragementEnabled
+        else -> false
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         val appContext = context.applicationContext
-        // Immediately re-arm tomorrow's / next week's Doze-proof alarm so reminders keep working even if the app stays closed
-        ReminderScheduler.rescheduleNextOccurrence(appContext, intent)
-
         val reminderType = intent.getStringExtra(ReminderScheduler.EXTRA_REMINDER_TYPE)
             ?: ReminderScheduler.TYPE_STATIC
         val id = intent.getIntExtra(
@@ -31,18 +47,29 @@ class ReminderReceiver : BroadcastReceiver() {
             ReminderScheduler.ID_DAILY_ENCOURAGEMENT
         )
 
-        if (reminderType == ReminderScheduler.TYPE_BIBLE_CHAPTER ||
-            reminderType == ReminderScheduler.TYPE_DAILY_TASKS
-        ) {
-            val pendingResult = goAsync()
-            CoroutineScope(Dispatchers.IO).launch {
-                try {
-                    val prefs = PreferencesManager(appContext)
-                    val settings = prefs.getReminderSettingsSnapshot()
-                    val today = FastDate.today()
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            var verifiedEnabled = false
+            try {
+                val prefs = PreferencesManager(appContext)
+                prefs.ensureOptInRemindersMigration()
+                val settings = prefs.getReminderSettingsSnapshot()
 
-                    if (reminderType == ReminderScheduler.TYPE_BIBLE_CHAPTER) {
-                        if (!settings.bibleReadingReminderEnabled) return@launch
+                // Strictly enforce opt-in: if the user has NOT explicitly enabled this personal
+                // reminder, cancel any legacy/stale alarm immediately and do NOT notify or reschedule.
+                if (!isReminderEnabledForUser(settings, reminderType, id)) {
+                    ReminderScheduler.cancelReminder(appContext, id)
+                    return@launch
+                }
+                verifiedEnabled = true
+
+                // Re-arm next occurrence only for personal reminders explicitly enabled by the user
+                ReminderScheduler.rescheduleNextOccurrence(appContext, intent)
+
+                val today = FastDate.today()
+
+                when {
+                    reminderType == ReminderScheduler.TYPE_BIBLE_CHAPTER || id == ReminderScheduler.ID_BIBLE_CHAPTER_DAILY -> {
                         val reading = BibleReadingPlan.getTodayReading(
                             startBookId = settings.bibleBookId,
                             startDateIso = settings.bibleStartDateIso,
@@ -50,8 +77,9 @@ class ReminderReceiver : BroadcastReceiver() {
                         )
                         val (title, body) = BibleReadingPlan.formatReminderNotification(reading)
                         ReminderScheduler.showNotificationNow(appContext, id, title, body)
-                    } else {
-                        if (!settings.dailyTasksReminderEnabled) return@launch
+                    }
+
+                    reminderType == ReminderScheduler.TYPE_DAILY_TASKS || id == ReminderScheduler.ID_DAILY_TASKS_ACHIEVEMENTS -> {
                         val activeUid = prefs.activeUserIdFlow.first()
                         val db = AppDatabase.getInstance(appContext)
                         val allTasks = db.challengeTaskDao().observeAllTasks().first()
@@ -94,47 +122,47 @@ class ReminderReceiver : BroadcastReceiver() {
                         }
                         ReminderScheduler.showNotificationNow(appContext, id, title, body)
                     }
-                } catch (_: Exception) {
+
+                    id == ReminderScheduler.ID_MORNING_PRAYER -> {
+                        if (FastCalendar.isSaturdayOrSunday(today)) {
+                            val title = "صباح الخير • صلاة باكر ☀️"
+                            val message = "ابدأ يومك في صوم الميلاد بصلاة باكر (لا يوجد صوم انقطاعي أو مطانيات يومَي السبت والأحد بحسب طقس الكنيسة القبطية الأرثوذكسية)."
+                            ReminderScheduler.showNotificationNow(appContext, id, title, message)
+                        } else {
+                            val activeWeek = WeeklySyllabusSchedule.getActiveWeek(today).activeWeek
+                            val fastingMetanias = SpiritualGuides.formatFastingAndMetaniasReminderAr(activeWeek.weekNumber)
+                            val title = "صباح الخير • صلاة باكر والصوم الانقطاعي ☀️"
+                            val message = "ابدأ يومك في صوم الميلاد بصلاة باكر — تذكير ${activeWeek.titleAr}: $fastingMetanias."
+                            ReminderScheduler.showNotificationNow(appContext, id, title, message)
+                        }
+                    }
+
+                    id == ReminderScheduler.ID_DAILY_ENCOURAGEMENT -> {
+                        val devotion = AutoContentBank.getTodayAutoDevotion(appContext)
+                        val title = "آية اليوم • ${devotion.verseRef} ✨"
+                        val message = "${devotion.verseText} — ${devotion.fatherQuote} (${devotion.fatherName})"
+                        ReminderScheduler.showNotificationNow(appContext, id, title, message)
+                    }
+
+                    else -> {
+                        val title = intent.getStringExtra(ReminderScheduler.EXTRA_TITLE)
+                            ?: "تحدي صوم الميلاد • أبي سيفين"
+                        val message = intent.getStringExtra(ReminderScheduler.EXTRA_MESSAGE)
+                            ?: "تذكير بصلواتك اليومية ومتابعة سكورك في تحدي صوم الميلاد!"
+                        ReminderScheduler.showNotificationNow(appContext, id, title, message)
+                    }
+                }
+            } catch (_: Exception) {
+                if (verifiedEnabled) {
                     val fallbackTitle = intent.getStringExtra(ReminderScheduler.EXTRA_TITLE)
                         ?: "تحدي طريق المزود ✨"
                     val fallbackMsg = intent.getStringExtra(ReminderScheduler.EXTRA_MESSAGE)
                         ?: "تذكير بوردك اليومي وإنجازاتك في تحدي طريق المزود!"
                     ReminderScheduler.showNotificationNow(appContext, id, fallbackTitle, fallbackMsg)
-                } finally {
-                    pendingResult.finish()
                 }
+            } finally {
+                pendingResult.finish()
             }
-            return
         }
-
-        if (id == ReminderScheduler.ID_MORNING_PRAYER) {
-            val today = FastDate.today()
-            if (FastCalendar.isSaturdayOrSunday(today)) {
-                val title = "صباح الخير • صلاة باكر ☀️"
-                val message = "ابدأ يومك في صوم الميلاد بصلاة باكر (لا يوجد صوم انقطاعي أو مطانيات يومَي السبت والأحد بحسب طقس الكنيسة القبطية الأرثوذكسية)."
-                ReminderScheduler.showNotificationNow(appContext, id, title, message)
-                return
-            }
-            val activeWeek = WeeklySyllabusSchedule.getActiveWeek(today).activeWeek
-            val fastingMetanias = SpiritualGuides.formatFastingAndMetaniasReminderAr(activeWeek.weekNumber)
-            val title = "صباح الخير • صلاة باكر والصوم الانقطاعي ☀️"
-            val message = "ابدأ يومك في صوم الميلاد بصلاة باكر — تذكير ${activeWeek.titleAr}: $fastingMetanias."
-            ReminderScheduler.showNotificationNow(appContext, id, title, message)
-            return
-        }
-
-        if (id == ReminderScheduler.ID_DAILY_ENCOURAGEMENT) {
-            val devotion = AutoContentBank.getTodayAutoDevotion(appContext)
-            val title = "آية اليوم • ${devotion.verseRef} ✨"
-            val message = "${devotion.verseText} — ${devotion.fatherQuote} (${devotion.fatherName})"
-            ReminderScheduler.showNotificationNow(appContext, id, title, message)
-            return
-        }
-
-        val title = intent.getStringExtra(ReminderScheduler.EXTRA_TITLE)
-            ?: "تحدي صوم الميلاد • أبي سيفين"
-        val message = intent.getStringExtra(ReminderScheduler.EXTRA_MESSAGE)
-            ?: "تذكير بصلواتك اليومية ومتابعة سكورك في تحدي صوم الميلاد!"
-        ReminderScheduler.showNotificationNow(appContext, id, title, message)
     }
 }

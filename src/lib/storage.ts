@@ -20,6 +20,7 @@ const KEYS = {
   HAS_SEEN_WELCOME: 'tariq_has_seen_welcome_v1',
   ADMIN_PIN_HASH: 'tariq_admin_pin_hash_v1',
   REMINDERS: 'tariq_reminders_v1',
+  REMINDERS_OPT_IN_V2: 'tariq_reminders_optin_v2',
   INSTALL_BANNER_DISMISSED: 'tariq_install_banner_dismissed_v1',
   APPROVAL_SNAPSHOTS: 'tariq_approval_snapshots_v1',
   NOTIF_PROMPT_DISMISSED: 'tariq_notif_prompt_dismissed_v1',
@@ -155,13 +156,50 @@ export const localStore = {
   },
 
   getReminderSettings(): ReminderSettings {
+    const stored = readJson<Partial<ReminderSettings>>(KEYS.REMINDERS, {});
+    let migrated = false;
+    try {
+      migrated = localStorage.getItem(KEYS.REMINDERS_OPT_IN_V2) === 'true';
+    } catch {
+      migrated = false;
+    }
+
+    if (!migrated) {
+      // One-time migration: turn off all legacy auto-enabled fixed reminders so users only
+      // receive admin notifications/approvals plus any personal reminders they explicitly enable.
+      const optInSettings: ReminderSettings = {
+        ...DEFAULT_REMINDER_SETTINGS,
+        ...stored,
+        pointsApprovalEnabled: stored.pointsApprovalEnabled ?? true,
+        dailyTasksReminderEnabled: false,
+        bibleReadingReminderEnabled: false,
+        morningPrayerEnabled: false,
+        nightPrayerEnabled: false,
+        liturgyEnabled: false,
+        meetingEnabled: false,
+        dailyEncouragementEnabled: false,
+      };
+      writeJson(KEYS.REMINDERS, optInSettings);
+      try {
+        localStorage.setItem(KEYS.REMINDERS_OPT_IN_V2, 'true');
+      } catch {
+        // ignore
+      }
+      return optInSettings;
+    }
+
     return {
       ...DEFAULT_REMINDER_SETTINGS,
-      ...readJson<Partial<ReminderSettings>>(KEYS.REMINDERS, {}),
+      ...stored,
     };
   },
   saveReminderSettings(settings: ReminderSettings): void {
     writeJson(KEYS.REMINDERS, settings);
+    try {
+      localStorage.setItem(KEYS.REMINDERS_OPT_IN_V2, 'true');
+    } catch {
+      // ignore
+    }
   },
 
   isInstallBannerDismissed(): boolean {

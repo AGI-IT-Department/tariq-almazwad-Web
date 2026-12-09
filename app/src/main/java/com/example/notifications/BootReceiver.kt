@@ -24,6 +24,7 @@ class BootReceiver : BroadcastReceiver() {
             CoroutineScope(Dispatchers.IO).launch {
                 try {
                     val prefs = PreferencesManager(context.applicationContext)
+                    prefs.ensureOptInRemindersMigration()
                     val settings = prefs.getReminderSettingsSnapshot()
                     ReminderScheduler.applyAllReminders(context.applicationContext, settings)
                 } finally {

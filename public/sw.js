@@ -1,5 +1,5 @@
-const CACHE_NAME = 'tariq-almazwad-pwa-v46';
-const REMINDER_CACHE = 'tariq-reminder-schedule-v1';
+const CACHE_NAME = 'tariq-almazwad-pwa-v47';
+const REMINDER_CACHE = 'tariq-reminder-schedule-v2';
 const REMINDER_SCHEDULE_KEY = '/__reminder_schedule__';
 const REMINDER_FIRED_KEY = '/__reminder_fired__';
 const REMINDER_CATCHUP_WINDOW_MINUTES = 120;
@@ -138,7 +138,7 @@ function getLocalTodayIso(date) {
 
 async function runBackgroundReminderCheck() {
   const schedule = await readCacheJson(REMINDER_SCHEDULE_KEY, null);
-  if (!schedule || !schedule.enabled || !Array.isArray(schedule.items)) return;
+  if (!schedule || !schedule.enabled || !Array.isArray(schedule.items) || schedule.items.length === 0) return;
 
   const now = new Date();
   const todayIso = getLocalTodayIso(now);

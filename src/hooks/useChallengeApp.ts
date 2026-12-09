@@ -335,9 +335,12 @@ export function useChallengeApp() {
     };
   }, [syncFromSupabase]);
 
-  // Scheduled user-time reminders engine (daily Bible chapter + daily achievements + prayers)
+  // Scheduled user-time reminders engine (fires ONLY for personal reminders the participant explicitly enabled)
   useEffect(() => {
-    if (isLoading || !activeUserId) return;
+    if (isLoading) return;
+
+    void syncRemindersToServiceWorker(reminderSettingsRef.current, activeUserIdRef.current);
+    if (!activeUserId) return;
 
     const runCheck = () => {
       void checkAndFireScheduledReminders(
@@ -351,7 +354,6 @@ export function useChallengeApp() {
       );
     };
 
-    void syncRemindersToServiceWorker(reminderSettingsRef.current, activeUserIdRef.current);
     runCheck();
     const timer = window.setInterval(runCheck, 30000);
     const onVisible = () => {
