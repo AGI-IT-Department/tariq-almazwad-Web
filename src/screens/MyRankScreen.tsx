@@ -50,164 +50,160 @@ export const MyRankScreen: React.FC<MyRankScreenProps> = ({
   const fastDay = FastCalendar.currentFastDayIndex();
   const fastProgress = Math.min(Math.max(fastDay / FastCalendar.FAST_DAYS_COUNT, 0.05), 1);
 
-  const ringRadius = 66;
+  const ringRadius = 37;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset = ringCircumference * (1 - fastProgress);
 
   return (
-    <div className="mx-auto max-w-[640px] space-y-4 px-4 pt-3.5 pb-40">
-      {/* Private Personal Rank Crest Card */}
-      <section className="rounded-[28px] bg-gradient-to-b from-midnight to-midnight-dark p-6 text-center text-white shadow-lg">
-        <div className="mx-auto inline-flex items-center gap-1.5 rounded-full border border-gold-bright/45 bg-gold-warm/20 px-3.5 py-1.5 text-xs font-semibold text-gold-bright">
-          <Sparkles className="h-4 w-4" />
-          <span>
-            {FastCalendar.isTrialMode()
-              ? 'الوضع التجريبي 🧪 • الترتيب الرسمي يبدأ 30/11'
-              : 'مركزك الشخصي في تحدي طريق المزود'}
-          </span>
-        </div>
-
-        {/* Animated Rank Ring */}
-        <div className="relative mx-auto my-4 flex h-[152px] w-[152px] items-center justify-center">
-          <svg className="h-full w-full -rotate-90" viewBox="0 0 152 152">
-            <circle
-              cx="76"
-              cy="76"
-              r={ringRadius}
-              fill="none"
-              stroke="rgba(255,255,255,0.14)"
-              strokeWidth="10"
-            />
-            <circle
-              cx="76"
-              cy="76"
-              r={ringRadius}
-              fill="none"
-              stroke={badgeHex}
-              strokeWidth="10"
-              strokeLinecap="round"
-              strokeDasharray={ringCircumference}
-              strokeDashoffset={ringOffset}
-              className="transition-all duration-700 ease-out"
-            />
-          </svg>
-          <div className="absolute inset-0 flex flex-col items-center justify-center">
-            {myRank <= 3 ? (
-              <Award className="h-7 w-7" style={{ color: badgeHex }} />
-            ) : (
-              <Trophy className="h-7 w-7" style={{ color: badgeHex }} />
-            )}
-            <span className="text-3xl font-extrabold leading-tight text-white">#{myRank}</span>
-            {rankEntry?.isTied && (
-              <span className="mt-0.5 rounded-full bg-gold-warm/30 px-2 py-0.5 text-[10px] font-extrabold text-gold-bright">
-                مكرر
+    <div className="mx-auto max-w-[640px] space-y-2.5 px-3.5 pt-2.5 pb-20">
+      {/* Compact Horizontal Executive Rank Hero Card */}
+      <section className="rounded-[22px] bg-gradient-to-br from-midnight via-midnight-dark to-midnight-dark p-3.5 text-white shadow-md">
+        <div className="flex items-center gap-3.5">
+          {/* Compact Animated Rank Ring (86px) */}
+          <div className="relative flex h-[86px] w-[86px] shrink-0 items-center justify-center">
+            <svg className="h-full w-full -rotate-90" viewBox="0 0 86 86">
+              <circle
+                cx="43"
+                cy="43"
+                r={ringRadius}
+                fill="none"
+                stroke="rgba(255,255,255,0.14)"
+                strokeWidth="6.5"
+              />
+              <circle
+                cx="43"
+                cy="43"
+                r={ringRadius}
+                fill="none"
+                stroke={badgeHex}
+                strokeWidth="6.5"
+                strokeLinecap="round"
+                strokeDasharray={ringCircumference}
+                strokeDashoffset={ringOffset}
+                className="transition-all duration-700 ease-out"
+              />
+            </svg>
+            <div className="absolute inset-0 flex flex-col items-center justify-center">
+              {myRank <= 3 ? (
+                <Award className="h-3.5 w-3.5" style={{ color: badgeHex }} />
+              ) : (
+                <Trophy className="h-3.5 w-3.5" style={{ color: badgeHex }} />
+              )}
+              <span className="text-xl font-extrabold leading-none text-white">#{myRank}</span>
+              <span className="mt-0.5 text-[9.5px] font-semibold text-white/75">
+                {rankEntry?.isTied ? `مكرر • ` : ''}من {totalCount}
               </span>
-            )}
-            <span className="text-[11px] text-white/75">من {totalCount} مشارك</span>
+            </div>
           </div>
-        </div>
 
-        <h2 className="text-xl font-bold text-white">{user.fullName}</h2>
-
-        <div className="mt-2">
-          <button
-            type="button"
-            onClick={onOpenEditProfile}
-            data-testid="my_rank_quick_edit_profile_button"
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3.5 py-1 text-[11.5px] font-bold text-gold-bright transition hover:bg-white/20 active:scale-95"
-          >
-            <Pencil className="h-3.5 w-3.5" />
-            <span>تعديل بياناتي والرقم السري</span>
-          </button>
-        </div>
-
-        <div className="mt-3">
-          {isTop10 ? (
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-gold-bright/60 bg-burgundy px-4 py-2 text-xs font-bold text-white shadow">
-              <Gift className="h-4 w-4 text-gold-bright" />
-              <span>أنت ضمن أفضل 10 مراكز • مؤهل للجائزة 🎁</span>
+          {/* Right/Start Identity + Status + Quick Edit */}
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="inline-flex items-center gap-1 rounded-full border border-gold-bright/40 bg-gold-warm/15 px-2 py-0.5 text-[10px] font-bold text-gold-bright">
+                <Sparkles className="h-3 w-3" />
+                <span>
+                  {FastCalendar.isTrialMode() ? 'الوضع التجريبي 🧪' : 'مركزك الشخصي'}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={onOpenEditProfile}
+                data-testid="my_rank_quick_edit_profile_button"
+                className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/10 px-2.5 py-0.5 text-[10px] font-bold text-gold-bright transition hover:bg-white/20 active:scale-95"
+              >
+                <Pencil className="h-2.5 w-2.5" />
+                <span>تعديل</span>
+              </button>
             </div>
-          ) : (
-            <div className="rounded-2xl bg-white/10 px-4 py-2.5 text-xs leading-relaxed text-gold-bright">
-              {approvedPoints === 0
-                ? 'سجّل أول مهمة اليوم لتبدأ رحلتك نحو المراكز الـ 10 الأولى! ✨'
-                : `أنت قريب جداً! باقي ${ranksToTop10} مركز لدخول قائمة الجوائز (أفضل 10) 💪`}
-            </div>
-          )}
+
+            <h2 className="truncate text-base font-extrabold leading-tight text-white">
+              {user.fullName}
+            </h2>
+
+            {isTop10 ? (
+              <div className="inline-flex items-center gap-1 rounded-xl border border-gold-bright/50 bg-burgundy px-2.5 py-1 text-[10.5px] font-bold text-white shadow-2xs">
+                <Gift className="h-3.5 w-3.5 shrink-0 text-gold-bright" />
+                <span>ضمن أفضل 10 مراكز • مؤهل للجائزة 🎁</span>
+              </div>
+            ) : (
+              <p className="rounded-xl bg-white/10 px-2.5 py-1 text-[10.5px] font-semibold leading-snug text-gold-bright">
+                {approvedPoints === 0
+                  ? 'سجّل أول مهمة اليوم لتبدأ رحلتك نحو أفضل 10! ✨'
+                  : `باقي ${ranksToTop10} مركز لدخول قائمة الجوائز (أفضل 10) 💪`}
+              </p>
+            )}
+          </div>
         </div>
       </section>
 
-      {/* Personal Stats 2x2 Grid */}
-      <div className="grid grid-cols-2 gap-3">
-        <PersonalStatCard
-          icon={<CheckCircle2 className="h-5 w-5 text-status-approved" />}
+      {/* Compact Horizontal 2x2 KPI Stat Cards */}
+      <div className="grid grid-cols-2 gap-2">
+        <CompactStatCard
+          icon={<CheckCircle2 className="h-4 w-4 text-status-approved" />}
           iconBg="bg-status-approved/15"
           value={String(approvedPoints)}
           label="نقاطك المعتمدة"
         />
-        <PersonalStatCard
-          icon={<Hourglass className="h-5 w-5 text-status-pending" />}
+        <CompactStatCard
+          icon={<Hourglass className="h-4 w-4 text-status-pending" />}
           iconBg="bg-status-pending/15"
           value={String(pendingPoints)}
           label="قيد المراجعة ⏳"
         />
-        <PersonalStatCard
-          icon={<Star className="h-5 w-5 text-midnight" />}
+        <CompactStatCard
+          icon={<Star className="h-4 w-4 text-midnight" />}
           iconBg="bg-midnight/15"
           value={String(approvedTasksCount)}
           label="مهام معتمدة"
         />
-        <PersonalStatCard
-          icon={<Gift className="h-5 w-5 text-burgundy" />}
+        <CompactStatCard
+          icon={<Gift className="h-4 w-4 text-burgundy" />}
           iconBg="bg-burgundy/15"
           value={bonusPoints >= 0 ? `+${bonusPoints}` : String(bonusPoints)}
-          label="نقاط بونص الخادم"
+          label="بونص الخادم"
         />
       </div>
 
-      {/* My Personal Account & Credentials Card */}
-      <section className="rounded-[22px] border border-midnight/15 bg-white p-4 shadow-xs space-y-3">
+      {/* Compact Personal Account & Credentials Card */}
+      <section className="space-y-2 rounded-[18px] border border-midnight/15 bg-white p-3 shadow-2xs">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-midnight/10 text-midnight">
-              <User className="h-4 w-4" />
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-midnight/10 text-midnight">
+              <User className="h-3.5 w-3.5" />
             </div>
-            <div>
-              <h3 className="text-sm font-extrabold text-midnight">بيانات حسابي الشخصي</h3>
-              <p className="text-[11px] text-ink-muted">تحديث الاسم، رقم الهاتف، أو الرقم السري</p>
-            </div>
+            <h3 className="truncate text-xs font-extrabold text-midnight">بيانات حسابي الشخصي</h3>
           </div>
           <button
             type="button"
             onClick={onOpenEditProfile}
             data-testid="my_rank_edit_profile_button"
-            className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-midnight px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-midnight-dark active:scale-95"
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl bg-midnight px-2.5 text-[11px] font-bold text-white shadow-2xs transition hover:bg-midnight-dark active:scale-95"
           >
-            <Pencil className="h-3.5 w-3.5 text-gold-bright" />
+            <Pencil className="h-3 w-3 text-gold-bright" />
             <span>تعديل البيانات</span>
           </button>
         </div>
 
-        <div className="divide-y divide-parchment-border rounded-2xl border border-parchment-border bg-parchment/35 px-3">
-          <div className="flex items-center justify-between gap-2 py-2.5 text-xs">
+        <div className="divide-y divide-parchment-border rounded-xl border border-parchment-border bg-parchment/35 px-2.5">
+          <div className="flex items-center justify-between gap-2 py-1.5 text-[11.5px]">
             <span className="flex items-center gap-1.5 font-semibold text-ink-muted">
-              <User className="h-3.5 w-3.5 text-gold-warm" />
+              <User className="h-3 w-3 text-gold-warm" />
               <span>الاسم</span>
             </span>
             <span className="truncate font-bold text-ink-deep">{user.fullName}</span>
           </div>
-          <div className="flex items-center justify-between gap-2 py-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2 py-1.5 text-[11.5px]">
             <span className="flex items-center gap-1.5 font-semibold text-ink-muted">
-              <Phone className="h-3.5 w-3.5 text-gold-warm" />
+              <Phone className="h-3 w-3 text-gold-warm" />
               <span>رقم الهاتف</span>
             </span>
             <span className="font-bold text-ink-deep" dir="ltr">
               {user.phone?.trim() ? user.phone : 'غير مسجل'}
             </span>
           </div>
-          <div className="flex items-center justify-between gap-2 py-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2 py-1.5 text-[11.5px]">
             <span className="flex items-center gap-1.5 font-semibold text-ink-muted">
-              <KeyRound className="h-3.5 w-3.5 text-gold-warm" />
+              <KeyRound className="h-3 w-3 text-gold-warm" />
               <span>الرقم السري (PIN)</span>
             </span>
             <span className="font-extrabold tracking-[0.25em] text-midnight" dir="ltr">
@@ -217,27 +213,30 @@ export const MyRankScreen: React.FC<MyRankScreenProps> = ({
         </div>
       </section>
 
-      {/* Spiritual Encouragement Note about Privacy of Leaderboard */}
-      <section className="rounded-[20px] border border-gold-warm/45 bg-white p-4 shadow-xs">
-        <h3 className="text-base font-bold text-midnight">المنافسة الحقيقية هي مع نفسك ✨</h3>
-        <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">
-          يظهر لك هنا مركزك الشخصي وتقدمك فقط للتركيز على نموك الروحي خلال صوم الميلاد، بينما يتابع
-          خادم الاجتماع لوحة الأبطال الكاملة لإعلان الفائزين الـ 10 في احتفال عيد الميلاد المجيد.
+      {/* Ultra-Brief Single-Row Spiritual Privacy Note */}
+      <section className="rounded-[14px] border border-gold-warm/45 bg-white px-3 py-2 shadow-2xs">
+        <p className="text-[11px] leading-snug text-ink-muted">
+          <strong className="text-midnight">المنافسة الحقيقية مع نفسك ✨</strong> يظهر مركزك لك فقط
+          للتركيز على نموك الروحي، بينما يتابع الخادم لوحة الأبطال لإعلان أفضل 10 في عيد الميلاد.
         </p>
       </section>
     </div>
   );
 };
 
-const PersonalStatCard: React.FC<{
+const CompactStatCard: React.FC<{
   icon: React.ReactNode;
   iconBg: string;
   value: string;
   label: string;
 }> = ({ icon, iconBg, value, label }) => (
-  <div className="flex flex-col items-center gap-2 rounded-[20px] border border-parchment-border bg-white p-4 text-center shadow-xs">
-    <div className={`flex h-10 w-10 items-center justify-center rounded-full ${iconBg}`}>{icon}</div>
-    <span className="text-2xl font-extrabold leading-tight text-ink-deep">{value}</span>
-    <span className="text-xs font-semibold text-ink-muted">{label}</span>
+  <div className="flex items-center gap-2.5 rounded-[16px] border border-parchment-border bg-white px-3 py-2.5 shadow-2xs">
+    <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${iconBg}`}>
+      {icon}
+    </div>
+    <div className="min-w-0">
+      <div className="text-lg font-extrabold leading-none text-ink-deep">{value}</div>
+      <div className="mt-1 truncate text-[10.5px] font-semibold text-ink-muted">{label}</div>
+    </div>
   </div>
 );

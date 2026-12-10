@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandMore
@@ -182,6 +183,7 @@ fun DailyTasksScreen(
     var activeAutoQuiz by remember { mutableStateOf<ActiveAutoQuizDialogState?>(null) }
     var showBookReader by remember { mutableStateOf(false) }
     var showBibleReader by remember { mutableStateOf(false) }
+    var highlightMissing by remember { mutableStateOf(false) }
 
     val activeWeek = remember(today) { WeeklySyllabusSchedule.getActiveWeek(today).activeWeek }
     val todayOfficialBible = remember(today) { WeeklySyllabusSchedule.getTodayOfficialBiblePlan(today) }
@@ -339,18 +341,30 @@ fun DailyTasksScreen(
         activeTasks.filter { !FastCalendar.isTaskLiturgicallySuspended(it, today) }
     }
 
-    val completedNowCount = remember(eligibleTasks, uiState.userSubmissions, today, enabledQuizWeeks, user.id) {
-        eligibleTasks.count { task ->
-            if (task.id == "task_weekly_exam_incarnation" || task.id == "task_weekly_quiz") {
-                val solvedAnyEnabled = enabledQuizWeeks.any { w ->
+    val missingTaskIds = remember(eligibleTasks, uiState.userSubmissions, today, enabledQuizWeeks, user.id) {
+        eligibleTasks.filter { task ->
+            val solvedAnyEnabledQuiz = (task.id == "task_weekly_exam_incarnation" || task.id == "task_weekly_quiz") &&
+                enabledQuizWeeks.any { w ->
                     AutoContentBank.findUserAutoQuizSubmission(uiState.userSubmissions, user.id, w, today) != null
                 }
-                if (solvedAnyEnabled) return@count true
+            if (solvedAnyEnabledQuiz) {
+                false
+            } else {
+                val periodKey = FastCalendar.periodKeyForTask(TaskFrequency.fromKey(task.frequency), today)
+                val sub = uiState.userSubmissions.firstOrNull { it.taskId == task.id && it.periodKey == periodKey }
+                !(sub != null && (sub.status == SubmissionStatus.APPROVED.key || sub.status == SubmissionStatus.PENDING.key))
             }
-            val periodKey = FastCalendar.periodKeyForTask(TaskFrequency.fromKey(task.frequency), today)
-            val sub = uiState.userSubmissions.firstOrNull { it.taskId == task.id && it.periodKey == periodKey }
-            sub != null && (sub.status == SubmissionStatus.APPROVED.key || sub.status == SubmissionStatus.PENDING.key)
-        }
+        }.map { it.id }.toSet()
+    }
+    val completedNowCount = eligibleTasks.size - missingTaskIds.size
+    val missingDailyCount = remember(eligibleTasks, missingTaskIds) {
+        eligibleTasks.count { TaskFrequency.fromKey(it.frequency) == TaskFrequency.DAILY && it.id in missingTaskIds }
+    }
+    val missingWeeklyCount = remember(eligibleTasks, missingTaskIds) {
+        eligibleTasks.count { TaskFrequency.fromKey(it.frequency) == TaskFrequency.WEEKLY && it.id in missingTaskIds }
+    }
+    val missingOnceCount = remember(eligibleTasks, missingTaskIds) {
+        eligibleTasks.count { TaskFrequency.fromKey(it.frequency) == TaskFrequency.ONCE && it.id in missingTaskIds }
     }
     val completionRatio by animateFloatAsState(
         targetValue = if (eligibleTasks.isEmpty()) 0f else completedNowCount.toFloat() / eligibleTasks.size.toFloat(),
@@ -408,7 +422,7 @@ fun DailyTasksScreen(
             // Compact Nativity Hero Welcome Card
             item {
                 Card(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(20.dp),
                     elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -429,7 +443,7 @@ fun DailyTasksScreen(
                                 .background(
                                     Brush.verticalGradient(
                                         colors = listOf(
-                                            MidnightTealDark.copy(alpha = 0.68f),
+                                            MidnightTealDark.copy(alpha = 0.72f),
                                             MidnightTealDark.copy(alpha = 0.96f)
                                         )
                                     )
@@ -438,8 +452,8 @@ fun DailyTasksScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 13.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -450,25 +464,20 @@ fun DailyTasksScreen(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Text(
-                                        text = "أهلاً يا ${user.fullName}",
-                                        fontSize = 17.sp,
-                                        lineHeight = 22.sp,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-
-                                    val daySubtitle = when {
-                                        isBeforeStart -> "وضع تجريبي • يبدأ خلال $daysToStart يوم"
-                                        isAfterEnd -> "انتهى التحدي يوم 5 يناير 2027 🎉"
-                                        else -> "اليوم $currentDay من ${FastCalendar.FAST_DAYS_COUNT} • متبقي $daysToEnd يوم"
-                                    }
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
+                                        Text(
+                                            text = "أهلاً يا ${user.fullName}",
+                                            fontSize = 15.5.sp,
+                                            lineHeight = 20.sp,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
                                         if (rankEntry != null) {
                                             Surface(
                                                 color = NativityBurgundy,
@@ -480,7 +489,7 @@ fun DailyTasksScreen(
                                                     .testTag("hero_my_rank_pill")
                                             ) {
                                                 Row(
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                                                 ) {
@@ -488,214 +497,239 @@ fun DailyTasksScreen(
                                                         imageVector = Icons.Filled.EmojiEvents,
                                                         contentDescription = "مركزك الحالي",
                                                         tint = BrightGold,
-                                                        modifier = Modifier.size(12.dp)
+                                                        modifier = Modifier.size(11.dp)
                                                     )
                                                     Text(
                                                         text = "#${rankEntry.rank}${if (rankEntry.isTied) " مكرر" else ""}",
-                                                        fontSize = 11.sp,
+                                                        fontSize = 10.5.sp,
                                                         fontWeight = FontWeight.ExtraBold,
                                                         color = Color.White
                                                     )
                                                 }
                                             }
                                         }
-                                        Text(
-                                            text = daySubtitle,
-                                            fontSize = 11.sp,
-                                            color = BrightGold,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
                                     }
-                                }
 
-                                Spacer(modifier = Modifier.width(10.dp))
-
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.size(56.dp)
-                                ) {
-                                    Canvas(modifier = Modifier.fillMaxSize()) {
-                                        val stroke = 4.5.dp.toPx()
-                                        val inset = stroke / 2f
-                                        val arcSize = Size(size.width - stroke, size.height - stroke)
-                                        drawArc(
-                                            color = Color.White.copy(alpha = 0.22f),
-                                            startAngle = -90f,
-                                            sweepAngle = 360f,
-                                            useCenter = false,
-                                            topLeft = Offset(inset, inset),
-                                            size = arcSize,
-                                            style = Stroke(width = stroke, cap = StrokeCap.Round)
-                                        )
-                                        drawArc(
-                                            color = BrightGold,
-                                            startAngle = -90f,
-                                            sweepAngle = 360f * completionRatio,
-                                            useCenter = false,
-                                            topLeft = Offset(inset, inset),
-                                            size = arcSize,
-                                            style = Stroke(width = stroke, cap = StrokeCap.Round)
-                                        )
-                                    }
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(
-                                            text = "$completedNowCount/${eligibleTasks.size}",
-                                            fontSize = 12.sp,
-                                            lineHeight = 13.sp,
-                                            color = Color.White,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                        Text(
-                                            text = "مُنجَز",
-                                            fontSize = 9.sp,
-                                            lineHeight = 11.sp,
-                                            color = BrightGold,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Symmetrical 2-Column Score Cards
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Surface(
-                                    color = WarmGold,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    // Compact Inline Score Pills up top
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        Surface(
+                                            color = WarmGold,
+                                            shape = RoundedCornerShape(9.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.CheckCircle,
-                                                contentDescription = null,
-                                                tint = MidnightTealDark,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Text(
-                                                text = if (isBeforeStart) "نقاط تجريبية" else "النقاط المعتمدة",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MidnightTealDark.copy(alpha = 0.88f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.CheckCircle,
+                                                    contentDescription = null,
+                                                    tint = MidnightTealDark,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = if (isBeforeStart) "تجريبي" else "المعتمدة",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MidnightTealDark
+                                                )
+                                                Text(
+                                                    text = "$animatedApproved",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Black,
+                                                    color = MidnightTealDark
+                                                )
+                                            }
                                         }
-                                        Row(
-                                            verticalAlignment = Alignment.Bottom,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+
+                                        Surface(
+                                            color = Color.White.copy(alpha = 0.13f),
+                                            border = BorderStroke(0.9.dp, BrightGold.copy(alpha = 0.45f)),
+                                            shape = RoundedCornerShape(9.dp)
                                         ) {
-                                            Text(
-                                                text = "$animatedApproved",
-                                                fontSize = 20.sp,
-                                                lineHeight = 24.sp,
-                                                color = MidnightTealDark,
-                                                fontWeight = FontWeight.ExtraBold
-                                            )
-                                            Text(
-                                                text = "نقطة",
-                                                fontSize = 11.sp,
-                                                color = MidnightTealDark.copy(alpha = 0.78f),
-                                                fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.padding(bottom = 2.dp)
-                                            )
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.HourglassTop,
+                                                    contentDescription = null,
+                                                    tint = BrightGold,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = "معلقة",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = BrightGold
+                                                )
+                                                Text(
+                                                    text = "$animatedPending",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Black,
+                                                    color = Color.White
+                                                )
+                                            }
                                         }
                                     }
+
+                                    val daySubtitle = when {
+                                        isBeforeStart -> "وضع تجريبي • يبدأ خلال $daysToStart يوم"
+                                        isAfterEnd -> "انتهى التحدي يوم 5 يناير 2027 🎉"
+                                        else -> "اليوم $currentDay من ${FastCalendar.FAST_DAYS_COUNT} • متبقي $daysToEnd يوم"
+                                    }
+                                    Text(
+                                        text = daySubtitle,
+                                        fontSize = 10.5.sp,
+                                        color = Color.White.copy(alpha = 0.82f),
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
 
+                                Spacer(modifier = Modifier.width(8.dp))
+
+                                // Interactive Circular Completion Gauge — Tap to highlight missing tasks
+                                val roseAccent = Color(0xFFFB7185)
                                 Surface(
-                                    color = Color.White.copy(alpha = 0.12f),
-                                    border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.42f)),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1f)
+                                    color = if (highlightMissing) roseAccent.copy(alpha = 0.22f) else Color.Transparent,
+                                    shape = CircleShape,
+                                    border = if (highlightMissing) BorderStroke(1.5.dp, roseAccent) else null,
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            if (missingTaskIds.isEmpty()) {
+                                                highlightMissing = false
+                                                onFeedback("أحسنت! أتممت جميع المهام المتاحة حالياً 🎉")
+                                            } else {
+                                                highlightMissing = !highlightMissing
+                                            }
+                                        }
+                                        .testTag("toggle_missing_tasks_highlight")
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.fillMaxSize()
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.HourglassTop,
-                                                contentDescription = null,
-                                                tint = BrightGold,
-                                                modifier = Modifier.size(14.dp)
+                                        Canvas(modifier = Modifier.fillMaxSize().padding(2.dp)) {
+                                            val stroke = 4.2.dp.toPx()
+                                            val inset = stroke / 2f
+                                            val arcSize = Size(size.width - stroke, size.height - stroke)
+                                            drawArc(
+                                                color = Color.White.copy(alpha = 0.22f),
+                                                startAngle = -90f,
+                                                sweepAngle = 360f,
+                                                useCenter = false,
+                                                topLeft = Offset(inset, inset),
+                                                size = arcSize,
+                                                style = Stroke(width = stroke, cap = StrokeCap.Round)
                                             )
-                                            Text(
-                                                text = "قيد المراجعة",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = BrightGold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                            drawArc(
+                                                color = if (highlightMissing) roseAccent else BrightGold,
+                                                startAngle = -90f,
+                                                sweepAngle = 360f * completionRatio,
+                                                useCenter = false,
+                                                topLeft = Offset(inset, inset),
+                                                size = arcSize,
+                                                style = Stroke(width = stroke, cap = StrokeCap.Round)
                                             )
                                         }
-                                        Row(
-                                            verticalAlignment = Alignment.Bottom,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                             Text(
-                                                text = "$animatedPending",
-                                                fontSize = 20.sp,
-                                                lineHeight = 24.sp,
+                                                text = "$completedNowCount/${eligibleTasks.size}",
+                                                fontSize = 11.5.sp,
+                                                lineHeight = 12.sp,
                                                 color = Color.White,
                                                 fontWeight = FontWeight.ExtraBold
                                             )
                                             Text(
-                                                text = "نقطة",
-                                                fontSize = 11.sp,
-                                                color = Color.White.copy(alpha = 0.78f),
-                                                fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.padding(bottom = 2.dp)
+                                                text = if (highlightMissing) "الناقصة" else "مُنجَز",
+                                                fontSize = 8.5.sp,
+                                                lineHeight = 10.sp,
+                                                color = if (highlightMissing) Color(0xFFFFCBD4) else BrightGold,
+                                                fontWeight = FontWeight.Bold
                                             )
                                         }
                                     }
                                 }
                             }
 
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "مسيرة صوم الميلاد",
-                                        fontSize = 10.sp,
-                                        color = Color.White.copy(alpha = 0.78f),
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    Text(
-                                        text = "${(fastProgress * 100).toInt()}%",
-                                        fontSize = 10.sp,
-                                        color = BrightGold,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                LinearProgressIndicator(
-                                    progress = { fastProgress },
+                            // Inline Missing-Tasks Highlight Indicator Strip
+                            AnimatedVisibility(visible = highlightMissing && missingTaskIds.isNotEmpty()) {
+                                val parts = buildList {
+                                    if (missingDailyCount > 0) add("$missingDailyCount يومية")
+                                    if (missingWeeklyCount > 0) add("$missingWeeklyCount أسبوعية")
+                                    if (missingOnceCount > 0) add("$missingOnceCount مرة بالصوم")
+                                }.joinToString(" • ")
+                                Surface(
+                                    color = Color(0xFFF43F5E).copy(alpha = 0.22f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, Color(0xFFFB7185).copy(alpha = 0.65f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(5.dp)
-                                        .clip(RoundedCornerShape(50)),
-                                    color = BrightGold,
-                                    trackColor = Color.White.copy(alpha = 0.22f),
-                                    strokeCap = StrokeCap.Round
-                                )
+                                        .testTag("missing_tasks_highlight_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "🔴 المهام الناقصة مظلّلة (${missingTaskIds.size}): $parts",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFFFE4E6),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Surface(
+                                            color = Color.White.copy(alpha = 0.16f),
+                                            shape = RoundedCornerShape(50),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .clickable { highlightMissing = false }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Close,
+                                                    contentDescription = "إلغاء التمييز",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(11.dp)
+                                                )
+                                                Text(
+                                                    text = "إلغاء",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = Color.White
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
+
+                            LinearProgressIndicator(
+                                progress = { fastProgress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(50)),
+                                color = BrightGold,
+                                trackColor = Color.White.copy(alpha = 0.22f),
+                                strokeCap = StrokeCap.Round
+                            )
                         }
                     }
                 }
@@ -883,6 +917,7 @@ fun DailyTasksScreen(
 
             // Strictly Ordered Sections: Daily -> Weekly -> Once (Compact Slim Accordion Cards)
             visibleSections.forEach { section ->
+                val sectionMissingCount = section.tasks.count { it.id in missingTaskIds }
                 item(key = "header_${section.frequency.key}") {
                     Row(
                         modifier = Modifier
@@ -919,6 +954,21 @@ fun DailyTasksScreen(
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
                                 )
                             }
+                            if (highlightMissing && sectionMissingCount > 0) {
+                                Surface(
+                                    color = if (isDark) Color(0xFF4C1120) else Color(0xFFFFF1F2),
+                                    shape = RoundedCornerShape(50),
+                                    border = BorderStroke(1.dp, Color(0xFFFB7185).copy(alpha = 0.7f))
+                                ) {
+                                    Text(
+                                        text = "$sectionMissingCount ناقصة",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDark) Color(0xFFFDA4AF) else Color(0xFFBE123C),
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
                         }
                         Text(
                             text = section.subtitleAr,
@@ -939,6 +989,7 @@ fun DailyTasksScreen(
                         task = task,
                         existingSubmission = existingSub,
                         isExpanded = expandedTaskId == task.id,
+                        isMissingHighlighted = highlightMissing && task.id in missingTaskIds,
                         onToggleExpand = {
                             expandedTaskId = if (expandedTaskId == task.id) null else task.id
                         },
@@ -1006,6 +1057,7 @@ private fun InteractiveTaskCard(
     task: ChallengeTask,
     existingSubmission: TaskSubmission?,
     isExpanded: Boolean,
+    isMissingHighlighted: Boolean,
     onToggleExpand: () -> Unit,
     isBeforeStart: Boolean,
     isAfterEnd: Boolean,
@@ -1057,9 +1109,20 @@ private fun InteractiveTaskCard(
     val accentBurgundy = if (isDark) Color(0xFFF3A7B4) else NativityBurgundy
     val pointsBg = if (isDark) WarmGold.copy(alpha = 0.22f) else PendingAmberBg
     val pointsFg = if (isDark) BrightGold else WarmGold
+    val roseBorder = Color(0xFFE11D48)
+
+    val cardContainerColor by animateColorAsState(
+        targetValue = if (isMissingHighlighted) {
+            if (isDark) Color(0xFF3A1220) else Color(0xFFFFF1F2)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        label = "task_card_container"
+    )
 
     val borderColor by animateColorAsState(
         targetValue = when {
+            isMissingHighlighted -> roseBorder.copy(alpha = 0.85f)
             isLiturgicallySuspended -> WarmGold.copy(alpha = 0.72f)
             isExpanded -> accentTeal.copy(alpha = 0.65f)
             effectiveStatus == SubmissionStatus.APPROVED -> ApprovedEmerald.copy(alpha = 0.6f)
@@ -1072,6 +1135,7 @@ private fun InteractiveTaskCard(
 
     val iconBg by animateColorAsState(
         targetValue = when {
+            isMissingHighlighted -> roseBorder.copy(alpha = 0.16f)
             isLiturgicallySuspended -> WarmGold.copy(alpha = 0.18f)
             effectiveStatus == SubmissionStatus.APPROVED -> ApprovedEmerald.copy(alpha = 0.16f)
             effectiveStatus == SubmissionStatus.PENDING -> WarmGold.copy(alpha = 0.18f)
@@ -1083,6 +1147,7 @@ private fun InteractiveTaskCard(
 
     val iconTint by animateColorAsState(
         targetValue = when {
+            isMissingHighlighted -> if (isDark) Color(0xFFFDA4AF) else roseBorder
             isLiturgicallySuspended -> if (isDark) BrightGold else WarmGold
             effectiveStatus == SubmissionStatus.APPROVED -> ApprovedEmerald
             effectiveStatus == SubmissionStatus.PENDING -> if (isDark) BrightGold else WarmGold
@@ -1100,9 +1165,13 @@ private fun InteractiveTaskCard(
 
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = cardContainerColor),
         border = BorderStroke(
-            width = if (isExpanded || effectiveStatus != null || isLiturgicallySuspended) 1.2.dp else 1.dp,
+            width = when {
+                isMissingHighlighted -> 1.8.dp
+                isExpanded || effectiveStatus != null || isLiturgicallySuspended -> 1.2.dp
+                else -> 1.dp
+            },
             color = borderColor
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = if (isExpanded) 4.dp else 1.dp),
@@ -1111,11 +1180,11 @@ private fun InteractiveTaskCard(
             .testTag("task_card_${task.id}")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Slim Single-Line Collapsed Header Row (Min 52dp touch target)
+            // Slim Single-Line Collapsed Header Row (Min 50dp touch target)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 52.dp)
+                    .heightIn(min = 50.dp)
                     .clickable { onToggleExpand() }
                     .padding(horizontal = 12.dp, vertical = 8.dp)
                     .testTag("task_header_${task.id}"),
@@ -1147,10 +1216,10 @@ private fun InteractiveTaskCard(
                     text = task.title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = if (isLiturgicallySuspended) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
+                    color = when {
+                        isLiturgicallySuspended -> MaterialTheme.colorScheme.onSurfaceVariant
+                        isMissingHighlighted -> if (isDark) Color(0xFFFFE4E6) else Color(0xFF881337)
+                        else -> MaterialTheme.colorScheme.onSurface
                     },
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -1172,6 +1241,22 @@ private fun InteractiveTaskCard(
                         )
                     }
                 } else {
+                    if (isMissingHighlighted) {
+                        Surface(
+                            color = if (isDark) Color(0xFF881337) else Color(0xFFFFE4E6),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, roseBorder.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = "ناقصة",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isDark) Color(0xFFFFE4E6) else Color(0xFFBE123C),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
                     if (isWeeklyExamTask && enabledQuizWeeks.isNotEmpty() && autoQuizEffectiveStatus == null) {
                         Surface(
                             color = NativityBurgundy,

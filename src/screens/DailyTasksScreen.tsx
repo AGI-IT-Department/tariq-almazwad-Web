@@ -152,6 +152,7 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
   } | null>(null);
   const [showBookReader, setShowBookReader] = useState(false);
   const [showBibleReader, setShowBibleReader] = useState(false);
+  const [highlightMissing, setHighlightMissing] = useState(false);
 
   const [notifPermission, setNotifPermission] = useState<NotificationPermission>(() =>
     getNotificationPermission()
@@ -215,24 +216,55 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
     [activeTasks, today]
   );
 
-  const completedNowCount = useMemo(() => {
-    return eligibleTasks.filter((task) => {
-      if (task.id === 'task_weekly_exam_incarnation' || task.id === 'task_weekly_quiz') {
-        if (
-          enabledQuizWeeks.some((w) =>
-            Boolean(findUserAutoQuizSubmission(userSubmissions, user.id, w, today))
-          )
-        ) {
-          return true;
-        }
+  const isTaskCompletedNow = (task: ChallengeTask): boolean => {
+    if (task.id === 'task_weekly_exam_incarnation' || task.id === 'task_weekly_quiz') {
+      if (
+        enabledQuizWeeks.some((w) =>
+          Boolean(findUserAutoQuizSubmission(userSubmissions, user.id, w, today))
+        )
+      ) {
+        return true;
       }
-      const periodKey = FastCalendar.periodKeyForTask(task.frequency, today);
-      const sub = userSubmissions.find((s) => s.taskId === task.id && s.periodKey === periodKey);
-      return sub && (sub.status === 'approved' || sub.status === 'pending');
-    }).length;
+    }
+    const periodKey = FastCalendar.periodKeyForTask(task.frequency, today);
+    const sub = userSubmissions.find((s) => s.taskId === task.id && s.periodKey === periodKey);
+    return Boolean(sub && (sub.status === 'approved' || sub.status === 'pending'));
+  };
+
+  const missingTaskIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const task of eligibleTasks) {
+      if (!isTaskCompletedNow(task)) {
+        ids.add(task.id);
+      }
+    }
+    return ids;
   }, [eligibleTasks, userSubmissions, today, enabledQuizWeeks, user.id]);
 
+  const completedNowCount = eligibleTasks.length - missingTaskIds.size;
+  const missingDailyCount = useMemo(
+    () => eligibleTasks.filter((t) => t.frequency === 'daily' && missingTaskIds.has(t.id)).length,
+    [eligibleTasks, missingTaskIds]
+  );
+  const missingWeeklyCount = useMemo(
+    () => eligibleTasks.filter((t) => t.frequency === 'weekly' && missingTaskIds.has(t.id)).length,
+    [eligibleTasks, missingTaskIds]
+  );
+  const missingOnceCount = useMemo(
+    () => eligibleTasks.filter((t) => t.frequency === 'once' && missingTaskIds.has(t.id)).length,
+    [eligibleTasks, missingTaskIds]
+  );
+
   const completionRatio = eligibleTasks.length === 0 ? 0 : completedNowCount / eligibleTasks.length;
+
+  const handleToggleHighlightMissing = () => {
+    if (missingTaskIds.size === 0) {
+      setHighlightMissing(false);
+      onFeedback('أحسنت! أتممت جميع المهام المتاحة حالياً 🎉');
+      return;
+    }
+    setHighlightMissing((prev) => !prev);
+  };
 
   // Strictly ordered task sections: Daily -> Weekly -> Once (no category filters needed)
   const visibleSections = useMemo(() => {
@@ -391,26 +423,26 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
       )}
 
       {/* Compact Nativity Hero Welcome Card */}
-      <section className="relative overflow-hidden rounded-[22px] shadow-md">
+      <section className="relative overflow-hidden rounded-[20px] shadow-md">
         <img
           src={APP_ASSETS.nativityHero}
           alt="نجمة بيت لحم لصوم الميلاد المجيد"
           className="absolute inset-0 h-full w-full object-cover"
         />
-        <div className="absolute inset-0 bg-gradient-to-b from-midnight-dark/65 to-midnight-dark/95" />
+        <div className="absolute inset-0 bg-gradient-to-b from-midnight-dark/70 to-midnight-dark/95" />
 
-        <div className="relative flex flex-col gap-2.5 p-3.5 text-white">
-          <div className="flex items-center justify-between gap-2.5">
+        <div className="relative flex flex-col gap-2 px-3 py-2.5 text-white">
+          <div className="flex items-center justify-between gap-2">
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex flex-wrap items-center gap-1.5">
-                <h2 className="truncate text-base font-extrabold text-white">
+                <h2 className="truncate text-[15px] font-extrabold text-white">
                   أهلاً يا {user.fullName} ✨
                 </h2>
                 {rankEntry && (
                   <button
                     type="button"
                     onClick={onOpenMyRank}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-gold-bright/50 bg-burgundy px-2.5 py-0.5 text-[11px] font-bold text-white shadow-xs transition hover:opacity-95 active:scale-95"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-gold-bright/50 bg-burgundy px-2 py-0.5 text-[10.5px] font-bold text-white shadow-xs transition hover:opacity-95 active:scale-95"
                   >
                     <Trophy className="h-3 w-3 text-gold-bright" />
                     <span>
@@ -420,11 +452,38 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                   </button>
                 )}
               </div>
-              <p className="truncate text-[11px] font-medium text-gold-bright">{daySubtitle}</p>
+
+              {/* Compact Day Subtitle + Inline Score Pills up top */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 rounded-lg bg-gold-warm px-2 py-0.5 text-[10.5px] font-extrabold text-midnight-dark shadow-2xs">
+                  <span>{isBeforeStart ? '🧪 تجريبي' : '✅ المعتمدة'}</span>
+                  <span className="text-xs font-black">{rankEntry?.totalApprovedPoints ?? 0}</span>
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-lg border border-gold-bright/45 bg-white/12 px-2 py-0.5 text-[10.5px] font-bold text-gold-bright backdrop-blur-xs">
+                  <span>⏳ معلقة</span>
+                  <span className="text-xs font-black text-white">
+                    {rankEntry?.pendingPoints ?? 0}
+                  </span>
+                </span>
+                <span className="truncate text-[10.5px] font-medium text-white/80">
+                  {daySubtitle}
+                </span>
+              </div>
             </div>
 
-            {/* Compact Circular Progress Gauge */}
-            <div className="relative flex h-[54px] w-[54px] shrink-0 items-center justify-center">
+            {/* Interactive Circular Progress Gauge — Tap to highlight missing tasks */}
+            <button
+              type="button"
+              data-testid="toggle_missing_tasks_highlight"
+              onClick={handleToggleHighlightMissing}
+              title="اضغط لتمييز المهام الناقصة اليومية والأسبوعية"
+              aria-pressed={highlightMissing}
+              className={`relative flex h-[54px] w-[54px] shrink-0 cursor-pointer items-center justify-center rounded-full transition-all active:scale-95 ${
+                highlightMissing
+                  ? 'bg-rose-500/20 ring-2 ring-rose-400 shadow-sm shadow-rose-500/30'
+                  : 'hover:bg-white/10'
+              }`}
+            >
               <svg className="h-full w-full -rotate-90" viewBox="0 0 56 56">
                 <circle
                   cx="28"
@@ -432,15 +491,15 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                   r={ringRadius}
                   fill="none"
                   stroke="rgba(255,255,255,0.2)"
-                  strokeWidth="5.5"
+                  strokeWidth="5"
                 />
                 <circle
                   cx="28"
                   cy="28"
                   r={ringRadius}
                   fill="none"
-                  stroke="#E5BF70"
-                  strokeWidth="5.5"
+                  stroke={highlightMissing ? '#FB7185' : '#E5BF70'}
+                  strokeWidth="5"
                   strokeLinecap="round"
                   strokeDasharray={ringCircumference}
                   strokeDashoffset={ringOffset}
@@ -451,31 +510,46 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                 <span className="text-[11px] font-extrabold leading-none text-white">
                   {completedNowCount}/{eligibleTasks.length}
                 </span>
-                <span className="mt-0.5 text-[9px] font-semibold text-gold-bright">مُنجَز</span>
+                <span
+                  className={`mt-0.5 text-[8.5px] font-bold ${
+                    highlightMissing ? 'text-rose-200' : 'text-gold-bright'
+                  }`}
+                >
+                  {highlightMissing ? 'الناقصة' : 'مُنجَز'}
+                </span>
               </div>
-            </div>
+            </button>
           </div>
 
-          {/* Slim Horizontal Score Row */}
-          <div className="grid grid-cols-2 gap-2">
-            <div className="flex items-center justify-between rounded-xl bg-gold-warm px-3 py-1.5 text-midnight-dark">
-              <span className="text-[11px] font-bold">
-                {isBeforeStart ? 'نقاط تجريبية 🧪' : 'المعتمدة ✅'}
+          {/* Inline Active Missing-Tasks Highlight Indicator */}
+          {highlightMissing && missingTaskIds.size > 0 && (
+            <div
+              data-testid="missing_tasks_highlight_banner"
+              className="flex items-center justify-between gap-2 rounded-xl border border-rose-400/60 bg-rose-500/20 px-2.5 py-1.5 text-[11px] font-bold text-rose-100"
+            >
+              <span className="truncate">
+                🔴 المهام الناقصة مظلّلة ({missingTaskIds.size}):{' '}
+                {[
+                  missingDailyCount > 0 ? `${missingDailyCount} يومية` : null,
+                  missingWeeklyCount > 0 ? `${missingWeeklyCount} أسبوعية` : null,
+                  missingOnceCount > 0 ? `${missingOnceCount} مرة بالصوم` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' • ')}
               </span>
-              <span className="text-lg font-extrabold leading-none">
-                {rankEntry?.totalApprovedPoints ?? 0}
-              </span>
+              <button
+                type="button"
+                onClick={() => setHighlightMissing(false)}
+                className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-extrabold text-white transition hover:bg-white/25"
+              >
+                <X className="h-3 w-3" />
+                <span>إلغاء</span>
+              </button>
             </div>
-            <div className="flex items-center justify-between rounded-xl border border-gold-bright/45 bg-white/15 px-3 py-1.5 backdrop-blur-sm">
-              <span className="text-[11px] font-bold text-gold-bright">معلقة ⏳</span>
-              <span className="text-lg font-extrabold leading-none text-white">
-                {rankEntry?.pendingPoints ?? 0}
-              </span>
-            </div>
-          </div>
+          )}
 
           {/* Slim 37-day fast progress bar */}
-          <div className="h-1 w-full overflow-hidden rounded-full bg-white/25">
+          <div className="h-1 w-full overflow-hidden rounded-full bg-white/20">
             <div
               className="h-full rounded-full bg-gold-bright transition-all duration-500"
               style={{ width: `${Math.round(fastProgress * 100)}%` }}
@@ -597,7 +671,9 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
 
       {/* Strictly Ordered Compact Grouped Task Sections: Daily -> Weekly -> Once */}
       <div className="space-y-3 pt-0.5">
-        {visibleSections.map((section) => (
+        {visibleSections.map((section) => {
+          const sectionMissingCount = section.tasks.filter((t) => missingTaskIds.has(t.id)).length;
+          return (
           <div key={section.frequency} className="space-y-1.5">
             <div className="flex items-center justify-between px-1">
               <div className="flex items-center gap-1.5">
@@ -606,6 +682,11 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                 <span className="rounded-full bg-midnight/10 px-2 py-0.5 text-[10px] font-bold text-midnight">
                   {section.tasks.length}
                 </span>
+                {highlightMissing && sectionMissingCount > 0 && (
+                  <span className="rounded-full border border-rose-300 bg-rose-50 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
+                    {sectionMissingCount} ناقصة
+                  </span>
+                )}
               </div>
               <span className="text-[10px] font-medium text-ink-muted">{section.subtitleAr}</span>
             </div>
@@ -645,32 +726,39 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                     ? 'pending'
                     : status;
 
-                const borderClass = isLiturgicallySuspended
-                  ? 'border-gold-warm/65 bg-status-pendingBg/25'
-                  : isExpanded
-                    ? 'border-midnight/50 ring-1 ring-midnight/10'
-                    : effectiveStatus === 'approved'
-                      ? 'border-status-approved/55'
-                      : effectiveStatus === 'pending'
-                        ? 'border-gold-warm/65'
-                        : effectiveStatus === 'rejected'
-                          ? 'border-burgundy/60'
-                          : 'border-parchment-border';
+                const isMissingHighlighted = highlightMissing && missingTaskIds.has(task.id);
 
-                const iconCircleClass = isLiturgicallySuspended
-                  ? 'bg-gold-warm/18 text-gold-warm'
-                  : effectiveStatus === 'approved'
-                    ? 'bg-status-approved/15 text-status-approved'
-                    : effectiveStatus === 'pending'
-                      ? 'bg-gold-warm/18 text-gold-warm'
-                      : effectiveStatus === 'rejected'
-                        ? 'bg-burgundy/15 text-burgundy'
-                        : 'bg-midnight/10 text-midnight';
+                const borderClass = isMissingHighlighted
+                  ? 'border-rose-400 bg-rose-50/70 ring-1 ring-rose-300/75'
+                  : isLiturgicallySuspended
+                    ? 'border-gold-warm/65 bg-status-pendingBg/25'
+                    : isExpanded
+                      ? 'border-midnight/50 bg-white ring-1 ring-midnight/10'
+                      : effectiveStatus === 'approved'
+                        ? 'border-status-approved/55 bg-white'
+                        : effectiveStatus === 'pending'
+                          ? 'border-gold-warm/65 bg-white'
+                          : effectiveStatus === 'rejected'
+                            ? 'border-burgundy/60 bg-white'
+                            : 'border-parchment-border bg-white';
+
+                const iconCircleClass = isMissingHighlighted
+                  ? 'bg-rose-500/15 text-rose-600'
+                  : isLiturgicallySuspended
+                    ? 'bg-gold-warm/18 text-gold-warm'
+                    : effectiveStatus === 'approved'
+                      ? 'bg-status-approved/15 text-status-approved'
+                      : effectiveStatus === 'pending'
+                        ? 'bg-gold-warm/18 text-gold-warm'
+                        : effectiveStatus === 'rejected'
+                          ? 'bg-burgundy/15 text-burgundy'
+                          : 'bg-midnight/10 text-midnight';
 
                 return (
                   <div
                     key={task.id}
-                    className={`overflow-hidden rounded-[16px] border bg-white transition-all ${borderClass} ${
+                    data-missing-highlighted={isMissingHighlighted ? 'true' : 'false'}
+                    className={`overflow-hidden rounded-[16px] border transition-all ${borderClass} ${
                       isExpanded ? 'shadow-md' : 'shadow-2xs hover:border-midnight/30'
                     }`}
                   >
@@ -681,7 +769,7 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                         setExpandedTaskId((prev) => (prev === task.id ? null : task.id))
                       }
                       aria-expanded={isExpanded}
-                      className="flex min-h-[52px] w-full items-center gap-2.5 px-3 py-2 text-right transition hover:bg-parchment/35 active:bg-parchment/60"
+                      className="flex min-h-[50px] w-full items-center gap-2.5 px-3 py-2 text-right transition hover:bg-parchment/35 active:bg-parchment/60"
                     >
                       <div
                         className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${iconCircleClass}`}
@@ -702,7 +790,11 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                       <div className="min-w-0 flex-1">
                         <h4
                           className={`line-clamp-2 text-[13.5px] font-bold leading-snug ${
-                            isLiturgicallySuspended ? 'text-ink-muted' : 'text-ink-deep'
+                            isLiturgicallySuspended
+                              ? 'text-ink-muted'
+                              : isMissingHighlighted
+                                ? 'text-rose-950'
+                                : 'text-ink-deep'
                           }`}
                         >
                           {task.title}
@@ -716,6 +808,11 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                           </span>
                         ) : (
                           <>
+                            {isMissingHighlighted && (
+                              <span className="rounded-full border border-rose-300 bg-rose-100 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
+                                ناقصة
+                              </span>
+                            )}
                             {isWeeklyExamTask && enabledQuizWeeks.length > 0 && effectiveStatus === null && (
                               <span className="rounded-full bg-burgundy px-2 py-0.5 text-[10px] font-bold text-white">
                                 مفتوحة
@@ -1165,7 +1262,8 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
               })}
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Logout Footer */}
