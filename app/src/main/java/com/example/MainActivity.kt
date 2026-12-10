@@ -62,7 +62,6 @@ import com.example.ui.screens.MyLogScreen
 import com.example.ui.screens.MyRankScreen
 import com.example.ui.screens.ReadingPlanScreen
 import com.example.ui.screens.RemindersDialog
-import com.example.ui.screens.WelcomeScreen
 import com.example.ui.state.ChallengeViewModel
 import com.example.ui.state.YouthTab
 import androidx.compose.ui.graphics.Color
@@ -100,9 +99,8 @@ fun TariqAlMazwadApp(
     val view = LocalView.current
     val isDarkTheme = isSystemInDarkTheme()
     val hasDarkTopBar = !uiState.isLoading && (
-        !uiState.hasSeenWelcome ||
-            (uiState.isAdminOpen && uiState.isAdminUnlocked) ||
-            (!uiState.isAdminOpen && uiState.activeUser != null)
+        (uiState.isAdminOpen && uiState.isAdminUnlocked) ||
+            !uiState.isAdminOpen
         )
     SideEffect {
         val window = (view.context as? Activity)?.window ?: return@SideEffect
@@ -221,12 +219,6 @@ fun TariqAlMazwadApp(
             }
         }
 
-        !uiState.hasSeenWelcome -> {
-            WelcomeScreen(
-                onStartJourney = viewModel::completeWelcome
-            )
-        }
-
         uiState.activeUser == null -> {
             Scaffold(
                 snackbarHost = { SnackbarHost(snackbarHostState) }
@@ -236,7 +228,7 @@ fun TariqAlMazwadApp(
                     isSupabaseLive = uiState.isSupabaseLive,
                     onLoginOrRegister = viewModel::loginOrRegister,
                     onOpenAdmin = viewModel::openAdmin,
-                    modifier = Modifier.padding(innerPadding)
+                    modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding())
                 )
             }
         }

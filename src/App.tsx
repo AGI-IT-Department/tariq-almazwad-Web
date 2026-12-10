@@ -7,7 +7,6 @@ import { InstallPwaBanner } from './components/InstallPwaBanner';
 import { ConfirmLogoutModal, ToastHost } from './components/SharedUi';
 import { RemindersModal } from './components/RemindersModal';
 import { EditMyProfileModal } from './components/EditMyProfileModal';
-import { WelcomeScreen } from './screens/WelcomeScreen';
 import { LoginScreen } from './screens/LoginScreen';
 import { DailyTasksScreen } from './screens/DailyTasksScreen';
 import { ReadingPlanScreen } from './screens/ReadingPlanScreen';
@@ -22,7 +21,7 @@ export const App: React.FC = () => {
   const [showEditProfile, setShowEditProfile] = useState(false);
 
   const showYouthShell =
-    !app.isLoading && !app.isAdminOpen && app.hasSeenWelcome && Boolean(app.activeUser);
+    !app.isLoading && !app.isAdminOpen && Boolean(app.activeUser);
 
   return (
     <div dir="rtl" className="min-h-[100dvh] bg-parchment text-ink-deep">
@@ -99,8 +98,6 @@ export const App: React.FC = () => {
           onChangeAdminPin={app.changeAdminPin}
           onFeedback={app.showToast}
         />
-      ) : !app.hasSeenWelcome ? (
-        <WelcomeScreen onStartJourney={app.completeWelcome} />
       ) : !app.activeUser ? (
         <LoginScreen
           isSyncing={app.isSyncing}
