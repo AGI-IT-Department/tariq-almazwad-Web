@@ -1739,46 +1739,46 @@ const LeaderboardUsersTab: React.FC<{
                       setStatusFilter(hasApproved ? 'approved' : 'all');
                     }
                   }}
-                  className="flex w-full items-center gap-2.5 px-3 py-2.5 text-right transition hover:bg-parchment/40"
+                  className="flex w-full items-center gap-2 px-2.5 py-1.5 text-right transition hover:bg-parchment/40"
                 >
                   <div
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-extrabold text-white ${medalBg}`}
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[10.5px] font-extrabold text-white ${medalBg}`}
                   >
                     #{entry.rank}
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-sm font-bold text-ink-deep">
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                      <span className="truncate text-[13px] font-bold text-ink-deep">
                         {entry.user.fullName}
                       </span>
                       {entry.isTied && (
                         <span
                           data-testid={`tied_rank_badge_${entry.user.id}`}
-                          className="shrink-0 rounded-full border border-gold-warm/60 bg-gold-warm/15 px-2 py-0.5 text-[10px] font-extrabold text-midnight"
+                          className="shrink-0 rounded-full border border-gold-warm/60 bg-gold-warm/15 px-1.5 py-0 text-[9.5px] font-extrabold text-midnight"
                         >
                           مكرر
                         </span>
                       )}
+                      <span
+                        data-testid={`user_joined_date_${entry.user.id}`}
+                        className={`truncate text-[10px] ${
+                          matchedByDate
+                            ? 'font-bold text-burgundy'
+                            : 'font-medium text-ink-muted/80'
+                        }`}
+                      >
+                        • اشتراك: {joinedShortDate}
+                      </span>
+                      {matchedTaskSummary && (
+                        <span className="truncate text-[10.5px] font-semibold text-status-approved">
+                          • ✓ {matchedTaskSummary}
+                        </span>
+                      )}
                     </div>
-                    <p
-                      data-testid={`user_joined_date_${entry.user.id}`}
-                      className={`mt-0.5 truncate text-[10.5px] ${
-                        matchedByDate
-                          ? 'font-bold text-burgundy'
-                          : 'font-medium text-ink-muted/85'
-                      }`}
-                    >
-                      اشتراك: {joinedShortDate}
-                    </p>
-                    {matchedTaskSummary && (
-                      <p className="mt-0.5 truncate text-[11px] font-semibold text-status-approved">
-                        ✓ {matchedTaskSummary}
-                      </p>
-                    )}
                   </div>
 
-                  <span className="shrink-0 rounded-lg bg-gold-warm/20 px-2.5 py-1 text-xs font-bold text-midnight">
+                  <span className="shrink-0 rounded-md bg-gold-warm/20 px-2 py-0.5 text-[11px] font-bold text-midnight">
                     {entry.totalApprovedPoints} نقطة
                   </span>
 
@@ -1805,73 +1805,74 @@ const LeaderboardUsersTab: React.FC<{
                           : rejectedSubs;
 
                   return (
-                    <div className="space-y-2.5 border-t border-parchment-border bg-parchment/30 px-3 pt-2.5 pb-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <p className="text-xs font-medium text-ink-deep">
-                            {entry.user.phone.trim() ? `📱 ${entry.user.phone}` : 'بدون رقم واتساب'}
-                          </p>
-                          <p className="mt-0.5 text-[11px] text-ink-muted">
-                            تاريخ الاشتراك: {formatTimestampArabic(entry.user.createdAt)}
-                          </p>
-                          <p className="mt-0.5 text-[11px] text-ink-muted">
-                            بونص: {entry.user.bonusPoints} • معلق: {entry.pendingPoints} • مهام معتمدة:{' '}
-                            {entry.approvedTasksCount}
-                          </p>
-                        </div>
-                        {isTop10 && entry.totalApprovedPoints > 0 && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-burgundy/10 px-2.5 py-1 text-[11px] font-bold text-burgundy">
-                            <Gift className="h-3 w-3" />
-                            <span>مؤهل للجائزة</span>
+                    <div className="space-y-2 border-t border-parchment-border bg-parchment/30 px-2.5 pt-2 pb-2.5">
+                      {/* Ultra-compact Header Strip: Metadata + Action Buttons Side by Side */}
+                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 rounded-xl border border-parchment-border/80 bg-white/85 px-2.5 py-1.5">
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
+                          <span className="font-semibold text-ink-deep">
+                            {entry.user.phone.trim() ? `📱 ${entry.user.phone}` : 'بدون رقم'}
                           </span>
-                        )}
-                      </div>
+                          <span className="text-ink-muted/60">•</span>
+                          <span className="text-[10.5px] text-ink-muted">
+                            {formatTimestampArabic(entry.user.createdAt)}
+                          </span>
+                          <span className="text-ink-muted/60">•</span>
+                          <span className="text-[10.5px] text-ink-muted">
+                            بونص: <strong className="text-midnight">{entry.user.bonusPoints}</strong> • معلق:{' '}
+                            <strong className="text-status-pending">{entry.pendingPoints}</strong> • معتمد:{' '}
+                            <strong className="text-status-approved">{entry.approvedTasksCount}</strong>
+                          </span>
+                          {isTop10 && entry.totalApprovedPoints > 0 && (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-burgundy/10 px-2 py-0.5 text-[10px] font-bold text-burgundy">
+                              <Gift className="h-3 w-3" />
+                              <span>مؤهل للجائزة</span>
+                            </span>
+                          )}
+                        </div>
 
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!entry.user.phone.trim()) {
-                              onNoPhoneFeedback();
-                            } else {
-                              openWhatsAppChat(
-                                entry.user.phone,
-                                `سلام ونعمة يا ${entry.user.fullName} ✨\nربنا يبارك جهادك في تحدي طريق المزود (مركزك الحالي #${entry.rank}${entry.isTied ? ' مكرر' : ''} برصيد ${entry.totalApprovedPoints} نقطة) — اجتماع أبو سيفين للشباب الخريجين`
-                              );
-                            }
-                          }}
-                          className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-whatsapp text-xs font-bold text-white transition hover:opacity-95"
-                        >
-                          <MessageCircle className="h-4 w-4" />
-                          <span>واتساب مباشر</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onBonusClick(entry)}
-                          className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-midnight text-xs font-bold text-white transition hover:bg-midnight-dark"
-                        >
-                          <PlusCircle className="h-4 w-4" />
-                          <span>إضافة / خصم</span>
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-[1fr_auto] gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onEditUserClick(entry)}
-                          className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-parchment-outline bg-white text-xs font-bold text-midnight hover:bg-parchment-variant"
-                        >
-                          <Edit3 className="h-4 w-4" />
-                          <span>تعديل البيانات / PIN</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteUserClick(entry)}
-                          className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-status-rejected/70 bg-white px-4 text-xs font-bold text-status-rejected hover:bg-status-rejectedBg"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                          <span>حذف</span>
-                        </button>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!entry.user.phone.trim()) {
+                                onNoPhoneFeedback();
+                              } else {
+                                openWhatsAppChat(
+                                  entry.user.phone,
+                                  `سلام ونعمة يا ${entry.user.fullName} ✨\nربنا يبارك جهادك في تحدي طريق المزود (مركزك الحالي #${entry.rank}${entry.isTied ? ' مكرر' : ''} برصيد ${entry.totalApprovedPoints} نقطة) — اجتماع أبو سيفين للشباب الخريجين`
+                                );
+                              }
+                            }}
+                            className="inline-flex h-7 items-center gap-1 rounded-lg bg-whatsapp px-2 text-[11px] font-bold text-white transition hover:opacity-95"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" />
+                            <span>واتساب</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onBonusClick(entry)}
+                            className="inline-flex h-7 items-center gap-1 rounded-lg bg-midnight px-2 text-[11px] font-bold text-white transition hover:bg-midnight-dark"
+                          >
+                            <PlusCircle className="h-3.5 w-3.5" />
+                            <span>بونص / خصم</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onEditUserClick(entry)}
+                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-parchment-outline bg-white px-2 text-[11px] font-bold text-midnight transition hover:bg-parchment-variant"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                            <span>تعديل / PIN</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteUserClick(entry)}
+                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-status-rejected/65 bg-white px-2 text-[11px] font-bold text-status-rejected transition hover:bg-status-rejectedBg"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>حذف</span>
+                          </button>
+                        </div>
                       </div>
 
                       {/* Bonus & Deduction Audit Log Section */}
@@ -1883,10 +1884,10 @@ const LeaderboardUsersTab: React.FC<{
                         return (
                           <div
                             data-testid={`user_bonus_history_${entry.user.id}`}
-                            className="space-y-2 rounded-2xl border border-gold-warm/45 bg-gold-warm/10 p-2.5"
+                            className="space-y-1.5 rounded-xl border border-gold-warm/45 bg-gold-warm/10 p-2"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-1.5">
-                              <p className="inline-flex items-center gap-1.5 text-xs font-extrabold text-midnight">
+                              <p className="inline-flex items-center gap-1 text-[11.5px] font-extrabold text-midnight">
                                 <Sparkles className="h-3.5 w-3.5 text-gold-warm" />
                                 <span>سجل البونص والخصم ({bonusRecords.length})</span>
                               </p>
@@ -1907,53 +1908,52 @@ const LeaderboardUsersTab: React.FC<{
                               </span>
                             </div>
 
-                            <div className="max-h-60 space-y-1.5 overflow-y-auto pl-0.5">
+                            <div className="max-h-48 space-y-1 overflow-y-auto pl-0.5">
                               {bonusRecords.map(({ submission: bSub, delta }) => {
                                 const isPositive = delta >= 0;
                                 return (
                                   <div
                                     key={bSub.id}
                                     data-testid={`user_bonus_row_${bSub.id}`}
-                                    className="rounded-xl border border-parchment-border bg-white p-2.5"
+                                    className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg border border-parchment-border bg-white px-2 py-1.5 sm:flex-nowrap"
                                   >
-                                    <div className="flex items-start justify-between gap-2">
-                                      <div className="min-w-0 flex-1">
-                                        <p className="text-xs font-bold text-ink-deep">
-                                          {isPositive ? 'مكافأة بونص' : 'خصم نقاط'}
-                                        </p>
-                                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
-                                          <span
-                                            className={`rounded-md px-1.5 py-0.5 font-extrabold ${
-                                              isPositive
-                                                ? 'bg-status-approvedBg text-status-approved'
-                                                : 'bg-status-rejectedBg text-status-rejected'
-                                            }`}
-                                          >
-                                            {isPositive ? `+${delta}` : delta} نقطة
-                                          </span>
-                                          <span className="inline-flex items-center gap-0.5 text-ink-muted">
-                                            <Clock className="h-3 w-3" />
-                                            {formatTimestampArabic(bSub.submittedAt)}
-                                          </span>
-                                        </div>
-                                        {bSub.note.trim() && (
-                                          <p className="mt-1 text-[11px] leading-snug text-ink-muted">
-                                            السبب: «{bSub.note.trim()}»
-                                          </p>
-                                        )}
-                                      </div>
+                                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
+                                      <span className="shrink-0 font-bold text-ink-deep">
+                                        {isPositive ? 'مكافأة بونص' : 'خصم نقاط'}
+                                      </span>
+                                      <span
+                                        className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-extrabold ${
+                                          isPositive
+                                            ? 'bg-status-approvedBg text-status-approved'
+                                            : 'bg-status-rejectedBg text-status-rejected'
+                                        }`}
+                                      >
+                                        {isPositive ? `+${delta}` : delta}
+                                      </span>
+                                      <span className="inline-flex shrink-0 items-center gap-0.5 text-[10px] text-ink-muted">
+                                        <Clock className="h-2.5 w-2.5" />
+                                        {formatTimestampArabic(bSub.submittedAt)}
+                                      </span>
+                                      {bSub.note.trim() && (
+                                        <span
+                                          title={bSub.note.trim()}
+                                          className="max-w-full truncate text-[10.5px] text-ink-muted sm:max-w-[260px]"
+                                        >
+                                          — «{bSub.note.trim()}»
+                                        </span>
+                                      )}
                                     </div>
 
-                                    <div className="mt-2 flex items-center gap-1.5">
+                                    <div className="flex shrink-0 items-center gap-1">
                                       <button
                                         type="button"
                                         data-testid={`bonus_edit_${bSub.id}`}
                                         onClick={() =>
                                           onEditBonusRecordClick(entry, bSub, delta)
                                         }
-                                        className="inline-flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-lg border border-midnight/30 bg-parchment/40 px-2.5 py-1 text-[11px] font-bold text-midnight transition hover:bg-parchment-variant"
+                                        className="inline-flex h-7 items-center gap-1 rounded-md border border-midnight/30 bg-parchment/40 px-2 text-[10.5px] font-bold text-midnight transition hover:bg-parchment-variant"
                                       >
-                                        <Edit3 className="h-3.5 w-3.5" />
+                                        <Edit3 className="h-3 w-3" />
                                         <span>تعديل</span>
                                       </button>
                                       <button
@@ -1962,10 +1962,10 @@ const LeaderboardUsersTab: React.FC<{
                                         onClick={() =>
                                           onDeleteBonusRecordClick(entry, bSub, delta)
                                         }
-                                        className="inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-status-rejected/60 bg-white px-2.5 py-1 text-[11px] font-bold text-status-rejected transition hover:bg-status-rejectedBg"
+                                        className="inline-flex h-7 items-center gap-1 rounded-md border border-status-rejected/60 bg-white px-2 text-[10.5px] font-bold text-status-rejected transition hover:bg-status-rejectedBg"
                                       >
-                                        <Trash2 className="h-3.5 w-3.5" />
-                                        <span>إلغاء وحذف</span>
+                                        <Trash2 className="h-3 w-3" />
+                                        <span>حذف</span>
                                       </button>
                                     </div>
                                   </div>
@@ -1975,39 +1975,35 @@ const LeaderboardUsersTab: React.FC<{
                               {unloggedBonus !== 0 && (
                                 <div
                                   data-testid={`user_bonus_unlogged_${entry.user.id}`}
-                                  className="rounded-xl border border-dashed border-gold-warm/60 bg-white/90 p-2.5"
+                                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-gold-warm/60 bg-white/90 px-2 py-1.5"
                                 >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <div className="min-w-0 flex-1">
-                                      <p className="text-xs font-bold text-ink-deep">
-                                        رصيد بونص سابق / مبدئي
-                                      </p>
-                                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
-                                        <span
-                                          className={`rounded-md px-1.5 py-0.5 font-extrabold ${
-                                            unloggedBonus > 0
-                                              ? 'bg-gold-warm/20 text-midnight'
-                                              : 'bg-status-rejectedBg text-status-rejected'
-                                          }`}
-                                        >
-                                          {unloggedBonus > 0
-                                            ? `+${unloggedBonus}`
-                                            : unloggedBonus}{' '}
-                                          نقطة
-                                        </span>
-                                        <span className="text-ink-muted">
-                                          أُضيف قبل تسجيل السجل التفصيلي
-                                        </span>
-                                      </div>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => onBonusClick(entry)}
-                                      className="shrink-0 rounded-lg border border-midnight/30 bg-parchment/50 px-2.5 py-1.5 text-[11px] font-bold text-midnight hover:bg-parchment-variant"
+                                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
+                                    <span className="font-bold text-ink-deep">
+                                      رصيد بونص سابق
+                                    </span>
+                                    <span
+                                      className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold ${
+                                        unloggedBonus > 0
+                                          ? 'bg-gold-warm/20 text-midnight'
+                                          : 'bg-status-rejectedBg text-status-rejected'
+                                      }`}
                                     >
-                                      إضافة / خصم
-                                    </button>
+                                      {unloggedBonus > 0
+                                        ? `+${unloggedBonus}`
+                                        : unloggedBonus}{' '}
+                                      نقطة
+                                    </span>
+                                    <span className="text-[10px] text-ink-muted">
+                                      (قبل السجل التفصيلي)
+                                    </span>
                                   </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => onBonusClick(entry)}
+                                    className="h-7 shrink-0 rounded-md border border-midnight/30 bg-parchment/50 px-2 text-[10.5px] font-bold text-midnight hover:bg-parchment-variant"
+                                  >
+                                    إضافة / خصم
+                                  </button>
                                 </div>
                               )}
                             </div>
@@ -2015,49 +2011,51 @@ const LeaderboardUsersTab: React.FC<{
                         );
                       })()}
 
-                      {/* Participant Submissions Breakdown & Re-Approval Controls */}
-                      <div className="space-y-2 rounded-2xl border border-parchment-border bg-white p-2.5">
+                      {/* Participant Submissions Breakdown & Single-Row Controls */}
+                      <div className="space-y-1.5 rounded-xl border border-parchment-border bg-white p-2">
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
-                          <p className="text-xs font-extrabold text-midnight">
-                            تفاصيل المهام والنقاط ({userSubs.length})
-                          </p>
-                          {entry.user.bonusPoints !== 0 && (
-                            <span className="rounded-full bg-gold-warm/20 px-2 py-0.5 text-[10px] font-bold text-midnight">
-                              بونص يدوي: {entry.user.bonusPoints > 0 ? `+${entry.user.bonusPoints}` : entry.user.bonusPoints} نقطة
-                            </span>
-                          )}
-                        </div>
+                          <div className="flex items-center gap-1.5">
+                            <p className="text-[11.5px] font-extrabold text-midnight">
+                              تفاصيل المهام ({userSubs.length})
+                            </p>
+                            {entry.user.bonusPoints !== 0 && (
+                              <span className="rounded-full bg-gold-warm/20 px-1.5 py-0.5 text-[10px] font-bold text-midnight">
+                                بونص: {entry.user.bonusPoints > 0 ? `+${entry.user.bonusPoints}` : entry.user.bonusPoints}
+                              </span>
+                            )}
+                          </div>
 
-                        <div className="grid grid-cols-4 gap-1">
-                          {(
-                            [
-                              { key: 'approved', label: `معتمد (${approvedSubs.length})` },
-                              { key: 'pending', label: `معلق (${pendingSubs.length})` },
-                              { key: 'rejected', label: `مرفوض (${rejectedSubs.length})` },
-                              { key: 'all', label: `الكل (${userSubs.length})` },
-                            ] as const
-                          ).map((tab) => {
-                            const active = statusFilter === tab.key;
-                            return (
-                              <button
-                                key={tab.key}
-                                type="button"
-                                data-testid={`user_subs_filter_${tab.key}`}
-                                onClick={() => setStatusFilter(tab.key)}
-                                className={`min-h-[34px] rounded-lg px-1.5 py-1 text-[11px] font-bold transition ${
-                                  active
-                                    ? 'bg-midnight text-white shadow-sm'
-                                    : 'bg-parchment/60 text-ink-muted hover:bg-parchment-variant'
-                                }`}
-                              >
-                                {tab.label}
-                              </button>
-                            );
-                          })}
+                          <div className="flex flex-wrap items-center gap-1">
+                            {(
+                              [
+                                { key: 'approved', label: `معتمد (${approvedSubs.length})` },
+                                { key: 'pending', label: `معلق (${pendingSubs.length})` },
+                                { key: 'rejected', label: `مرفوض (${rejectedSubs.length})` },
+                                { key: 'all', label: `الكل (${userSubs.length})` },
+                              ] as const
+                            ).map((tab) => {
+                              const active = statusFilter === tab.key;
+                              return (
+                                <button
+                                  key={tab.key}
+                                  type="button"
+                                  data-testid={`user_subs_filter_${tab.key}`}
+                                  onClick={() => setStatusFilter(tab.key)}
+                                  className={`h-7 rounded-md px-2 text-[10.5px] font-bold transition ${
+                                    active
+                                      ? 'bg-midnight text-white shadow-sm'
+                                      : 'bg-parchment/70 text-ink-muted hover:bg-parchment-variant'
+                                  }`}
+                                >
+                                  {tab.label}
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
 
                         {visibleSubs.length === 0 ? (
-                          <p className="py-3 text-center text-xs text-ink-muted">
+                          <p className="py-2.5 text-center text-xs text-ink-muted">
                             {statusFilter === 'approved'
                               ? 'لا توجد مهام معتمدة لهذا المشارك بعد.'
                               : statusFilter === 'pending'
@@ -2067,7 +2065,7 @@ const LeaderboardUsersTab: React.FC<{
                                   : 'لم يسجل هذا المشارك أي مهام بعد.'}
                           </p>
                         ) : (
-                          <div className="max-h-72 space-y-1.5 overflow-y-auto pl-0.5">
+                          <div className="max-h-[480px] space-y-1 overflow-y-auto pl-0.5">
                             {visibleSubs.map((sub) => {
                               const isApproved = sub.status === 'approved';
                               const isPending = sub.status === 'pending';
@@ -2096,120 +2094,123 @@ const LeaderboardUsersTab: React.FC<{
                                 <div
                                   key={sub.id}
                                   data-testid={`user_submission_row_${sub.id}`}
-                                  className="rounded-xl border border-parchment-border bg-parchment/25 p-2.5"
+                                  className="rounded-lg border border-parchment-border/90 bg-parchment/25 px-2 py-1.5"
                                 >
-                                  <div className="flex items-start justify-between gap-2">
-                                    <div className="min-w-0 flex-1">
-                                      <p className="text-xs font-bold text-ink-deep">
+                                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 sm:flex-nowrap">
+                                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                                      <span className="shrink-0 text-[11.5px] font-bold text-ink-deep">
                                         {sub.taskTitle}
-                                      </p>
-                                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
-                                        <span className="rounded-md bg-gold-warm/20 px-1.5 py-0.5 font-extrabold text-midnight">
-                                          +{sub.points} نقطة
-                                        </span>
-                                        <span
-                                          className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 font-bold ${
-                                            isApproved
-                                              ? 'bg-status-approvedBg text-status-approved'
-                                              : isPending
-                                                ? 'bg-status-pendingBg text-status-pending'
-                                                : 'bg-status-rejectedBg text-status-rejected'
-                                          }`}
-                                        >
-                                          {isApproved
-                                            ? 'معتمد ✅'
+                                      </span>
+                                      <span className="shrink-0 rounded bg-gold-warm/20 px-1.5 py-0.5 text-[10px] font-extrabold text-midnight">
+                                        +{sub.points}
+                                      </span>
+                                      <span
+                                        className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                          isApproved
+                                            ? 'bg-status-approvedBg text-status-approved'
                                             : isPending
-                                              ? 'معلق ⏳'
-                                              : 'مرفوض ❌'}
-                                        </span>
-                                        <span className="text-ink-muted">
-                                          {formatTimestampArabic(sub.submittedAt)}
-                                        </span>
-                                      </div>
-                                      {retryReqReason &&
-                                        !retryApproval?.approved &&
-                                        !retryApproval?.used && (
-                                          <div className="mt-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[10.5px] font-extrabold text-amber-950">
-                                            🔁 طلب محاولة ثانية — السبب: «{retryReqReason}»
-                                          </div>
-                                        )}
-                                      {retryApproval?.approved && (
-                                        <div className="mt-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[10.5px] font-bold text-emerald-900">
-                                          🔓 المحاولة الثانية مفتوحة — السبب: «{retryApproval.reason}»
-                                        </div>
-                                      )}
-                                      {retryApproval?.used && (
-                                        <div className="mt-1.5 rounded-lg border border-midnight/20 bg-white px-2 py-1 text-[10.5px] font-bold text-midnight">
-                                          ✓ تم استهلاك المحاولة الثانية — السبب: «{retryApproval.reason}»
-                                        </div>
-                                      )}
+                                              ? 'bg-status-pendingBg text-status-pending'
+                                              : 'bg-status-rejectedBg text-status-rejected'
+                                        }`}
+                                      >
+                                        {isApproved
+                                          ? 'معتمد ✅'
+                                          : isPending
+                                            ? 'معلق ⏳'
+                                            : 'مرفوض ❌'}
+                                      </span>
+                                      <span className="shrink-0 text-[10px] text-ink-muted">
+                                        {formatTimestampArabic(sub.submittedAt)}
+                                      </span>
                                       {sub.note.trim() && (
-                                        <p className="mt-1 text-[11px] leading-snug text-ink-muted">
+                                        <span
+                                          title={sub.note.trim()}
+                                          className="max-w-full truncate text-[10.5px] text-ink-muted sm:max-w-[260px]"
+                                        >
                                           «{sub.note.trim()}»
-                                        </p>
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    <div className="flex shrink-0 items-center gap-1">
+                                      {!isApproved && (
+                                        <button
+                                          type="button"
+                                          data-testid={`sub_set_approved_${sub.id}`}
+                                          onClick={() =>
+                                            onUpdateSubmissionStatus(sub.id, 'approved')
+                                          }
+                                          className="inline-flex h-7 items-center gap-1 rounded-md bg-status-approved px-2 text-[10.5px] font-bold text-white transition hover:opacity-95"
+                                        >
+                                          <CheckCircle2 className="h-3 w-3" />
+                                          <span>اعتماد</span>
+                                        </button>
+                                      )}
+                                      {!isPending && (
+                                        <button
+                                          type="button"
+                                          data-testid={`sub_set_pending_${sub.id}`}
+                                          onClick={() =>
+                                            onUpdateSubmissionStatus(sub.id, 'pending')
+                                          }
+                                          className="inline-flex h-7 items-center gap-1 rounded-md border border-status-pending/60 bg-status-pendingBg px-2 text-[10.5px] font-bold text-status-pending transition hover:opacity-90"
+                                        >
+                                          <RotateCcw className="h-3 w-3" />
+                                          <span>لمعلق</span>
+                                        </button>
+                                      )}
+                                      {!isRejected && (
+                                        <button
+                                          type="button"
+                                          data-testid={`sub_set_rejected_${sub.id}`}
+                                          onClick={() =>
+                                            onUpdateSubmissionStatus(sub.id, 'rejected')
+                                          }
+                                          className="inline-flex h-7 items-center gap-1 rounded-md border border-status-rejected/50 bg-white px-2 text-[10.5px] font-bold text-status-rejected transition hover:bg-status-rejectedBg"
+                                        >
+                                          <XCircle className="h-3 w-3" />
+                                          <span>رفض</span>
+                                        </button>
+                                      )}
+                                      {canOpenSecondAttempt && quizWeek !== null && (
+                                        <button
+                                          type="button"
+                                          data-testid={`profile_unlock_retry_${sub.id}`}
+                                          title="فتح المحاولة الثانية (مع تسجيل السبب)"
+                                          onClick={() =>
+                                            onApproveQuizRetryClick(sub, quizWeek, retryReqReason)
+                                          }
+                                          className="inline-flex h-7 items-center gap-1 rounded-md border border-midnight/35 bg-midnight/8 px-2 text-[10.5px] font-extrabold text-midnight transition hover:bg-midnight hover:text-white"
+                                        >
+                                          <Unlock className="h-3 w-3" />
+                                          <span>🔓 إعادة</span>
+                                        </button>
+                                      )}
+                                      {isPending && (
+                                        <span className="hidden">
+                                          <Clock className="h-3 w-3" />
+                                        </span>
                                       )}
                                     </div>
                                   </div>
 
-                                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                                    {!isApproved && (
-                                      <button
-                                        type="button"
-                                        data-testid={`sub_set_approved_${sub.id}`}
-                                        onClick={() =>
-                                          onUpdateSubmissionStatus(sub.id, 'approved')
-                                        }
-                                        className="inline-flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-lg bg-status-approved px-2.5 py-1 text-[11px] font-bold text-white transition hover:opacity-95"
-                                      >
-                                        <CheckCircle2 className="h-3.5 w-3.5" />
-                                        <span>اعتماد (+{sub.points})</span>
-                                      </button>
+                                  {retryReqReason &&
+                                    !retryApproval?.approved &&
+                                    !retryApproval?.used && (
+                                      <div className="mt-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-950">
+                                        🔁 طلب محاولة ثانية — السبب: «{retryReqReason}»
+                                      </div>
                                     )}
-                                    {!isPending && (
-                                      <button
-                                        type="button"
-                                        data-testid={`sub_set_pending_${sub.id}`}
-                                        onClick={() =>
-                                          onUpdateSubmissionStatus(sub.id, 'pending')
-                                        }
-                                        className="inline-flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-lg border border-status-pending/60 bg-status-pendingBg px-2.5 py-1 text-[11px] font-bold text-status-pending transition hover:opacity-90"
-                                      >
-                                        <RotateCcw className="h-3.5 w-3.5" />
-                                        <span>إرجاع لمعلق ⏳</span>
-                                      </button>
-                                    )}
-                                    {!isRejected && (
-                                      <button
-                                        type="button"
-                                        data-testid={`sub_set_rejected_${sub.id}`}
-                                        onClick={() =>
-                                          onUpdateSubmissionStatus(sub.id, 'rejected')
-                                        }
-                                        className="inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-status-rejected/50 bg-white px-2.5 py-1 text-[11px] font-bold text-status-rejected transition hover:bg-status-rejectedBg"
-                                      >
-                                        <XCircle className="h-3.5 w-3.5" />
-                                        <span>رفض</span>
-                                      </button>
-                                    )}
-                                    {canOpenSecondAttempt && quizWeek !== null && (
-                                      <button
-                                        type="button"
-                                        data-testid={`profile_unlock_retry_${sub.id}`}
-                                        onClick={() =>
-                                          onApproveQuizRetryClick(sub, quizWeek, retryReqReason)
-                                        }
-                                        className="inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg border border-midnight/35 bg-midnight/8 px-2.5 py-1 text-[11px] font-extrabold text-midnight transition hover:bg-midnight hover:text-white"
-                                      >
-                                        <Unlock className="h-3.5 w-3.5" />
-                                        <span>🔓 فتح المحاولة الثانية (مع تسجيل السبب)</span>
-                                      </button>
-                                    )}
-                                    {isPending && (
-                                      <span className="hidden">
-                                        <Clock className="h-3 w-3" />
-                                      </span>
-                                    )}
-                                  </div>
+                                  {retryApproval?.approved && (
+                                    <div className="mt-1 rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-900">
+                                      🔓 المحاولة الثانية مفتوحة — السبب: «{retryApproval.reason}»
+                                    </div>
+                                  )}
+                                  {retryApproval?.used && (
+                                    <div className="mt-1 rounded-md border border-midnight/20 bg-white px-2 py-0.5 text-[10px] font-bold text-midnight">
+                                      ✓ تم استهلاك المحاولة الثانية — السبب: «{retryApproval.reason}»
+                                    </div>
+                                  )}
                                 </div>
                               );
                             })}
