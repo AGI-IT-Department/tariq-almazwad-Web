@@ -2144,6 +2144,15 @@ private fun AdminLeaderboardAndUsersTab(
         allTasks.filter { it.isActive }.sortedBy { it.sortOrder }
     }
     val taskTitleById = remember(allTasks) { allTasks.associate { it.id to it.title } }
+    val taskOrderById = remember(allTasks) { allTasks.associate { it.id to it.sortOrder } }
+    fun sortSubsGroupedByTask(list: List<TaskSubmission>): List<TaskSubmission> =
+        list.sortedWith(
+            compareBy<TaskSubmission>(
+                { taskOrderById[it.taskId] ?: Int.MAX_VALUE },
+                { it.taskTitle },
+                { it.taskId }
+            ).thenByDescending { it.submittedAt }
+        )
 
     val submissionsByUser = remember(allSubmissions) {
         val isTrialNow = FastCalendar.isTrialMode()
@@ -2508,8 +2517,18 @@ private fun AdminLeaderboardAndUsersTab(
                                 expandedUserId = null
                             } else {
                                 expandedUserId = entry.user.id
-                                val subs = submissionsByUser[entry.user.id].orEmpty()
-                                statusFilter = if (subs.any { it.status == SubmissionStatus.APPROVED.key }) {
+                                val rawSubs = submissionsByUser[entry.user.id].orEmpty()
+                                val activeIds = when {
+                                    selectedTaskId != null -> setOf(selectedTaskId!!)
+                                    matchedTaskSubs.isNotEmpty() -> matchedTaskSubs.map { it.taskId }.toSet()
+                                    else -> null
+                                }
+                                val scopedSubs = if (activeIds != null) {
+                                    rawSubs.filter { it.taskId in activeIds }
+                                } else {
+                                    rawSubs
+                                }
+                                statusFilter = if (scopedSubs.any { it.status == SubmissionStatus.APPROVED.key }) {
                                     "approved"
                                 } else {
                                     "all"
@@ -3020,7 +3039,24 @@ private fun AdminLeaderboardAndUsersTab(
                                 }
 
                                 // Participant Submissions Breakdown & Single-Row Status Controls
-                                val userSubs = submissionsByUser[entry.user.id].orEmpty()
+                                val rawUserSubs = submissionsByUser[entry.user.id].orEmpty()
+                                val activeTaskFilterIds = when {
+                                    selectedTaskId != null -> setOf(selectedTaskId!!)
+                                    matchedTaskSubs.isNotEmpty() -> matchedTaskSubs.map { it.taskId }.toSet()
+                                    else -> null
+                                }
+                                val activeTaskFilterLabel = when {
+                                    selectedTask != null -> shortAdminTaskChipLabel(selectedTask.title)
+                                    activeTaskFilterIds != null && matchedTaskSummary != null -> matchedTaskSummary
+                                    else -> null
+                                }
+                                val userSubs = sortSubsGroupedByTask(
+                                    if (activeTaskFilterIds != null) {
+                                        rawUserSubs.filter { it.taskId in activeTaskFilterIds }
+                                    } else {
+                                        rawUserSubs
+                                    }
+                                )
                                 val approvedSubs = userSubs.filter { it.status == SubmissionStatus.APPROVED.key }
                                 val pendingSubs = userSubs.filter { it.status == SubmissionStatus.PENDING.key }
                                 val rejectedSubs = userSubs.filter { it.status == SubmissionStatus.REJECTED.key }
@@ -3055,12 +3091,35 @@ private fun AdminLeaderboardAndUsersTab(
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(
-                                                text = "تفاصيل المهام (${userSubs.size})",
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = if (isDark) BrightGold else MidnightTeal
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text(
+                                                    text = "تفاصيل المهام (${userSubs.size})",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = if (isDark) BrightGold else MidnightTeal
+                                                )
+                                                if (activeTaskFilterLabel != null) {
+                                                    Surface(
+                                                        color = ApprovedEmeraldBg,
+                                                        shape = RoundedCornerShape(50),
+                                                        modifier = Modifier.testTag("admin_active_task_scope_badge_${entry.user.id}")
+                                                    ) {
+                                                        Text(
+                                                            text = "فلتر: $activeTaskFilterLabel",
+                                                            fontSize = 9.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = ApprovedEmerald,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
                                             if (entry.user.bonusPoints != 0) {
                                                 Surface(
                                                     color = WarmGold.copy(alpha = 0.22f),
@@ -3143,7 +3202,12 @@ private fun AdminLeaderboardAndUsersTab(
                                             Column(
                                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
-                                                visibleSubs.forEach { sub ->
+                                                visibleSubs.forEachIndexed { subIdx, sub ->
+                                                    val isNewTaskGroup =
+                                                        subIdx > 0 && visibleSubs[subIdx - 1].taskId != sub.taskId
+                                                    if (isNewTaskGroup) {
+                                                        Spacer(modifier = Modifier.height(4.dp))
+                                                    }
                                                     val isApproved = sub.status == SubmissionStatus.APPROVED.key
                                                     val isPending = sub.status == SubmissionStatus.PENDING.key
                                                     val isRejected = sub.status == SubmissionStatus.REJECTED.key
@@ -3166,7 +3230,7 @@ private fun AdminLeaderboardAndUsersTab(
                                                         color = MaterialTheme.colorScheme.surface,
                                                         border = BorderStroke(
                                                             0.7.dp,
-                                                            MaterialTheme.colorScheme.outlineVariant
+                                                            if (isNewTaskGroup) WarmGold.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
                                                         ),
                                                         modifier = Modifier
                                                             .fillMaxWidth()

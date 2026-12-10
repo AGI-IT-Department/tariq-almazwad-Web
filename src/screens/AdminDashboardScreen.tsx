@@ -1455,6 +1455,23 @@ const LeaderboardUsersTab: React.FC<{
     return map;
   }, [allTasks]);
 
+  const taskOrderById = useMemo(() => {
+    const map = new Map<string, number>();
+    allTasks.forEach((t) => map.set(t.id, t.sortOrder));
+    return map;
+  }, [allTasks]);
+
+  const sortSubmissionsGroupedByTask = (list: TaskSubmission[]): TaskSubmission[] =>
+    [...list].sort((a, b) => {
+      const orderA = taskOrderById.get(a.taskId) ?? Number.MAX_SAFE_INTEGER;
+      const orderB = taskOrderById.get(b.taskId) ?? Number.MAX_SAFE_INTEGER;
+      if (orderA !== orderB) return orderA - orderB;
+      const titleCmp = a.taskTitle.localeCompare(b.taskTitle, 'ar');
+      if (titleCmp !== 0) return titleCmp;
+      if (a.taskId !== b.taskId) return a.taskId.localeCompare(b.taskId);
+      return b.submittedAt - a.submittedAt;
+    });
+
   const submissionsByUser = useMemo(() => {
     const isTrialNow = FastCalendar.isTrialMode();
     const counted = isTrialNow
@@ -1734,8 +1751,16 @@ const LeaderboardUsersTab: React.FC<{
                       setExpandedUserId(null);
                     } else {
                       setExpandedUserId(entry.user.id);
-                      const userSubs = submissionsByUser.get(entry.user.id) ?? [];
-                      const hasApproved = userSubs.some((s) => s.status === 'approved');
+                      const rawSubs = submissionsByUser.get(entry.user.id) ?? [];
+                      const activeIds = selectedTaskId
+                        ? new Set([selectedTaskId])
+                        : matchedTaskSubs.length > 0
+                          ? new Set(matchedTaskSubs.map((s) => s.taskId))
+                          : null;
+                      const scopedSubs = activeIds
+                        ? rawSubs.filter((s) => activeIds.has(s.taskId))
+                        : rawSubs;
+                      const hasApproved = scopedSubs.some((s) => s.status === 'approved');
                       setStatusFilter(hasApproved ? 'approved' : 'all');
                     }
                   }}
@@ -1791,7 +1816,22 @@ const LeaderboardUsersTab: React.FC<{
 
                 {/* Expandable Details & Actions */}
                 {isExpanded && (() => {
-                  const userSubs = submissionsByUser.get(entry.user.id) ?? [];
+                  const rawUserSubs = submissionsByUser.get(entry.user.id) ?? [];
+                  const activeTaskFilterIds = selectedTaskId
+                    ? new Set([selectedTaskId])
+                    : matchedTaskSubs.length > 0
+                      ? new Set(matchedTaskSubs.map((s) => s.taskId))
+                      : null;
+                  const activeTaskFilterLabel = selectedTask
+                    ? shortAdminTaskChipLabel(selectedTask.title)
+                    : activeTaskFilterIds && matchedTaskSummary
+                      ? matchedTaskSummary
+                      : null;
+                  const userSubs = sortSubmissionsGroupedByTask(
+                    activeTaskFilterIds
+                      ? rawUserSubs.filter((s) => activeTaskFilterIds.has(s.taskId))
+                      : rawUserSubs
+                  );
                   const approvedSubs = userSubs.filter((s) => s.status === 'approved');
                   const pendingSubs = userSubs.filter((s) => s.status === 'pending');
                   const rejectedSubs = userSubs.filter((s) => s.status === 'rejected');
@@ -2014,10 +2054,18 @@ const LeaderboardUsersTab: React.FC<{
                       {/* Participant Submissions Breakdown & Single-Row Controls */}
                       <div className="space-y-1.5 rounded-xl border border-parchment-border bg-white p-2">
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <p className="text-[11.5px] font-extrabold text-midnight">
                               تفاصيل المهام ({userSubs.length})
                             </p>
+                            {activeTaskFilterLabel && (
+                              <span
+                                data-testid={`active_task_scope_badge_${entry.user.id}`}
+                                className="rounded-full bg-status-approvedBg px-2 py-0.5 text-[10px] font-bold text-status-approved"
+                              >
+                                فلتر: {activeTaskFilterLabel}
+                              </span>
+                            )}
                             {entry.user.bonusPoints !== 0 && (
                               <span className="rounded-full bg-gold-warm/20 px-1.5 py-0.5 text-[10px] font-bold text-midnight">
                                 بونص: {entry.user.bonusPoints > 0 ? `+${entry.user.bonusPoints}` : entry.user.bonusPoints}
@@ -2066,7 +2114,9 @@ const LeaderboardUsersTab: React.FC<{
                           </p>
                         ) : (
                           <div className="max-h-[480px] space-y-1 overflow-y-auto pl-0.5">
-                            {visibleSubs.map((sub) => {
+                            {visibleSubs.map((sub, subIdx) => {
+                              const isNewTaskGroup =
+                                subIdx > 0 && visibleSubs[subIdx - 1].taskId !== sub.taskId;
                               const isApproved = sub.status === 'approved';
                               const isPending = sub.status === 'pending';
                               const isRejected = sub.status === 'rejected';
@@ -2094,7 +2144,9 @@ const LeaderboardUsersTab: React.FC<{
                                 <div
                                   key={sub.id}
                                   data-testid={`user_submission_row_${sub.id}`}
-                                  className="rounded-lg border border-parchment-border/90 bg-parchment/25 px-2 py-1.5"
+                                  className={`rounded-lg border border-parchment-border/90 bg-parchment/25 px-2 py-1.5${
+                                    isNewTaskGroup ? ' mt-2 border-t-gold-warm/60' : ''
+                                  }`}
                                 >
                                   <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 sm:flex-nowrap">
                                     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
