@@ -14,6 +14,7 @@ import {
   Download,
   Edit3,
   Eye,
+  FileSpreadsheet,
   Gift,
   Lock,
   MessageCircle,
@@ -41,6 +42,7 @@ import {
 } from '../types';
 import { FastCalendar, formatTimestampArabic } from '../lib/fastCalendar';
 import { openWhatsAppChat } from '../lib/securityAndExport';
+import { ExcelExporter } from '../lib/excelExporter';
 import {
   type AutoWeeklyQuiz,
   extractQuizWeekFromPeriodKey,
@@ -328,6 +330,16 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             onNoPhoneFeedback={() =>
               onFeedback('لا يوجد رقم واتساب مسجل لهذا المشارك — اضغط «تعديل» لإضافته')
             }
+            onExportParticipantExcel={(entry) => {
+              void ExcelExporter.exportAndShareParticipantExcel({
+                entry,
+                totalParticipants: leaderboard.length,
+                tasks: allTasks,
+                submissions: allSubmissions,
+              }).then((msg) => {
+                if (msg) onFeedback(msg);
+              });
+            }}
           />
         )}
         {selectedTab === 2 && (
@@ -1424,6 +1436,7 @@ const LeaderboardUsersTab: React.FC<{
   onEditUserClick: (entry: LeaderboardEntry) => void;
   onDeleteUserClick: (entry: LeaderboardEntry) => void;
   onNoPhoneFeedback: () => void;
+  onExportParticipantExcel: (entry: LeaderboardEntry) => void;
 }> = ({
   entries,
   allTasks,
@@ -1438,6 +1451,7 @@ const LeaderboardUsersTab: React.FC<{
   onEditUserClick,
   onDeleteUserClick,
   onNoPhoneFeedback,
+  onExportParticipantExcel,
 }) => {
   const [query, setQuery] = useState('');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -1911,6 +1925,16 @@ const LeaderboardUsersTab: React.FC<{
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                             <span>حذف</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`admin_export_user_excel_${entry.user.id}`}
+                            title="تصدير ومشاركة تقرير Excel كامل بكل المهام والتفاصيل"
+                            onClick={() => onExportParticipantExcel(entry)}
+                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-status-approved/50 bg-status-approvedBg/80 px-2.5 text-[11px] font-extrabold text-status-approved transition hover:bg-status-approved hover:text-white active:scale-95"
+                          >
+                            <FileSpreadsheet className="h-3.5 w-3.5" />
+                            <span>تصدير Excel ومشاركة</span>
                           </button>
                         </div>
                       </div>

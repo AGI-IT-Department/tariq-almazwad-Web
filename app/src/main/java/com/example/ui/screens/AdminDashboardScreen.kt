@@ -105,9 +105,11 @@ import com.example.data.AppConfigEntity
 import com.example.data.AutoContentBank
 import com.example.data.AutoWeeklyQuiz
 import com.example.data.ChallengeTask
+import com.example.data.ExcelExporter
 import com.example.data.FastCalendar
 import com.example.data.LeaderboardEntry
 import com.example.data.OfficialReadingPlan
+import com.example.data.ParticipantExcelReportInput
 import com.example.data.SubmissionStatus
 import com.example.data.TaskFrequency
 import com.example.data.TaskSubmission
@@ -192,6 +194,7 @@ fun AdminDashboardScreen(
         return
     }
 
+    val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = listOf(
         "طلبات الاعتماد (${uiState.pendingSubmissions.size})",
@@ -925,6 +928,22 @@ fun AdminDashboardScreen(
                     onDeleteUserClick = { deletingUserEntry = it },
                     onNoPhoneFeedback = {
                         onFeedback("لا يوجد رقم واتساب مسجل لهذا المشارك — اضغط «تعديل» لإضافته")
+                    },
+                    onExportParticipantExcel = { entry ->
+                        val result = ExcelExporter.exportAndShareParticipantExcel(
+                            context = context,
+                            input = ParticipantExcelReportInput(
+                                entry = entry,
+                                totalParticipants = uiState.leaderboard.size,
+                                tasks = uiState.allTasks,
+                                submissions = uiState.allSubmissions
+                            )
+                        )
+                        result
+                            .onSuccess { msg -> onFeedback(msg) }
+                            .onFailure { err ->
+                                onFeedback("تعذّر تجهيز ملف Excel: ${err.localizedMessage ?: "حاول مرة أخرى"}")
+                            }
                     },
                     onApproveQuizRetryClick = { sub, week, req ->
                         retryApprovalTarget = RetryApprovalTarget(sub, week, req)
@@ -2127,6 +2146,7 @@ private fun AdminLeaderboardAndUsersTab(
     onEditUserClick: (LeaderboardEntry) -> Unit,
     onDeleteUserClick: (LeaderboardEntry) -> Unit,
     onNoPhoneFeedback: () -> Unit,
+    onExportParticipantExcel: (LeaderboardEntry) -> Unit,
     onApproveQuizRetryClick: (TaskSubmission, Int, String?) -> Unit
 ) {
     val context = LocalContext.current
@@ -2719,7 +2739,7 @@ private fun AdminLeaderboardAndUsersTab(
                                             }
                                         }
 
-                                        // All 4 Compact Action Buttons on ONE Row
+                                        // Compact Action Strip: Row 1 (WhatsApp, Bonus, Edit) + Row 2 (Delete + Export & Share Excel)
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -2761,7 +2781,7 @@ private fun AdminLeaderboardAndUsersTab(
                                             ) {
                                                 Icon(Icons.Filled.AddCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
                                                 Spacer(modifier = Modifier.width(3.dp))
-                                                Text("بونص", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                                                Text("بونص / خصم", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
                                             }
 
                                             OutlinedButton(
@@ -2775,22 +2795,54 @@ private fun AdminLeaderboardAndUsersTab(
                                             ) {
                                                 Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(13.dp))
                                                 Spacer(modifier = Modifier.width(3.dp))
-                                                Text("تعديل", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                                Text("تعديل / PIN", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                             }
+                                        }
 
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
                                             OutlinedButton(
                                                 onClick = { onDeleteUserClick(entry) },
                                                 border = BorderStroke(1.dp, deleteAccentColor.copy(alpha = 0.7f)),
                                                 shape = RoundedCornerShape(8.dp),
-                                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                                                 modifier = Modifier
                                                     .weight(0.85f)
                                                     .height(34.dp)
                                                     .testTag("admin_delete_user_${entry.user.id}")
                                             ) {
                                                 Icon(Icons.Filled.Delete, contentDescription = null, tint = deleteAccentColor, modifier = Modifier.size(13.dp))
-                                                Spacer(modifier = Modifier.width(2.dp))
+                                                Spacer(modifier = Modifier.width(3.dp))
                                                 Text("حذف", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = deleteAccentColor, maxLines = 1)
+                                            }
+
+                                            val excelAccent = if (isDark) Color(0xFF4ADE80) else ApprovedEmerald
+                                            OutlinedButton(
+                                                onClick = { onExportParticipantExcel(entry) },
+                                                colors = ButtonDefaults.outlinedButtonColors(
+                                                    containerColor = if (isDark) ApprovedEmerald.copy(alpha = 0.16f) else ApprovedEmeraldBg,
+                                                    contentColor = excelAccent
+                                                ),
+                                                border = BorderStroke(1.dp, excelAccent.copy(alpha = 0.55f)),
+                                                shape = RoundedCornerShape(8.dp),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                                modifier = Modifier
+                                                    .weight(1.75f)
+                                                    .height(34.dp)
+                                                    .testTag("admin_export_user_excel_${entry.user.id}")
+                                            ) {
+                                                Icon(Icons.Filled.Download, contentDescription = null, tint = excelAccent, modifier = Modifier.size(14.dp))
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(
+                                                    text = "تصدير Excel ومشاركة",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = excelAccent,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
                                         }
                                     }

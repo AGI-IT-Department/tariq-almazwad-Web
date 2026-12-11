@@ -26,6 +26,13 @@ data class AdminExcelReportInput(
     val excludeInactiveZeroPoints: Boolean = false
 )
 
+data class ParticipantExcelReportInput(
+    val entry: LeaderboardEntry,
+    val totalParticipants: Int,
+    val tasks: List<ChallengeTask>,
+    val submissions: List<TaskSubmission>
+)
+
 object ExcelExporter {
 
     private const val FULL_FAST_CHART_SHEET_NAME = "الرسم البياني اليومي"
@@ -37,6 +44,12 @@ object ExcelExporter {
         "مقارنة الأسابيع",
         "الالتزام بكل مهمة",
         FULL_FAST_CHART_SHEET_NAME
+    )
+
+    private val participantSheetNames = listOf(
+        "ملخص التقرير",
+        "تفاصيل كل المهام",
+        "سجل البونص والخصم"
     )
 
     private fun escapeXml(raw: String): String {
@@ -1584,19 +1597,22 @@ $subscribersPoints
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>
 </Relationships>"""
 
-    private fun buildContentTypesXml(sheetCount: Int): String {
+    private fun buildContentTypesXml(sheetCount: Int, includeChart: Boolean = true): String {
         val overrides = (1..sheetCount).joinToString("\n") { i ->
             """  <Override PartName="/xl/worksheets/sheet$i.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"""
         }
+        val chartOverrides = if (includeChart) {
+            """
+  <Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>
+  <Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>"""
+        } else ""
         return """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
 $overrides
-  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
-  <Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>
-  <Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>$chartOverrides
 </Types>"""
     }
 
@@ -1605,8 +1621,8 @@ $overrides
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
 </Relationships>"""
 
-    private fun buildWorkbookXml(): String {
-        val sheets = sheetNames.mapIndexed { i, name ->
+    private fun buildWorkbookXml(names: List<String> = sheetNames): String {
+        val sheets = names.mapIndexed { i, name ->
             """    <sheet name="${escapeXml(name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>"""
         }.joinToString("\n")
         return """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -1705,6 +1721,532 @@ $sheetRels
             } else {
                 "تم إنشاء تقرير التقييم المختصر للإدارة (6 صفحات + رسم بياني يومي) بنجاح ✅"
             }
+        }
+    }
+
+    private fun formatEpochDateAr(epochMs: Long): String {
+        if (epochMs <= 0L) return "-"
+        return runCatching {
+            SimpleDateFormat("dd/MM/yyyy", Locale.US).format(Date(epochMs))
+        }.getOrElse { "-" }
+    }
+
+    private fun formatEpochTimeAr(epochMs: Long): String {
+        if (epochMs <= 0L) return "-"
+        return runCatching {
+            val cal = Calendar.getInstance().apply { timeInMillis = epochMs }
+            val h24 = cal.get(Calendar.HOUR_OF_DAY)
+            val m = cal.get(Calendar.MINUTE)
+            val period = if (h24 >= 12) "م" else "ص"
+            val h12 = if (h24 % 12 == 0) 12 else h24 % 12
+            String.format(Locale.US, "%02d:%02d %s", h12, m, period)
+        }.getOrElse { "-" }
+    }
+
+    private fun formatPeriodKeyFriendly(periodKey: String): String {
+        val pk = periodKey.trim()
+        if (pk.isEmpty()) return "-"
+        if (pk.startsWith("WEEK_")) {
+            return "الأسبوع ${pk.removePrefix("WEEK_")}"
+        }
+        if (pk.startsWith("TRIAL_WEEK_")) {
+            return "تجريبي — أسبوع ${pk.removePrefix("TRIAL_WEEK_")}"
+        }
+        if (pk == "FAST_2026") return "مرة خلال الصوم"
+        if (pk.startsWith("TRIAL_ONCE")) return "تجريبي — مرة"
+        if (pk.startsWith("TRIAL_")) return "تجريبي (${pk.removePrefix("TRIAL_")})"
+        return pk
+    }
+
+    private fun extractBonusDeltaFromSub(sub: TaskSubmission): Int {
+        val adminNoteRegex = Regex("\\(([+-]?\\d+)\\s*نقطة\\)")
+        adminNoteRegex.find(sub.adminNote)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        val titleRegex = Regex("\\(([+-]?\\d+)\\)")
+        titleRegex.find(sub.taskTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        return sub.points
+    }
+
+    private fun sanitizeExportFileName(raw: String): String {
+        val cleaned = raw
+            .replace(Regex("[\\\\/:*?\"<>|]+"), " ")
+            .replace(Regex("\\s+"), "_")
+            .trim('_')
+        return if (cleaned.isEmpty()) "participant" else cleaned.take(48)
+    }
+
+    private fun frequencyLabelAr(freq: TaskFrequency): String = when (freq) {
+        TaskFrequency.DAILY -> "يومي"
+        TaskFrequency.WEEKLY -> "أسبوعي"
+        TaskFrequency.ONCE -> "مرة خلال الصوم"
+    }
+
+    private fun buildParticipantReportSheets(input: ParticipantExcelReportInput): List<String> {
+        val entry = input.entry
+        val user = entry.user
+        val today = FastDate.today()
+        val isTrialNow = FastCalendar.isTrialMode(today)
+        val currentDay = FastCalendar.currentFastDayIndex(today)
+        val currentWeek = FastCalendar.weekIndexForDate(today)
+        val sortedTasks = input.tasks.sortedBy { it.sortOrder }
+        val taskById = input.tasks.associateBy { it.id }
+        val taskOrderById = sortedTasks.mapIndexed { idx, t -> t.id to idx }.toMap()
+
+        fun isKiahkTasbehaTask(task: ChallengeTask): Boolean =
+            task.id == "task_kiahk_tasbeha" || task.title.contains("كيهك")
+
+        val allUserSubs = input.submissions.filter { it.userId == user.id }
+        val bonusSubs = allUserSubs
+            .filter { it.periodKey.startsWith("BONUS_") }
+            .sortedByDescending { it.submittedAt }
+        val taskSubs = allUserSubs
+            .filter { !it.periodKey.startsWith("BONUS_") }
+            .sortedWith(
+                compareBy<TaskSubmission> { taskOrderById[it.taskId] ?: 999 }
+                    .thenBy { it.taskTitle }
+                    .thenByDescending { it.submittedAt }
+            )
+
+        val approvedTaskSubs = taskSubs.filter { SubmissionStatus.fromKey(it.status) == SubmissionStatus.APPROVED }
+        val pendingTaskSubs = taskSubs.filter { SubmissionStatus.fromKey(it.status) == SubmissionStatus.PENDING }
+        val rejectedTaskSubs = taskSubs.filter { SubmissionStatus.fromKey(it.status) == SubmissionStatus.REJECTED }
+
+        // --- SHEET 1: Participant Overview + Per-Task Achievement Summary ---
+        val summaryRows = mutableListOf<String>()
+        var r = 1
+        summaryRows.add(
+            """<row r="$r" ht="28" customHeight="1">""" +
+                strCell("A$r", 10, "تقرير متابعة شخصي — تحدي طريق المزود (صوم الميلاد المجيد)") +
+                strCell("B$r", 10, sanitizeUserText(user.fullName)) +
+                (2..9).joinToString("") { idx -> strCell("${colLetter(idx)}$r", 10, "") } +
+                "</row>"
+        )
+        r += 1
+
+        val kpiPairs = listOf(
+            arrayOf(
+                "اسم المشارك",
+                sanitizeUserText(user.fullName),
+                "رقم الهاتف",
+                sanitizeUserText(user.phone.ifBlank { "غير مسجل" })
+            ),
+            arrayOf(
+                "المركز الحالي",
+                "#${entry.rank}${if (entry.isTied) " (مكرر)" else ""} من ${max(input.totalParticipants, 1)}",
+                "تاريخ الاشتراك",
+                formatEpochDateAr(user.createdAt)
+            ),
+            arrayOf(
+                "إجمالي النقاط المعتمدة",
+                "${entry.totalApprovedPoints} نقطة",
+                "نقاط قيد المراجعة",
+                "${entry.pendingPoints} نقطة"
+            ),
+            arrayOf(
+                "صافي البونص / الخصم",
+                "${if (user.bonusPoints >= 0) "+" else ""}${user.bonusPoints} نقطة",
+                "ملخص المهام",
+                "${approvedTaskSubs.size} معتمد • ${pendingTaskSubs.size} معلق • ${rejectedTaskSubs.size} مرفوض"
+            ),
+            arrayOf(
+                "تاريخ التقرير",
+                String.format(Locale.US, "%02d/%02d/%04d", today.day, today.month, today.year),
+                "حالة التحدي",
+                if (isTrialNow) "وضع تجريبي" else "اليوم $currentDay من ${FastCalendar.FAST_DAYS_COUNT} • الأسبوع $currentWeek"
+            )
+        )
+
+        kpiPairs.forEachIndexed { idx, rowVals ->
+            val isOdd = idx % 2 == 0
+            val labelStyle = if (isOdd) 2 else 4
+            val valStyle = if (idx == 2) 13 else if (isOdd) 14 else 15
+            summaryRows.add(
+                """<row r="$r" ht="22" customHeight="1">""" +
+                    strCell("A$r", labelStyle, rowVals[0]) +
+                    strCell("B$r", valStyle, rowVals[1]) +
+                    strCell("C$r", labelStyle, rowVals[2]) +
+                    strCell("D$r", valStyle, rowVals[3]) +
+                    "</row>"
+            )
+            r += 1
+        }
+
+        r += 1 // Spacer row
+        summaryRows.add(
+            """<row r="$r" ht="24" customHeight="1">""" +
+                strCell("A$r", 10, "ملخص الإنجاز بكل مهمة روحية حتى تاريخ التقرير") +
+                (1..9).joinToString("") { idx -> strCell("${colLetter(idx)}$r", 10, "") } +
+                "</row>"
+        )
+        r += 1
+
+        val taskHeaders = listOf(
+            "اسم المهمة الروحية",
+            "التكرار",
+            "نقاط المرة",
+            "المعتمد",
+            "المعلق",
+            "المرفوض",
+            "المفترض حتى اليوم",
+            "المتبقي",
+            "نسبة الإنجاز %",
+            "مجموع نقاط المهمة"
+        )
+        summaryRows.add(
+            """<row r="$r" ht="26" customHeight="1">${
+                taskHeaders.mapIndexed { i, h -> strCell("${colLetter(i)}$r", 1, h) }.joinToString("")
+            }</row>"""
+        )
+        r += 1
+
+        val dataBarStartRow = r
+        var totalApprovedCount = 0
+        var totalPendingCount = 0
+        var totalRejectedCount = 0
+        var totalExpectedCount = 0
+        var totalTaskPointsSum = 0
+
+        val tasksForSummary = sortedTasks.filter { t ->
+            t.isActive || taskSubs.any { it.taskId == t.id }
+        }
+
+        tasksForSummary.forEachIndexed { idx, task ->
+            val subsForTask = taskSubs.filter { it.taskId == task.id }
+            val appSubs = subsForTask.filter { SubmissionStatus.fromKey(it.status) == SubmissionStatus.APPROVED }
+            val penSubs = subsForTask.filter { SubmissionStatus.fromKey(it.status) == SubmissionStatus.PENDING }
+            val rejSubs = subsForTask.filter { SubmissionStatus.fromKey(it.status) == SubmissionStatus.REJECTED }
+            val earnedPts = appSubs.sumOf { it.points }
+
+            val freq = TaskFrequency.fromKey(task.frequency)
+            val expected = when (freq) {
+                TaskFrequency.DAILY -> {
+                    if (isTrialNow) {
+                        1
+                    } else {
+                        var activeDays = 0
+                        for (dayOffset in 0 until currentDay) {
+                            val d = FastCalendar.START_DATE.plusDays(dayOffset)
+                            if (!FastCalendar.isTaskLiturgicallySuspended(task, d)) {
+                                activeDays += 1
+                            }
+                        }
+                        max(activeDays, 1)
+                    }
+                }
+                TaskFrequency.WEEKLY -> {
+                    if (isKiahkTasbehaTask(task)) {
+                        if (isTrialNow) 0 else min(4, max(0, currentWeek - 1))
+                    } else {
+                        currentWeek
+                    }
+                }
+                TaskFrequency.ONCE -> 1
+            }
+
+            val remaining = max(0, expected - appSubs.size)
+            val pct = if (expected > 0) ((appSubs.size * 100.0) / expected).roundToInt().coerceIn(0, 100) else 0
+
+            totalApprovedCount += appSubs.size
+            totalPendingCount += penSubs.size
+            totalRejectedCount += rejSubs.size
+            totalExpectedCount += expected
+            totalTaskPointsSum += earnedPts
+
+            val isOdd = idx % 2 == 0
+            val textRight = if (isOdd) 14 else 15
+            val textCenter = if (isOdd) 2 else 4
+            val numStyle = if (isOdd) 3 else 5
+            val pctStyle = if (isOdd) 11 else 12
+            val freqLabel = if (isKiahkTasbehaTask(task)) "أسبوعي (أ2–أ5)" else frequencyLabelAr(freq)
+            val remStyle = when {
+                remaining == 0 -> 6
+                remaining <= 2 -> 8
+                else -> 9
+            }
+
+            summaryRows.add(
+                """<row r="$r" ht="22" customHeight="1">""" +
+                    strCell("A$r", textRight, sanitizeUserText(task.title)) +
+                    strCell("B$r", textCenter, freqLabel) +
+                    numCell("C$r", numStyle, task.points) +
+                    numCell("D$r", if (appSubs.isNotEmpty()) 6 else numStyle, appSubs.size) +
+                    numCell("E$r", if (penSubs.isNotEmpty()) 8 else numStyle, penSubs.size) +
+                    numCell("F$r", if (rejSubs.isNotEmpty()) 9 else numStyle, rejSubs.size) +
+                    numCell("G$r", numStyle, expected) +
+                    numCell("H$r", remStyle, remaining) +
+                    pctCell("I$r", pctStyle, pct) +
+                    numCell("J$r", numStyle, earnedPts) +
+                    "</row>"
+            )
+            r += 1
+        }
+
+        val dataBarEndRow = r - 1
+        val overallPct = if (totalExpectedCount > 0) {
+            ((totalApprovedCount * 100.0) / totalExpectedCount).roundToInt().coerceIn(0, 100)
+        } else 0
+        summaryRows.add(
+            """<row r="$r" ht="25" customHeight="1">""" +
+                strCell("A$r", 13, "الإجمالي الكلي للمهام") +
+                strCell("B$r", 13, "${tasksForSummary.size} مهام") +
+                strCell("C$r", 13, "-") +
+                numCell("D$r", 13, totalApprovedCount) +
+                numCell("E$r", 13, totalPendingCount) +
+                numCell("F$r", 13, totalRejectedCount) +
+                numCell("G$r", 13, totalExpectedCount) +
+                numCell("H$r", 13, max(0, totalExpectedCount - totalApprovedCount)) +
+                pctCell("I$r", 11, overallPct) +
+                numCell("J$r", 13, totalTaskPointsSum) +
+                "</row>"
+        )
+
+        val sheet1Xml = wrapWorksheetXml(
+            rowsXml = summaryRows,
+            colWidths = listOf(34, 18, 13, 12, 12, 12, 17, 12, 15, 18),
+            totalRows = r,
+            tabSelected = true,
+            freezeTopRow = false,
+            enableAutoFilter = false,
+            dataBar = if (dataBarEndRow >= dataBarStartRow) {
+                DataBarSpec(
+                    colLetter = "I",
+                    startRow = dataBarStartRow,
+                    endRow = dataBarEndRow,
+                    guid = "9F8B7C6D-5E4F-4A3B-8C2D-1E0F9A8B7C6D",
+                    colorArgb = "FF13313D"
+                )
+            } else null
+        )
+
+        // --- SHEET 2: Detailed Log of EVERY Task Submission ---
+        val detailRows = mutableListOf<String>()
+        val detailHeaders = listOf(
+            "#",
+            "المهمة الروحية",
+            "التكرار",
+            "التاريخ",
+            "الوقت",
+            "الفترة / الأسبوع",
+            "الحالة",
+            "النقاط",
+            "تفاصيل وملاحظة المشارك",
+            "ملاحظة الخادم"
+        )
+        detailRows.add(
+            """<row r="1" ht="26" customHeight="1">${
+                detailHeaders.mapIndexed { i, h -> strCell("${colLetter(i)}1", 1, h) }.joinToString("")
+            }</row>"""
+        )
+
+        if (taskSubs.isEmpty()) {
+            detailRows.add(
+                """<row r="2" ht="24" customHeight="1">""" +
+                    strCell("A2", 7, "-") +
+                    strCell("B2", 7, "لا توجد مهام مسجلة حتى الآن") +
+                    strCell("C2", 7, "-") +
+                    strCell("D2", 7, "-") +
+                    strCell("E2", 7, "-") +
+                    strCell("F2", 7, "-") +
+                    strCell("G2", 7, "-") +
+                    numCell("H2", 7, 0) +
+                    strCell("I2", 7, "-") +
+                    strCell("J2", 7, "-") +
+                    "</row>"
+            )
+        } else {
+            taskSubs.forEachIndexed { idx, sub ->
+                val rowNum = idx + 2
+                val isOdd = idx % 2 == 0
+                val textCenter = if (isOdd) 2 else 4
+                val textRight = if (isOdd) 14 else 15
+                val numStyle = if (isOdd) 3 else 5
+                val freq = inferFrequency(sub, taskById)
+                val status = SubmissionStatus.fromKey(sub.status)
+                val statusLabel = when (status) {
+                    SubmissionStatus.APPROVED -> "معتمد ✅"
+                    SubmissionStatus.REJECTED -> "مرفوض ❌"
+                    SubmissionStatus.PENDING -> "قيد المراجعة ⏳"
+                }
+                val statusStyle = when (status) {
+                    SubmissionStatus.APPROVED -> 6
+                    SubmissionStatus.REJECTED -> 9
+                    SubmissionStatus.PENDING -> 8
+                }
+                val liveTitle = taskById[sub.taskId]?.title ?: sub.taskTitle
+
+                detailRows.add(
+                    """<row r="$rowNum" ht="22" customHeight="1">""" +
+                        numCell("A$rowNum", numStyle, idx + 1) +
+                        strCell("B$rowNum", textRight, sanitizeUserText(liveTitle)) +
+                        strCell("C$rowNum", textCenter, frequencyLabelAr(freq)) +
+                        strCell("D$rowNum", textCenter, formatEpochDateAr(sub.submittedAt)) +
+                        strCell("E$rowNum", textCenter, formatEpochTimeAr(sub.submittedAt)) +
+                        strCell("F$rowNum", textCenter, formatPeriodKeyFriendly(sub.periodKey)) +
+                        strCell("G$rowNum", statusStyle, statusLabel) +
+                        numCell("H$rowNum", numStyle, sub.points) +
+                        strCell("I$rowNum", textRight, sanitizeUserText(sub.note)) +
+                        strCell("J$rowNum", textRight, sanitizeUserText(sub.adminNote)) +
+                        "</row>"
+                )
+            }
+        }
+
+        val sheet2Xml = wrapWorksheetXml(
+            rowsXml = detailRows,
+            colWidths = listOf(6, 32, 13, 14, 12, 16, 15, 11, 42, 30),
+            totalRows = max(taskSubs.size + 1, 2),
+            tabSelected = false,
+            freezeTopRow = true,
+            enableAutoFilter = true
+        )
+
+        // --- SHEET 3: Bonus & Deduction Audit Log ---
+        val bonusRows = mutableListOf<String>()
+        val bonusHeaders = listOf("#", "التاريخ", "الوقت", "التعديل (نقطة)", "السبب / التفاصيل")
+        bonusRows.add(
+            """<row r="1" ht="26" customHeight="1">${
+                bonusHeaders.mapIndexed { i, h -> strCell("${colLetter(i)}1", 1, h) }.joinToString("")
+            }</row>"""
+        )
+
+        var bonusRowNum = 2
+        var loggedBonusSum = 0
+
+        if (bonusSubs.isEmpty() && user.bonusPoints == 0) {
+            bonusRows.add(
+                """<row r="2" ht="24" customHeight="1">""" +
+                    strCell("A2", 7, "-") +
+                    strCell("B2", 7, "-") +
+                    strCell("C2", 7, "-") +
+                    numCell("D2", 7, 0) +
+                    strCell("E2", 7, "لا توجد حركات بونص أو خصم مسجلة") +
+                    "</row>"
+            )
+            bonusRowNum = 3
+        } else {
+            bonusSubs.forEachIndexed { idx, bSub ->
+                val delta = extractBonusDeltaFromSub(bSub)
+                loggedBonusSum += delta
+                val isOdd = idx % 2 == 0
+                val textCenter = if (isOdd) 2 else 4
+                val textRight = if (isOdd) 14 else 15
+                val numStyle = if (isOdd) 3 else 5
+                val deltaStyle = if (delta >= 0) 6 else 9
+                val reason = sanitizeUserText(
+                    bSub.note.ifBlank { bSub.adminNote.ifBlank { bSub.taskTitle } }
+                )
+
+                bonusRows.add(
+                    """<row r="$bonusRowNum" ht="22" customHeight="1">""" +
+                        numCell("A$bonusRowNum", numStyle, idx + 1) +
+                        strCell("B$bonusRowNum", textCenter, formatEpochDateAr(bSub.submittedAt)) +
+                        strCell("C$bonusRowNum", textCenter, formatEpochTimeAr(bSub.submittedAt)) +
+                        numCell("D$bonusRowNum", deltaStyle, delta) +
+                        strCell("E$bonusRowNum", textRight, reason) +
+                        "</row>"
+                )
+                bonusRowNum += 1
+            }
+
+            val unlogged = user.bonusPoints - loggedBonusSum
+            if (unlogged != 0) {
+                bonusRows.add(
+                    """<row r="$bonusRowNum" ht="22" customHeight="1">""" +
+                        strCell("A$bonusRowNum", 2, "-") +
+                        strCell("B$bonusRowNum", 2, "-") +
+                        strCell("C$bonusRowNum", 2, "-") +
+                        numCell("D$bonusRowNum", if (unlogged >= 0) 6 else 9, unlogged) +
+                        strCell("E$bonusRowNum", 14, "رصيد بونص/خصم سابق قبل التحديث") +
+                        "</row>"
+                )
+                bonusRowNum += 1
+            }
+
+            bonusRows.add(
+                """<row r="$bonusRowNum" ht="24" customHeight="1">""" +
+                    strCell("A$bonusRowNum", 13, "") +
+                    strCell("B$bonusRowNum", 13, "صافي البونص") +
+                    strCell("C$bonusRowNum", 13, "") +
+                    numCell("D$bonusRowNum", 13, user.bonusPoints) +
+                    strCell("E$bonusRowNum", 13, "الإجمالي المضاف على رصيد النقاط المعتمدة") +
+                    "</row>"
+            )
+            bonusRowNum += 1
+        }
+
+        val sheet3Xml = wrapWorksheetXml(
+            rowsXml = bonusRows,
+            colWidths = listOf(6, 15, 13, 16, 46),
+            totalRows = max(bonusRowNum - 1, 2),
+            tabSelected = false,
+            freezeTopRow = true,
+            enableAutoFilter = true
+        )
+
+        return listOf(sheet1Xml, sheet2Xml, sheet3Xml)
+    }
+
+    fun buildParticipantXlsxBytes(input: ParticipantExcelReportInput): ByteArray {
+        val sheetXmls = buildParticipantReportSheets(input)
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use { zos ->
+            val files = buildList {
+                add("[Content_Types].xml" to buildContentTypesXml(sheetXmls.size, includeChart = false))
+                add("_rels/.rels" to ROOT_RELS_XML)
+                add("xl/workbook.xml" to buildWorkbookXml(participantSheetNames))
+                add("xl/_rels/workbook.xml.rels" to buildWorkbookRelsXml(sheetXmls.size))
+                add("xl/styles.xml" to buildStylesXml())
+                sheetXmls.forEachIndexed { idx, xml ->
+                    add("xl/worksheets/sheet${idx + 1}.xml" to xml)
+                }
+            }
+            for ((path, content) in files) {
+                zos.putNextEntry(ZipEntry(path))
+                zos.write(content.toByteArray(StandardCharsets.UTF_8))
+                zos.closeEntry()
+            }
+        }
+        return baos.toByteArray()
+    }
+
+    fun exportAndShareParticipantExcel(
+        context: Context,
+        input: ParticipantExcelReportInput
+    ): Result<String> {
+        return runCatching {
+            val bytes = buildParticipantXlsxBytes(input)
+            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val todayIso = FastDate.today().toIsoString()
+            val safeName = sanitizeExportFileName(input.entry.user.fullName)
+            val fileName = "تقرير_${safeName}_$todayIso.xlsx"
+            val file = File(exportDir, fileName)
+            file.writeBytes(bytes)
+
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            val shareMessage =
+                "سلام ونعمة يا ${input.entry.user.fullName} ✨\n" +
+                    "مرفق تقرير مهامك الكامل في تحدي طريق المزود " +
+                    "(مركزك #${input.entry.rank}${if (input.entry.isTied) " مكرر" else ""} برصيد ${input.entry.totalApprovedPoints} نقطة)."
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "تقرير مهام ${input.entry.user.fullName} — تحدي طريق المزود")
+                putExtra(Intent.EXTRA_TEXT, shareMessage)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(
+                Intent.createChooser(
+                    intent,
+                    "مشاركة تقرير ${input.entry.user.fullName} (Excel — 3 صفحات)"
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+            "تم تجهيز ملف Excel الكامل لـ «${input.entry.user.fullName}» (3 صفحات بكل المهام والتفاصيل) للمشاركة ✅"
         }
     }
 

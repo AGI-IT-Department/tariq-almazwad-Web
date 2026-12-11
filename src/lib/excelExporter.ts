@@ -31,6 +31,13 @@ export interface AdminExcelReportInput {
   excludeInactiveZeroPoints?: boolean;
 }
 
+export interface ParticipantExcelReportInput {
+  entry: LeaderboardEntry;
+  totalParticipants: number;
+  tasks: ChallengeTask[];
+  submissions: TaskSubmission[];
+}
+
 interface ZipEntry {
   name: string;
   data: Uint8Array;
@@ -1827,19 +1834,22 @@ const SHEET_NAMES = [
   FULL_FAST_CHART_SHEET_NAME,
 ];
 
-function buildContentTypesXml(sheetCount: number): string {
+function buildContentTypesXml(sheetCount: number, includeChart = true): string {
   const sheetOverrides = Array.from({ length: sheetCount }, (_, i) =>
     `  <Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
   ).join('\n');
+  const chartOverrides = includeChart
+    ? `
+  <Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>
+  <Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`
+    : '';
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
 ${sheetOverrides}
-  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
-  <Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>
-  <Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${chartOverrides}
 </Types>`;
 }
 
@@ -1874,6 +1884,442 @@ ${sheetRels}
 </Relationships>`;
 }
 
+const PARTICIPANT_SHEET_NAMES = ['ملخص التقرير', 'تفاصيل كل المهام', 'سجل البونص والخصم'];
+
+function formatEpochDateAr(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '-';
+  const dt = new Date(ms);
+  const dd = String(dt.getDate()).padStart(2, '0');
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const yyyy = dt.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+function formatEpochTimeAr(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '-';
+  const dt = new Date(ms);
+  const h = dt.getHours();
+  const m = String(dt.getMinutes()).padStart(2, '0');
+  const period = h >= 12 ? 'م' : 'ص';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${String(h12).padStart(2, '0')}:${m} ${period}`;
+}
+
+function formatPeriodKeyFriendly(periodKey: string): string {
+  const pk = (periodKey || '').trim();
+  if (!pk) return '-';
+  const weekMatch = /^(?:TRIAL_)?WEEK_(\d+)$/i.exec(pk);
+  if (weekMatch) return `الأسبوع ${weekMatch[1]}`;
+  if (/^(?:FAST_2026|TRIAL_ONCE)$/i.test(pk)) return 'مرة خلال الصوم';
+  const cleanIso = pk.replace(/^TRIAL_/i, '');
+  const parsed = parseIsoDate(cleanIso);
+  if (parsed) return formatFastDateDisplay(parsed);
+  return pk;
+}
+
+function extractBonusDeltaFromSub(sub: TaskSubmission): number {
+  const noteMatch = /\(([+-]?\d+)\s*نقطة\)/.exec(sub.adminNote || '');
+  if (noteMatch) return Number(noteMatch[1]);
+  const titleMatch = /\(([+-]?\d+)\)/.exec(sub.taskTitle || '');
+  if (titleMatch) return Number(titleMatch[1]);
+  return sub.points;
+}
+
+function sanitizeExportFileName(raw: string): string {
+  const cleaned = (raw || 'participant')
+    .trim()
+    .replace(/[/\\:*?"<>|]+/g, '')
+    .replace(/\s+/g, '_')
+    .slice(0, 40);
+  return cleaned || 'participant';
+}
+
+function buildParticipantReportSheets(input: ParticipantExcelReportInput): string[] {
+  const { entry, totalParticipants, tasks, submissions } = input;
+  const user = entry.user;
+  const today = todayFastDate();
+  const isTrialNow = FastCalendar.isTrialMode(today);
+  const currentDay = isTrialNow ? 1 : Math.max(1, FastCalendar.currentFastDayIndex(today));
+  const currentWeek = isTrialNow
+    ? 1
+    : Math.min(5, Math.max(1, Math.floor((currentDay - 1) / 7) + 1));
+
+  const sortedTasks = [...tasks].sort((a, b) => a.sortOrder - b.sortOrder);
+  const taskById = new Map<string, ChallengeTask>();
+  const taskOrderById = new Map<string, number>();
+  sortedTasks.forEach((t) => {
+    taskById.set(t.id, t);
+    taskOrderById.set(t.id, t.sortOrder);
+  });
+
+  const isKiahkTasbehaTask = (task: ChallengeTask): boolean =>
+    task.id === 'task_kiahk_tasbeha' || task.title.includes('كيهك');
+
+  const allUserSubs = submissions.filter((s) => s.userId === user.id);
+  const scopedUserSubs = isTrialNow
+    ? allUserSubs
+    : allUserSubs.filter((s) => FastCalendar.isOfficialSubmission(s));
+
+  const bonusSubs = allUserSubs
+    .filter((s) => (s.periodKey || '').startsWith('BONUS_') && s.status !== 'rejected')
+    .sort((a, b) => b.submittedAt - a.submittedAt);
+
+  const taskSubs = scopedUserSubs
+    .filter((s) => !(s.periodKey || '').startsWith('BONUS_'))
+    .sort((a, b) => {
+      const orderA = taskOrderById.get(a.taskId) ?? Number.MAX_SAFE_INTEGER;
+      const orderB = taskOrderById.get(b.taskId) ?? Number.MAX_SAFE_INTEGER;
+      if (orderA !== orderB) return orderA - orderB;
+      const titleCmp = a.taskTitle.localeCompare(b.taskTitle, 'ar');
+      if (titleCmp !== 0) return titleCmp;
+      return b.submittedAt - a.submittedAt;
+    });
+
+  const approvedTaskSubs = taskSubs.filter((s) => s.status === 'approved');
+  const pendingTaskSubs = taskSubs.filter((s) => s.status === 'pending');
+  const rejectedTaskSubs = taskSubs.filter((s) => s.status === 'rejected');
+
+  // --- SHEET 1: Participant Overview + Per-Task Achievement Summary ---
+  const summaryRows: string[] = [];
+  let r = 1;
+  summaryRows.push(
+    `<row r="${r}" ht="28" customHeight="1">${strCell(`A${r}`, 10, `تقرير متابعة شخصي — تحدي طريق المزود (صوم الميلاد المجيد)`)}${strCell(`B${r}`, 10, sanitizeUserText(user.fullName))}${strCell(`C${r}`, 10, '')}${strCell(`D${r}`, 10, '')}${strCell(`E${r}`, 10, '')}${strCell(`F${r}`, 10, '')}${strCell(`G${r}`, 10, '')}${strCell(`H${r}`, 10, '')}${strCell(`I${r}`, 10, '')}${strCell(`J${r}`, 10, '')}</row>`
+  );
+  r += 1;
+
+  const kpiPairs: Array<[string, string, string, string]> = [
+    [
+      'اسم المشارك',
+      sanitizeUserText(user.fullName),
+      'رقم الهاتف',
+      sanitizeUserText(user.phone || 'غير مسجل'),
+    ],
+    [
+      'المركز الحالي',
+      `#${entry.rank}${entry.isTied ? ' (مكرر)' : ''} من ${Math.max(totalParticipants, 1)}`,
+      'تاريخ الاشتراك',
+      formatEpochDateAr(user.createdAt),
+    ],
+    [
+      'إجمالي النقاط المعتمدة',
+      `${entry.totalApprovedPoints} نقطة`,
+      'نقاط قيد المراجعة',
+      `${entry.pendingPoints} نقطة`,
+    ],
+    [
+      'صافي البونص / الخصم',
+      `${user.bonusPoints >= 0 ? '+' : ''}${user.bonusPoints} نقطة`,
+      'ملخص المهام',
+      `${approvedTaskSubs.length} معتمد • ${pendingTaskSubs.length} معلق • ${rejectedTaskSubs.length} مرفوض`,
+    ],
+    [
+      'تاريخ التقرير',
+      formatFastDateDisplay(today),
+      'حالة التحدي',
+      isTrialNow
+        ? 'وضع تجريبي'
+        : `اليوم ${currentDay} من ${FastCalendar.FAST_DAYS_COUNT} • الأسبوع ${currentWeek}`,
+    ],
+  ];
+
+  kpiPairs.forEach(([k1, v1, k2, v2], idx) => {
+    const isOdd = idx % 2 === 0;
+    const labelStyle = isOdd ? 2 : 4;
+    const valStyle = idx === 2 ? 13 : isOdd ? 14 : 15;
+    summaryRows.push(
+      `<row r="${r}" ht="22" customHeight="1">${strCell(`A${r}`, labelStyle, k1)}${strCell(`B${r}`, valStyle, v1)}${strCell(`C${r}`, labelStyle, k2)}${strCell(`D${r}`, valStyle, v2)}</row>`
+    );
+    r += 1;
+  });
+
+  r += 1; // Spacer row
+  summaryRows.push(
+    `<row r="${r}" ht="24" customHeight="1">${strCell(`A${r}`, 10, 'ملخص الإنجاز بكل مهمة روحية حتى تاريخ التقرير')}${strCell(`B${r}`, 10, '')}${strCell(`C${r}`, 10, '')}${strCell(`D${r}`, 10, '')}${strCell(`E${r}`, 10, '')}${strCell(`F${r}`, 10, '')}${strCell(`G${r}`, 10, '')}${strCell(`H${r}`, 10, '')}${strCell(`I${r}`, 10, '')}${strCell(`J${r}`, 10, '')}</row>`
+  );
+  r += 1;
+
+  const taskHeaders = [
+    'اسم المهمة الروحية',
+    'التكرار',
+    'نقاط المرة',
+    'المعتمد',
+    'المعلق',
+    'المرفوض',
+    'المفترض حتى اليوم',
+    'المتبقي',
+    'نسبة الإنجاز %',
+    'مجموع نقاط المهمة',
+  ];
+  summaryRows.push(
+    `<row r="${r}" ht="26" customHeight="1">${taskHeaders
+      .map((h, i) => strCell(`${colLetter(i)}${r}`, 1, h))
+      .join('')}</row>`
+  );
+  r += 1;
+
+  const dataBarStartRow = r;
+  let totalApprovedCount = 0;
+  let totalPendingCount = 0;
+  let totalRejectedCount = 0;
+  let totalExpectedCount = 0;
+  let totalTaskPointsSum = 0;
+
+  const tasksForSummary = sortedTasks.filter(
+    (t) => t.isActive || taskSubs.some((s) => s.taskId === t.id)
+  );
+
+  tasksForSummary.forEach((task, idx) => {
+    const subsForTask = taskSubs.filter((s) => s.taskId === task.id);
+    const appSubs = subsForTask.filter((s) => s.status === 'approved');
+    const penSubs = subsForTask.filter((s) => s.status === 'pending');
+    const rejSubs = subsForTask.filter((s) => s.status === 'rejected');
+    const earnedPts = appSubs.reduce((sum, s) => sum + s.points, 0);
+
+    let expected = 1;
+    if (task.frequency === 'daily') {
+      if (isTrialNow) {
+        expected = 1;
+      } else {
+        let activeDays = 0;
+        for (let dayOffset = 0; dayOffset < currentDay; dayOffset += 1) {
+          const d = addDaysToFastDate(FastCalendar.START_DATE, dayOffset);
+          if (!FastCalendar.isTaskLiturgicallySuspended(task, d)) {
+            activeDays += 1;
+          }
+        }
+        expected = Math.max(activeDays, 1);
+      }
+    } else if (task.frequency === 'weekly') {
+      expected = isKiahkTasbehaTask(task)
+        ? isTrialNow
+          ? 0
+          : Math.min(4, Math.max(0, currentWeek - 1))
+        : currentWeek;
+    } else {
+      expected = 1;
+    }
+
+    const remaining = Math.max(0, expected - appSubs.length);
+    const pct = expected > 0 ? Math.min(100, Math.round((appSubs.length / expected) * 100)) : 0;
+
+    totalApprovedCount += appSubs.length;
+    totalPendingCount += penSubs.length;
+    totalRejectedCount += rejSubs.length;
+    totalExpectedCount += expected;
+    totalTaskPointsSum += earnedPts;
+
+    const isOdd = idx % 2 === 0;
+    const textRight = isOdd ? 14 : 15;
+    const textCenter = isOdd ? 2 : 4;
+    const numStyle = isOdd ? 3 : 5;
+    const pctStyle = isOdd ? 11 : 12;
+    const freqLabel = isKiahkTasbehaTask(task)
+      ? 'أسبوعي (أ2–أ5)'
+      : FREQUENCY_LABELS[task.frequency] ?? 'يومي';
+    const remStyle = remaining === 0 ? 6 : remaining <= 2 ? 8 : 9;
+
+    summaryRows.push(
+      `<row r="${r}" ht="22" customHeight="1">` +
+        strCell(`A${r}`, textRight, sanitizeUserText(task.title)) +
+        strCell(`B${r}`, textCenter, freqLabel) +
+        numCell(`C${r}`, numStyle, task.points) +
+        numCell(`D${r}`, appSubs.length > 0 ? 6 : numStyle, appSubs.length) +
+        numCell(`E${r}`, penSubs.length > 0 ? 8 : numStyle, penSubs.length) +
+        numCell(`F${r}`, rejSubs.length > 0 ? 9 : numStyle, rejSubs.length) +
+        numCell(`G${r}`, numStyle, expected) +
+        numCell(`H${r}`, remStyle, remaining) +
+        pctCell(`I${r}`, pctStyle, pct) +
+        numCell(`J${r}`, numStyle, earnedPts) +
+        `</row>`
+    );
+    r += 1;
+  });
+
+  const dataBarEndRow = r - 1;
+  const overallPct =
+    totalExpectedCount > 0
+      ? Math.min(100, Math.round((totalApprovedCount / totalExpectedCount) * 100))
+      : 0;
+  summaryRows.push(
+    `<row r="${r}" ht="25" customHeight="1">` +
+      strCell(`A${r}`, 13, 'الإجمالي الكلي للمهام') +
+      strCell(`B${r}`, 13, `${tasksForSummary.length} مهام`) +
+      strCell(`C${r}`, 13, '-') +
+      numCell(`D${r}`, 13, totalApprovedCount) +
+      numCell(`E${r}`, 13, totalPendingCount) +
+      numCell(`F${r}`, 13, totalRejectedCount) +
+      numCell(`G${r}`, 13, totalExpectedCount) +
+      numCell(`H${r}`, 13, Math.max(0, totalExpectedCount - totalApprovedCount)) +
+      pctCell(`I${r}`, 11, overallPct) +
+      numCell(`J${r}`, 13, totalTaskPointsSum) +
+      `</row>`
+  );
+
+  const sheet1Xml = wrapWorksheetXml({
+    rowsXml: summaryRows,
+    colWidths: [34, 18, 13, 12, 12, 12, 17, 12, 15, 18],
+    totalRows: r,
+    tabSelected: true,
+    freezeTopRow: false,
+    enableAutoFilter: false,
+    dataBar:
+      dataBarEndRow >= dataBarStartRow
+        ? {
+            colLetter: 'I',
+            startRow: dataBarStartRow,
+            endRow: dataBarEndRow,
+            guid: '9F8B7C6D-5E4F-4A3B-8C2D-1E0F9A8B7C6D',
+            colorArgb: 'FF13313D',
+          }
+        : null,
+  });
+
+  // --- SHEET 2: Detailed Log of EVERY Task Submission ---
+  const detailRows: string[] = [];
+  const detailHeaders = [
+    '#',
+    'المهمة الروحية',
+    'التكرار',
+    'التاريخ',
+    'الوقت',
+    'الفترة / الأسبوع',
+    'الحالة',
+    'النقاط',
+    'تفاصيل وملاحظة المشارك',
+    'ملاحظة الخادم',
+  ];
+  detailRows.push(
+    `<row r="1" ht="26" customHeight="1">${detailHeaders
+      .map((h, i) => strCell(`${colLetter(i)}1`, 1, h))
+      .join('')}</row>`
+  );
+
+  if (taskSubs.length === 0) {
+    detailRows.push(
+      `<row r="2" ht="24" customHeight="1">${strCell('A2', 7, '-')}${strCell('B2', 7, 'لا توجد مهام مسجلة حتى الآن')}${strCell('C2', 7, '-')}${strCell('D2', 7, '-')}${strCell('E2', 7, '-')}${strCell('F2', 7, '-')}${strCell('G2', 7, '-')}${numCell('H2', 7, 0)}${strCell('I2', 7, '-')}${strCell('J2', 7, '-')}</row>`
+    );
+  } else {
+    taskSubs.forEach((sub, idx) => {
+      const rowNum = idx + 2;
+      const isOdd = idx % 2 === 0;
+      const textCenter = isOdd ? 2 : 4;
+      const textRight = isOdd ? 14 : 15;
+      const numStyle = isOdd ? 3 : 5;
+      const freq = inferFrequency(sub, taskById);
+      const statusLabel =
+        sub.status === 'approved'
+          ? 'معتمد ✅'
+          : sub.status === 'rejected'
+            ? 'مرفوض ❌'
+            : 'قيد المراجعة ⏳';
+      const statusStyle =
+        sub.status === 'approved' ? 6 : sub.status === 'rejected' ? 9 : 8;
+      const liveTitle = taskById.get(sub.taskId)?.title || sub.taskTitle;
+
+      detailRows.push(
+        `<row r="${rowNum}" ht="22" customHeight="1">` +
+          numCell(`A${rowNum}`, numStyle, idx + 1) +
+          strCell(`B${rowNum}`, textRight, sanitizeUserText(liveTitle)) +
+          strCell(`C${rowNum}`, textCenter, FREQUENCY_LABELS[freq] ?? 'يومي') +
+          strCell(`D${rowNum}`, textCenter, formatEpochDateAr(sub.submittedAt)) +
+          strCell(`E${rowNum}`, textCenter, formatEpochTimeAr(sub.submittedAt)) +
+          strCell(`F${rowNum}`, textCenter, formatPeriodKeyFriendly(sub.periodKey)) +
+          strCell(`G${rowNum}`, statusStyle, statusLabel) +
+          numCell(`H${rowNum}`, numStyle, sub.points) +
+          strCell(`I${rowNum}`, textRight, sanitizeUserText(sub.note)) +
+          strCell(`J${rowNum}`, textRight, sanitizeUserText(sub.adminNote)) +
+          `</row>`
+      );
+    });
+  }
+
+  const sheet2Xml = wrapWorksheetXml({
+    rowsXml: detailRows,
+    colWidths: [6, 32, 13, 14, 12, 16, 15, 11, 42, 30],
+    totalRows: Math.max(taskSubs.length + 1, 2),
+    tabSelected: false,
+    freezeTopRow: true,
+    enableAutoFilter: true,
+  });
+
+  // --- SHEET 3: Bonus & Deduction Audit Log ---
+  const bonusRows: string[] = [];
+  const bonusHeaders = ['#', 'التاريخ', 'الوقت', 'التعديل (نقطة)', 'السبب / التفاصيل'];
+  bonusRows.push(
+    `<row r="1" ht="26" customHeight="1">${bonusHeaders
+      .map((h, i) => strCell(`${colLetter(i)}1`, 1, h))
+      .join('')}</row>`
+  );
+
+  let bonusRowNum = 2;
+  let loggedBonusSum = 0;
+
+  if (bonusSubs.length === 0 && user.bonusPoints === 0) {
+    bonusRows.push(
+      `<row r="2" ht="24" customHeight="1">${strCell('A2', 7, '-')}${strCell('B2', 7, '-')}${strCell('C2', 7, '-')}${numCell('D2', 7, 0)}${strCell('E2', 7, 'لا توجد حركات بونص أو خصم مسجلة')}</row>`
+    );
+    bonusRowNum = 3;
+  } else {
+    bonusSubs.forEach((bSub, idx) => {
+      const delta = extractBonusDeltaFromSub(bSub);
+      loggedBonusSum += delta;
+      const isOdd = idx % 2 === 0;
+      const textCenter = isOdd ? 2 : 4;
+      const textRight = isOdd ? 14 : 15;
+      const numStyle = isOdd ? 3 : 5;
+      const deltaStyle = delta >= 0 ? 6 : 9;
+      const reason = sanitizeUserText(bSub.note || bSub.adminNote || bSub.taskTitle);
+
+      bonusRows.push(
+        `<row r="${bonusRowNum}" ht="22" customHeight="1">` +
+          numCell(`A${bonusRowNum}`, numStyle, idx + 1) +
+          strCell(`B${bonusRowNum}`, textCenter, formatEpochDateAr(bSub.submittedAt)) +
+          strCell(`C${bonusRowNum}`, textCenter, formatEpochTimeAr(bSub.submittedAt)) +
+          numCell(`D${bonusRowNum}`, deltaStyle, delta) +
+          strCell(`E${bonusRowNum}`, textRight, reason) +
+          `</row>`
+      );
+      bonusRowNum += 1;
+    });
+
+    const unlogged = user.bonusPoints - loggedBonusSum;
+    if (unlogged !== 0) {
+      bonusRows.push(
+        `<row r="${bonusRowNum}" ht="22" customHeight="1">` +
+          strCell(`A${bonusRowNum}`, 2, '-') +
+          strCell(`B${bonusRowNum}`, 2, '-') +
+          strCell(`C${bonusRowNum}`, 2, '-') +
+          numCell(`D${bonusRowNum}`, unlogged >= 0 ? 6 : 9, unlogged) +
+          strCell(`E${bonusRowNum}`, 14, 'رصيد بونص/خصم سابق قبل التحديث') +
+          `</row>`
+      );
+      bonusRowNum += 1;
+    }
+
+    bonusRows.push(
+      `<row r="${bonusRowNum}" ht="24" customHeight="1">` +
+        strCell(`A${bonusRowNum}`, 13, '') +
+        strCell(`B${bonusRowNum}`, 13, 'صافي البونص') +
+        strCell(`C${bonusRowNum}`, 13, '') +
+        numCell(`D${bonusRowNum}`, 13, user.bonusPoints) +
+        strCell(`E${bonusRowNum}`, 13, 'الإجمالي المضاف على رصيد النقاط المعتمدة') +
+        `</row>`
+    );
+    bonusRowNum += 1;
+  }
+
+  const sheet3Xml = wrapWorksheetXml({
+    rowsXml: bonusRows,
+    colWidths: [6, 15, 13, 16, 46],
+    totalRows: Math.max(bonusRowNum - 1, 2),
+    tabSelected: false,
+    freezeTopRow: true,
+    enableAutoFilter: true,
+  });
+
+  return [sheet1Xml, sheet2Xml, sheet3Xml];
+}
+
 export const ExcelExporter = {
   buildFullAdminXlsxBytes(input: AdminExcelReportInput): Uint8Array {
     const encoder = new TextEncoder();
@@ -1895,7 +2341,7 @@ export const ExcelExporter = {
     ];
 
     const entries: ZipEntry[] = [
-      { name: '[Content_Types].xml', data: encoder.encode(buildContentTypesXml(sheetXmls.length)) },
+      { name: '[Content_Types].xml', data: encoder.encode(buildContentTypesXml(sheetXmls.length, true)) },
       { name: '_rels/.rels', data: encoder.encode(ROOT_RELS_XML) },
       { name: 'xl/workbook.xml', data: encoder.encode(buildWorkbookXml(SHEET_NAMES)) },
       { name: 'xl/_rels/workbook.xml.rels', data: encoder.encode(buildWorkbookRelsXml(sheetXmls.length)) },
@@ -1911,6 +2357,70 @@ export const ExcelExporter = {
     ];
 
     return buildZipBytes(entries);
+  },
+
+  buildParticipantXlsxBytes(input: ParticipantExcelReportInput): Uint8Array {
+    const encoder = new TextEncoder();
+    const sheetXmls = buildParticipantReportSheets(input);
+    const entries: ZipEntry[] = [
+      { name: '[Content_Types].xml', data: encoder.encode(buildContentTypesXml(sheetXmls.length, false)) },
+      { name: '_rels/.rels', data: encoder.encode(ROOT_RELS_XML) },
+      { name: 'xl/workbook.xml', data: encoder.encode(buildWorkbookXml(PARTICIPANT_SHEET_NAMES)) },
+      { name: 'xl/_rels/workbook.xml.rels', data: encoder.encode(buildWorkbookRelsXml(sheetXmls.length)) },
+      { name: 'xl/styles.xml', data: encoder.encode(buildStylesXml()) },
+      ...sheetXmls.map((xml, idx) => ({
+        name: `xl/worksheets/sheet${idx + 1}.xml`,
+        data: encoder.encode(xml),
+      })),
+    ];
+    return buildZipBytes(entries);
+  },
+
+  async exportAndShareParticipantExcel(input: ParticipantExcelReportInput): Promise<string> {
+    const bytes = this.buildParticipantXlsxBytes(input);
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    const blob = new Blob([copy.buffer], { type: mimeType });
+    const todayIso = toIsoString(todayFastDate());
+    const safeName = sanitizeExportFileName(input.entry.user.fullName);
+    const fileName = `تقرير_${safeName}_${todayIso}.xlsx`;
+
+    // Prefer native file share sheet on mobile browsers so admin can send straight to the participant
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.share === 'function' &&
+      typeof File !== 'undefined'
+    ) {
+      try {
+        const file = new File([blob], fileName, { type: mimeType });
+        const canShareFiles =
+          typeof navigator.canShare === 'function' ? navigator.canShare({ files: [file] }) : false;
+        if (canShareFiles) {
+          await navigator.share({
+            files: [file],
+            title: `تقرير مهام ${input.entry.user.fullName} — تحدي طريق المزود`,
+            text: `سلام ونعمة يا ${input.entry.user.fullName} ✨\nمرفق تقرير مهامك الكامل في تحدي طريق المزود (مركزك #${input.entry.rank}${input.entry.isTied ? ' مكرر' : ''} برصيد ${input.entry.totalApprovedPoints} نقطة).`,
+          });
+          return `تم تجهيز ومشاركة ملف Excel لـ «${input.entry.user.fullName}» بنجاح ✅`;
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return '';
+        }
+        // Fall through to standard file download on unsupported/blocked share
+      }
+    }
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return `تم تنزيل ملف Excel الكامل لـ «${input.entry.user.fullName}» (3 صفحات بكل المهام والتفاصيل) ✅`;
   },
 
   downloadFullAdminExcel(input: AdminExcelReportInput): string {
