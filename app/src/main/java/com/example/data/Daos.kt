@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -28,6 +29,15 @@ interface YouthUserDao {
 
     @Query("DELETE FROM users WHERE id = :userId")
     suspend fun deleteById(userId: String)
+
+    @Query("DELETE FROM users")
+    suspend fun deleteAll()
+
+    @Transaction
+    suspend fun replaceAll(users: List<YouthUser>) {
+        deleteAll()
+        if (users.isNotEmpty()) upsertAll(users)
+    }
 }
 
 @Dao
@@ -80,6 +90,15 @@ interface TaskSubmissionDao {
 
     @Query("DELETE FROM submissions WHERE userId = :userId")
     suspend fun deleteByUserId(userId: String)
+
+    @Query("DELETE FROM submissions")
+    suspend fun deleteAll()
+
+    @Transaction
+    suspend fun replaceAll(submissions: List<TaskSubmission>) {
+        deleteAll()
+        if (submissions.isNotEmpty()) upsertAll(submissions)
+    }
 }
 
 @Dao

@@ -149,13 +149,60 @@ class SupabaseRestClient {
     }
   }
 
+  private async fetchAllPaginated(
+    action: string,
+    table: string,
+    order: string,
+    extraParams: Record<string, string> = {}
+  ): Promise<Array<Record<string, unknown>>> {
+    const pageSize = 1000;
+    const maxPages = 50; // up to 50,000 rows safety cap
+    const allRows: Array<Record<string, unknown>> = [];
+    const seenIds = new Set<string>();
+    let offset = 0;
+
+    for (let page = 0; page < maxPages; page += 1) {
+      const resp = await this.request(
+        action,
+        this.buildUrl(table, {
+          select: '*',
+          order,
+          limit: String(pageSize),
+          offset: String(offset),
+          ...extraParams,
+        }),
+        { method: 'GET', headers: this.buildHeaders('count=exact') }
+      );
+
+      const contentRange = resp.headers.get('content-range') || '';
+      const totalMatch = contentRange.match(/\/(\d+)$/);
+      const totalCount = totalMatch ? Number(totalMatch[1]) : null;
+
+      const batch = (await resp.json()) as Array<Record<string, unknown>>;
+      if (!Array.isArray(batch) || batch.length === 0) break;
+
+      for (const row of batch) {
+        const id = row.id != null ? String(row.id) : '';
+        if (id) {
+          if (seenIds.has(id)) continue;
+          seenIds.add(id);
+        }
+        allRows.push(row);
+      }
+
+      offset += batch.length;
+      if (totalCount !== null && !Number.isNaN(totalCount)) {
+        if (offset >= totalCount) break;
+      } else if (batch.length < pageSize) {
+        break;
+      }
+    }
+
+    return allRows;
+  }
+
   async fetchUsers(): Promise<YouthUser[]> {
-    const resp = await this.request(
-      'users',
-      this.buildUrl('users', { select: '*', order: 'created_at.asc' }),
-      { method: 'GET', headers: this.buildHeaders() }
-    );
-    const arr = (await resp.json()) as Array<Record<string, unknown>>;
+    const arr = await this.fetchAllPaginated('users', 'users', 'created_at.asc,id.asc');
     return arr.map((o) => ({
       id: String(o.id),
       fullName: String(o.full_name ?? ''),
@@ -246,12 +293,11 @@ class SupabaseRestClient {
   }
 
   async fetchSubmissions(): Promise<TaskSubmission[]> {
-    const resp = await this.request(
+    const arr = await this.fetchAllPaginated(
       'submissions',
-      this.buildUrl('submissions', { select: '*', order: 'submitted_at.desc' }),
-      { method: 'GET', headers: this.buildHeaders() }
+      'submissions',
+      'submitted_at.desc,id.desc'
     );
-    const arr = (await resp.json()) as Array<Record<string, unknown>>;
     return arr.map((o) => ({
       id: String(o.id),
       userId: String(o.user_id ?? ''),

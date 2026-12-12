@@ -90,28 +90,75 @@ class SupabaseClient {
         return if (detail.isNotEmpty()) "HTTP $code ($action): $detail" else "HTTP $code ($action)"
     }
 
-    suspend fun fetchUsers(): Result<List<YouthUser>> = withContext(Dispatchers.IO) {
-        runCatching {
+    private fun fetchAllPaginated(
+        action: String,
+        table: String,
+        order: String
+    ): List<JSONObject> {
+        val pageSize = 1000
+        val maxPages = 50 // up to 50,000 rows safety cap
+        val allRows = mutableListOf<JSONObject>()
+        val seenIds = HashSet<String>()
+        var offset = 0
+
+        for (page in 0 until maxPages) {
             val req = Request.Builder()
-                .url(buildUrl("users", mapOf("select" to "*", "order" to "created_at.asc")))
-                .withSupabaseHeaders()
+                .url(
+                    buildUrl(
+                        table,
+                        mapOf(
+                            "select" to "*",
+                            "order" to order,
+                            "limit" to pageSize.toString(),
+                            "offset" to offset.toString()
+                        )
+                    )
+                )
+                .withSupabaseHeaders("count=exact")
                 .get()
                 .build()
+
             client.newCall(req).execute().use { resp ->
                 val bodyStr = resp.body?.string()
-                if (!resp.isSuccessful) error(formatHttpError("users", resp.code, bodyStr))
+                if (!resp.isSuccessful) error(formatHttpError(action, resp.code, bodyStr))
+
+                val contentRange = resp.header("Content-Range") ?: ""
+                val totalCount = Regex("/(\\d+)$").find(contentRange)?.groupValues?.getOrNull(1)?.toIntOrNull()
+
                 val arr = JSONArray(bodyStr ?: "[]")
-                List(arr.length()) { i ->
+                val batchSize = arr.length()
+                if (batchSize == 0) return allRows
+
+                for (i in 0 until batchSize) {
                     val o = arr.getJSONObject(i)
-                    YouthUser(
-                        id = o.getString("id"),
-                        fullName = o.getString("full_name"),
-                        phone = o.optString("phone", ""),
-                        pinHash = o.getString("pin_hash"),
-                        bonusPoints = o.optInt("bonus_points", 0),
-                        createdAt = o.optLong("created_at", System.currentTimeMillis())
-                    )
+                    val id = o.optString("id", "")
+                    if (id.isNotEmpty() && !seenIds.add(id)) continue
+                    allRows.add(o)
                 }
+
+                offset += batchSize
+                if (totalCount != null) {
+                    if (offset >= totalCount) return allRows
+                } else if (batchSize < pageSize) {
+                    return allRows
+                }
+            }
+        }
+        return allRows
+    }
+
+    suspend fun fetchUsers(): Result<List<YouthUser>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val rows = fetchAllPaginated("users", "users", "created_at.asc,id.asc")
+            rows.map { o ->
+                YouthUser(
+                    id = o.getString("id"),
+                    fullName = o.getString("full_name"),
+                    phone = o.optString("phone", ""),
+                    pinHash = o.getString("pin_hash"),
+                    bonusPoints = o.optInt("bonus_points", 0),
+                    createdAt = o.optLong("created_at", System.currentTimeMillis())
+                )
             }
         }
     }
@@ -231,32 +278,23 @@ class SupabaseClient {
 
     suspend fun fetchSubmissions(): Result<List<TaskSubmission>> = withContext(Dispatchers.IO) {
         runCatching {
-            val req = Request.Builder()
-                .url(buildUrl("submissions", mapOf("select" to "*", "order" to "submitted_at.desc")))
-                .withSupabaseHeaders()
-                .get()
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) error("Supabase submissions HTTP ${resp.code}")
-                val arr = JSONArray(resp.body?.string() ?: "[]")
-                List(arr.length()) { i ->
-                    val o = arr.getJSONObject(i)
-                    TaskSubmission(
-                        id = o.getString("id"),
-                        userId = o.getString("user_id"),
-                        userName = o.getString("user_name"),
-                        taskId = o.getString("task_id"),
-                        taskTitle = o.getString("task_title"),
-                        points = o.optInt("points", 0),
-                        periodKey = o.getString("period_key"),
-                        submissionDate = o.optString("submission_date", ""),
-                        note = o.optString("note", ""),
-                        status = o.optString("status", SubmissionStatus.PENDING.key),
-                        adminNote = o.optString("admin_note", ""),
-                        submittedAt = o.optLong("submitted_at", System.currentTimeMillis()),
-                        reviewedAt = if (o.isNull("reviewed_at")) null else o.optLong("reviewed_at")
-                    )
-                }
+            val rows = fetchAllPaginated("submissions", "submissions", "submitted_at.desc,id.desc")
+            rows.map { o ->
+                TaskSubmission(
+                    id = o.getString("id"),
+                    userId = o.getString("user_id"),
+                    userName = o.getString("user_name"),
+                    taskId = o.getString("task_id"),
+                    taskTitle = o.getString("task_title"),
+                    points = o.optInt("points", 0),
+                    periodKey = o.getString("period_key"),
+                    submissionDate = o.optString("submission_date", ""),
+                    note = o.optString("note", ""),
+                    status = o.optString("status", SubmissionStatus.PENDING.key),
+                    adminNote = o.optString("admin_note", ""),
+                    submittedAt = o.optLong("submitted_at", System.currentTimeMillis()),
+                    reviewedAt = if (o.isNull("reviewed_at")) null else o.optLong("reviewed_at")
+                )
             }
         }
     }

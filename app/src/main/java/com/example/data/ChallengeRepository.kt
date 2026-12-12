@@ -110,12 +110,10 @@ class ChallengeRepository(
             }
             val remoteUsers = supabase.fetchUsers().getOrThrow()
             if (remoteUsers.isNotEmpty()) {
-                userDao.upsertAll(remoteUsers)
+                userDao.replaceAll(remoteUsers)
             }
             val remoteSubs = supabase.fetchSubmissions().getOrThrow()
-            if (remoteSubs.isNotEmpty()) {
-                submissionDao.upsertAll(remoteSubs)
-            }
+            submissionDao.replaceAll(remoteSubs)
             val remoteConfig = supabase.fetchAppConfig().getOrNull()
             if (remoteConfig != null) {
                 configDao.upsert(remoteConfig)
