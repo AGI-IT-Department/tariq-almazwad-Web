@@ -103,7 +103,8 @@ interface AdminDashboardScreenProps {
     userId: string,
     weekNumber: number,
     reason: string,
-    submissionId?: string
+    submissionId?: string,
+    targetAttempt?: number
   ) => Promise<boolean>;
   onSendAdminReminder: (
     scope: AdminReminderScope,
@@ -445,12 +446,13 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
           weekNumber={retryApprovalTarget.weekNumber}
           requestedReason={retryApprovalTarget.requestedReason}
           onClose={() => setRetryApprovalTarget(null)}
-          onConfirm={async (reason) => {
+          onConfirm={async (reason, targetAttempt) => {
             const ok = await onApproveQuizRetry(
               retryApprovalTarget.submission.userId,
               retryApprovalTarget.weekNumber,
               reason,
-              retryApprovalTarget.submission.id
+              retryApprovalTarget.submission.id,
+              targetAttempt
             );
             if (ok) setRetryApprovalTarget(null);
           }}
@@ -1121,23 +1123,24 @@ const PendingQueueTab: React.FC<{
                       {group.items.map((sub) => {
                         const isChecked = selectedIds.has(sub.id);
                         const quizWeek = extractQuizWeekFromPeriodKey(sub.periodKey);
-                        const isRetryGatedQuiz =
-                          quizWeek !== null && requiresAdminRetryApproval(quizWeek);
-                        const quizAttemptsUsed = isRetryGatedQuiz
-                          ? parseQuizAttemptsFromNote(sub.note).attemptsUsed
+                        const isQuizSubmission = quizWeek !== null;
+                        const quizAttemptsUsed = isQuizSubmission
+                          ? Math.max(1, parseQuizAttemptsFromNote(sub.note).attemptsUsed)
                           : 0;
-                        const retryReqReason = isRetryGatedQuiz
+                        const retryReqReason = isQuizSubmission
                           ? parseQuizRetryRequestFromNote(sub.note)
                           : null;
-                        const retryApproval = isRetryGatedQuiz
+                        const retryApproval = isQuizSubmission
                           ? parseQuizRetryApprovalFromAdminNote(sub.adminNote)
                           : null;
-                        const canOpenSecondAttempt =
-                          isRetryGatedQuiz &&
-                          quizWeek !== null &&
-                          quizAttemptsUsed < 2 &&
-                          !retryApproval?.approved &&
-                          !retryApproval?.used;
+                        const grantedMax = retryApproval?.approved
+                          ? Math.max(retryApproval.grantedAttempt ?? 2, quizAttemptsUsed + 1)
+                          : 0;
+                        const nextExtraAttempt = Math.max(
+                          quizAttemptsUsed + 1,
+                          grantedMax + 1,
+                          2
+                        );
 
                         return (
                           <div
@@ -1187,12 +1190,16 @@ const PendingQueueTab: React.FC<{
                                 )}
                                 {retryApproval?.approved && (
                                   <div className="rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-900">
-                                    🔓 المحاولة الثانية مفتوحة للمشارك — السبب: «{retryApproval.reason}»
+                                    {grantedMax <= 2
+                                      ? `🔓 المحاولة الثانية مفتوحة للمشارك — السبب: «${retryApproval.reason}»`
+                                      : `🔓 مفتوحة حتى المحاولة ${grantedMax} (إضافية) للمشارك — السبب: «${retryApproval.reason}»`}
                                   </div>
                                 )}
                                 {retryApproval?.used && (
                                   <div className="rounded-lg border border-midnight/20 bg-parchment/70 px-2.5 py-1.5 text-[11px] font-bold text-midnight">
-                                    ✓ تم استهلاك المحاولة الثانية — السبب: «{retryApproval.reason}»
+                                    {(retryApproval.grantedAttempt ?? 2) <= 2
+                                      ? `✓ تم استهلاك المحاولة الثانية — السبب: «${retryApproval.reason}»`
+                                      : `✓ تم استهلاك المحاولة ${retryApproval.grantedAttempt} (إضافية) — السبب: «${retryApproval.reason}»`}
                                   </div>
                                 )}
                                 {sub.note.trim() && (
@@ -1220,17 +1227,27 @@ const PendingQueueTab: React.FC<{
                                   </button>
                                 </div>
 
-                                {canOpenSecondAttempt && quizWeek !== null && (
+                                {isQuizSubmission && quizWeek !== null && (
                                   <button
                                     type="button"
                                     data-testid={`pending_unlock_retry_${sub.id}`}
                                     onClick={() =>
-                                      onApproveQuizRetryClick(sub, quizWeek, retryReqReason)
+                                      onApproveQuizRetryClick(
+                                        sub,
+                                        quizWeek,
+                                        retryReqReason ?? retryApproval?.reason ?? null
+                                      )
                                     }
                                     className="mt-1.5 flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-midnight/30 bg-midnight/8 text-xs font-extrabold text-midnight transition hover:bg-midnight hover:text-white"
                                   >
                                     <Unlock className="h-3.5 w-3.5" />
-                                    <span>🔓 فتح المحاولة الثانية (مع تسجيل السبب)</span>
+                                    <span>
+                                      {retryApproval?.approved
+                                        ? `🔓 فتح محاولة إضافية (رفع الحد إلى ${nextExtraAttempt} محاولات)`
+                                        : nextExtraAttempt <= 2
+                                          ? '🔓 فتح المحاولة الثانية (مع تسجيل السبب)'
+                                          : `🔓 فتح محاولة إضافية #${nextExtraAttempt} (مع تسجيل السبب)`}
+                                    </span>
                                   </button>
                                 )}
                               </div>
@@ -2145,24 +2162,25 @@ const LeaderboardUsersTab: React.FC<{
                               const isPending = sub.status === 'pending';
                               const isRejected = sub.status === 'rejected';
                               const quizWeek = extractQuizWeekFromPeriodKey(sub.periodKey);
-                              const isRetryGatedQuiz =
-                                quizWeek !== null && requiresAdminRetryApproval(quizWeek);
-                              const quizAttemptsUsed = isRetryGatedQuiz
-                                ? parseQuizAttemptsFromNote(sub.note).attemptsUsed
+                              const isQuizSubmission = quizWeek !== null;
+                              const quizAttemptsUsed = isQuizSubmission
+                                ? Math.max(1, parseQuizAttemptsFromNote(sub.note).attemptsUsed)
                                 : 0;
-                              const retryReqReason = isRetryGatedQuiz
+                              const retryReqReason = isQuizSubmission
                                 ? parseQuizRetryRequestFromNote(sub.note)
                                 : null;
-                              const retryApproval = isRetryGatedQuiz
+                              const retryApproval = isQuizSubmission
                                 ? parseQuizRetryApprovalFromAdminNote(sub.adminNote)
                                 : null;
-                              const canOpenSecondAttempt =
-                                isRetryGatedQuiz &&
-                                quizWeek !== null &&
-                                !isRejected &&
-                                quizAttemptsUsed < 2 &&
-                                !retryApproval?.approved &&
-                                !retryApproval?.used;
+                              const grantedMax = retryApproval?.approved
+                                ? Math.max(retryApproval.grantedAttempt ?? 2, quizAttemptsUsed + 1)
+                                : 0;
+                              const nextExtraAttempt = Math.max(
+                                quizAttemptsUsed + 1,
+                                grantedMax + 1,
+                                2
+                              );
+                              const canOpenExtraAttempt = isQuizSubmission && quizWeek !== null;
 
                               return (
                                 <div
@@ -2248,18 +2266,26 @@ const LeaderboardUsersTab: React.FC<{
                                           <span>رفض</span>
                                         </button>
                                       )}
-                                      {canOpenSecondAttempt && quizWeek !== null && (
+                                      {canOpenExtraAttempt && quizWeek !== null && (
                                         <button
                                           type="button"
                                           data-testid={`profile_unlock_retry_${sub.id}`}
-                                          title="فتح المحاولة الثانية (مع تسجيل السبب)"
+                                          title={`فتح محاولة إضافية #${nextExtraAttempt} (مع تسجيل السبب)`}
                                           onClick={() =>
-                                            onApproveQuizRetryClick(sub, quizWeek, retryReqReason)
+                                            onApproveQuizRetryClick(
+                                              sub,
+                                              quizWeek,
+                                              retryReqReason ?? retryApproval?.reason ?? null
+                                            )
                                           }
                                           className="inline-flex h-7 items-center gap-1 rounded-md border border-midnight/35 bg-midnight/8 px-2 text-[10.5px] font-extrabold text-midnight transition hover:bg-midnight hover:text-white"
                                         >
                                           <Unlock className="h-3 w-3" />
-                                          <span>🔓 إعادة</span>
+                                          <span>
+                                            {nextExtraAttempt <= 2
+                                              ? '🔓 إعادة'
+                                              : `🔓 محاولة #${nextExtraAttempt}`}
+                                          </span>
                                         </button>
                                       )}
                                       {isPending && (
@@ -2279,12 +2305,16 @@ const LeaderboardUsersTab: React.FC<{
                                     )}
                                   {retryApproval?.approved && (
                                     <div className="mt-1 rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-900">
-                                      🔓 المحاولة الثانية مفتوحة — السبب: «{retryApproval.reason}»
+                                      {grantedMax <= 2
+                                        ? `🔓 المحاولة الثانية مفتوحة — السبب: «${retryApproval.reason}»`
+                                        : `🔓 مفتوحة حتى المحاولة ${grantedMax} (إضافية) — السبب: «${retryApproval.reason}»`}
                                     </div>
                                   )}
                                   {retryApproval?.used && (
                                     <div className="mt-1 rounded-md border border-midnight/20 bg-white px-2 py-0.5 text-[10px] font-bold text-midnight">
-                                      ✓ تم استهلاك المحاولة الثانية — السبب: «{retryApproval.reason}»
+                                      {(retryApproval.grantedAttempt ?? 2) <= 2
+                                        ? `✓ تم استهلاك المحاولة الثانية — السبب: «${retryApproval.reason}»`
+                                        : `✓ تم استهلاك المحاولة ${retryApproval.grantedAttempt} (إضافية) — السبب: «${retryApproval.reason}»`}
                                     </div>
                                   )}
                                 </div>
@@ -2981,26 +3011,82 @@ const ApproveQuizRetryModal: React.FC<{
   weekNumber: number;
   requestedReason: string | null;
   onClose: () => void;
-  onConfirm: (reason: string) => Promise<void>;
+  onConfirm: (reason: string, targetAttempt: number) => Promise<void>;
 }> = ({ submission, weekNumber, requestedReason, onClose, onConfirm }) => {
+  const prevUsed = Math.max(1, parseQuizAttemptsFromNote(submission.note).attemptsUsed);
+  const existingApproval = parseQuizRetryApprovalFromAdminNote(submission.adminNote);
+  const currentGranted = existingApproval.approved
+    ? Math.max(existingApproval.grantedAttempt ?? 2, prevUsed + 1)
+    : 0;
+  const minTargetAttempt = Math.max(prevUsed + 1, currentGranted + 1, 2);
+
+  const [targetAttempt, setTargetAttempt] = useState<number>(minTargetAttempt);
   const [reason, setReason] = useState(requestedReason ?? '');
   const [submitting, setSubmitting] = useState(false);
 
+  const extraAddedCount = Math.max(1, targetAttempt - prevUsed);
+
   return (
-    <ModalFrame title={`فتح المحاولة الثانية — مسابقة الأسبوع ${weekNumber}`} onClose={onClose}>
+    <ModalFrame
+      title={
+        targetAttempt <= 2
+          ? `فتح المحاولة الثانية — مسابقة الأسبوع ${weekNumber}`
+          : `فتح محاولة إضافية (#${targetAttempt}) — مسابقة الأسبوع ${weekNumber}`
+      }
+      onClose={onClose}
+    >
       <div className="space-y-3">
         <div className="rounded-xl border border-parchment-border bg-parchment/50 p-3 text-xs space-y-1">
-          <p className="font-extrabold text-midnight">المشارك: {submission.userName}</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="font-extrabold text-midnight">المشارك: {submission.userName}</p>
+            <span className="rounded-full bg-gold-warm/20 px-2 py-0.5 text-[10.5px] font-extrabold text-midnight">
+              استخدم {prevUsed} {prevUsed === 1 ? 'محاولة' : 'محاولات'}
+            </span>
+          </div>
           <p className="text-ink-muted">{submission.taskTitle}</p>
           {requestedReason && (
             <p className="rounded-lg bg-amber-50 border border-amber-300 px-2.5 py-1.5 font-bold text-amber-950">
-              🔁 السبب المذكور من المشارك: «{requestedReason}»
+              🔁 السبب المسجل: «{requestedReason}»
             </p>
           )}
         </div>
 
+        {/* Admin-controlled target attempts stepper for this specific participant */}
+        <div className="rounded-xl border border-midnight/20 bg-white p-2.5 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-xs font-extrabold text-midnight">إجمالي المحاولات المسموحة لهذا المشارك</p>
+            <p className="text-[11px] text-ink-muted">
+              سيُفتح له الآن {extraAddedCount} {extraAddedCount === 1 ? 'محاولة إضافية' : 'محاولات إضافية'} (حتى المحاولة {targetAttempt})
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={targetAttempt <= minTargetAttempt}
+              onClick={() => setTargetAttempt((v) => Math.max(minTargetAttempt, v - 1))}
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-parchment-outline bg-parchment/40 text-sm font-black text-midnight disabled:opacity-35"
+            >
+              −
+            </button>
+            <span
+              data-testid="admin_retry_target_attempt_value"
+              className="min-w-[2.2rem] text-center text-sm font-black text-midnight"
+            >
+              {targetAttempt}
+            </span>
+            <button
+              type="button"
+              disabled={targetAttempt >= 10}
+              onClick={() => setTargetAttempt((v) => Math.min(10, v + 1))}
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-midnight/30 bg-midnight/10 text-sm font-black text-midnight disabled:opacity-35"
+            >
+              +
+            </button>
+          </div>
+        </div>
+
         <p className="text-xs leading-relaxed text-ink-muted">
-          اكتب أو أكّد سبب السماح بالمحاولة الثانية (إلزامي للتوثيق الدائم في سجل المشارك). ستُفتح له المحاولة 2/2 مباشرة وتُحتسب أعلى درجة بعد تسليمها.
+          اكتب أو أكّد سبب الفتح الاستثنائي (إلزامي للتوثيق في سجل المشارك). ستُحتسب له أعلى درجة بعد التسليم.
         </p>
 
         <div className="flex flex-wrap gap-1.5">
@@ -3026,7 +3112,7 @@ const ApproveQuizRetryModal: React.FC<{
           rows={3}
           maxLength={140}
           data-testid="admin_approve_retry_reason_input"
-          placeholder="سبب السماح بالمحاولة الثانية (3 أحرف على الأقل)..."
+          placeholder="سبب السماح بالمحاولة الإضافية (3 أحرف على الأقل)..."
           className="w-full rounded-xl border border-parchment-outline bg-white px-3 py-2 text-xs font-semibold text-ink-deep focus:border-midnight focus:outline-none"
         />
       </div>
@@ -3045,13 +3131,19 @@ const ApproveQuizRetryModal: React.FC<{
           data-testid="admin_approve_retry_confirm"
           onClick={async () => {
             setSubmitting(true);
-            await onConfirm(reason.trim());
+            await onConfirm(reason.trim(), targetAttempt);
             setSubmitting(false);
           }}
           className="inline-flex items-center gap-1.5 rounded-xl bg-midnight px-4 py-2 text-sm font-bold text-white disabled:opacity-45"
         >
           <Unlock className="h-4 w-4 text-gold-bright" />
-          <span>{submitting ? 'جارٍ الفتح...' : 'فتح المحاولة الثانية'}</span>
+          <span>
+            {submitting
+              ? 'جارٍ الفتح...'
+              : targetAttempt <= 2
+                ? 'فتح المحاولة الثانية'
+                : `فتح حتى المحاولة ${targetAttempt}`}
+          </span>
         </button>
       </div>
     </ModalFrame>

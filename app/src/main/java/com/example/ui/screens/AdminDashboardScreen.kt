@@ -168,6 +168,7 @@ fun AdminDashboardScreen(
         weekNumber: Int,
         reason: String,
         submissionId: String?,
+        targetAttempt: Int,
         onDone: (Boolean) -> Unit
     ) -> Unit,
     onSendAdminReminder: (
@@ -413,29 +414,117 @@ fun AdminDashboardScreen(
         )
     }
 
-    // 4b) Approve Quiz 2nd Attempt Dialog (Weeks 2..5)
+    // 4b) Approve Quiz Extra Attempt Dialog (2nd, 3rd, 4th... up to 10 for a specific participant)
     retryApprovalTarget?.let { target ->
-        var reasonText by remember(target.submission.id, target.requestedReason) {
-            mutableStateOf(target.requestedReason.orEmpty())
+        val prevParsed = remember(target.submission.id, target.submission.note) {
+            AutoContentBank.parseQuizAttemptsFromNote(target.submission.note)
+        }
+        val prevAttemptsUsed = maxOf(1, prevParsed.attemptsUsed)
+        val prevApproval = remember(target.submission.id, target.submission.adminNote) {
+            AutoContentBank.parseQuizRetryApprovalFromAdminNote(target.submission.adminNote)
+        }
+        val currentGranted = if (prevApproval.approved) (prevApproval.grantedAttempt ?: 2) else 0
+        val minTargetAttempt = maxOf(prevAttemptsUsed + 1, currentGranted + 1, 2).coerceAtMost(10)
+        var targetAttempt by remember(target.submission.id, minTargetAttempt) {
+            mutableIntStateOf(minTargetAttempt)
+        }
+        var reasonText by remember(target.submission.id, target.requestedReason, prevApproval.reason) {
+            mutableStateOf(target.requestedReason ?: prevApproval.reason ?: "")
         }
         var isSubmitting by remember(target.submission.id) { mutableStateOf(false) }
         val quickReasons = listOf(
             "فصل الإنترنت أثناء الحل",
             "إغلاق التطبيق بالخطأ",
             "مشكلة تقنية في الجهاز",
-            "ظرف طارئ"
+            "ظرف طارئ",
+            "استثناء خاص من الأدمن"
         )
         AlertDialog(
             onDismissRequest = { if (!isSubmitting) retryApprovalTarget = null },
             title = {
-                Text("🔓 فتح المحاولة الثانية • مسابقة الأسبوع ${target.weekNumber}")
+                Text(
+                    text = if (targetAttempt <= 2) {
+                        "🔓 فتح المحاولة الثانية • مسابقة الأسبوع ${target.weekNumber}"
+                    } else {
+                        "🔓 فتح محاولة إضافية (حتى $targetAttempt محاولات) • أسبوع ${target.weekNumber}"
+                    }
+                )
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "المشارك: ${target.submission.userName} — سيتم فتح المحاولة الثانية والأخيرة وتوثيق سبب الإعادة في سجل المسابقة.",
+                        text = "المشارك: ${target.submission.userName} • المحاولات المنفذة: $prevAttemptsUsed" +
+                            (if (currentGranted >= 2) " • المفتوح حالياً: حتى $currentGranted" else "") +
+                            " — يمكنك فتح محاولة ثانية أو ثالثة أو أكثر لهذا المشارك فقط وتوثيق السبب.",
                         style = MaterialTheme.typography.bodySmall
                     )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, WarmGold.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "إجمالي المحاولات المسموحة للمشارك",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "سيتمكن من الدخول حتى المحاولة رقم $targetAttempt",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { if (targetAttempt > minTargetAttempt) targetAttempt-- },
+                                    enabled = !isSubmitting && targetAttempt > minTargetAttempt,
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(0.dp),
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .testTag("admin_quiz_retry_dec_target")
+                                ) {
+                                    Text("−", fontWeight = FontWeight.ExtraBold)
+                                }
+                                Surface(
+                                    color = WarmGold.copy(alpha = 0.22f),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = "$targetAttempt",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { if (targetAttempt < 10) targetAttempt++ },
+                                    enabled = !isSubmitting && targetAttempt < 10,
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(0.dp),
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .testTag("admin_quiz_retry_inc_target")
+                                ) {
+                                    Text("+", fontWeight = FontWeight.ExtraBold)
+                                }
+                            }
+                        }
+                    }
                     if (!target.requestedReason.isNullOrBlank()) {
                         Surface(
                             color = PendingAmberBg,
@@ -478,7 +567,15 @@ fun AdminDashboardScreen(
                     OutlinedTextField(
                         value = reasonText,
                         onValueChange = { reasonText = it },
-                        label = { Text("سبب السماح بالمحاولة الثانية (إجباري)") },
+                        label = {
+                            Text(
+                                if (targetAttempt <= 2) {
+                                    "سبب السماح بالمحاولة الثانية (إجباري)"
+                                } else {
+                                    "سبب السماح بالمحاولة الإضافية (إجباري)"
+                                }
+                            )
+                        },
                         placeholder = { Text("اكتب السبب بوضوح للتوثيق والمراجعة...") },
                         enabled = !isSubmitting,
                         minLines = 2,
@@ -499,7 +596,8 @@ fun AdminDashboardScreen(
                             target.submission.userId,
                             target.weekNumber,
                             trimmed,
-                            target.submission.id
+                            target.submission.id,
+                            targetAttempt
                         ) { ok ->
                             isSubmitting = false
                             if (ok) retryApprovalTarget = null
@@ -509,7 +607,11 @@ fun AdminDashboardScreen(
                     modifier = Modifier.testTag("admin_confirm_quiz_retry_button")
                 ) {
                     Text(
-                        text = if (isSubmitting) "جاري الفتح..." else "موافقة وفتح المحاولة الثانية",
+                        text = when {
+                            isSubmitting -> "جاري الفتح..."
+                            targetAttempt <= 2 -> "موافقة وفتح المحاولة الثانية"
+                            else -> "موافقة ورفع الحد إلى $targetAttempt محاولات"
+                        },
                         color = Color.White
                     )
                 }
@@ -1818,17 +1920,12 @@ private fun AdminPendingQueueTab(
                                             }
 
                                             val quizWeek = AutoContentBank.extractQuizWeekFromPeriodKey(sub.periodKey)
-                                            val needsAdminRetry = quizWeek != null && AutoContentBank.requiresAdminRetryApproval(quizWeek)
-                                            val retryReq = if (needsAdminRetry) AutoContentBank.parseQuizRetryRequestFromNote(sub.note) else null
-                                            val retryApproval = if (needsAdminRetry) AutoContentBank.parseQuizRetryApprovalFromAdminNote(sub.adminNote) else null
-                                            val quizAttemptsUsed = if (needsAdminRetry) AutoContentBank.parseQuizAttemptsFromNote(sub.note).attemptsUsed else 0
-                                            val canUnlockSecondAttempt =
-                                                needsAdminRetry &&
-                                                    quizWeek != null &&
-                                                    quizAttemptsUsed < AutoContentBank.getMaxQuizAttempts(quizWeek) &&
-                                                    retryApproval != null &&
-                                                    !retryApproval.approved &&
-                                                    !retryApproval.used
+                                            val retryReq = if (quizWeek != null) AutoContentBank.parseQuizRetryRequestFromNote(sub.note) else null
+                                            val retryApproval = if (quizWeek != null) AutoContentBank.parseQuizRetryApprovalFromAdminNote(sub.adminNote) else null
+                                            val quizAttemptsUsed = if (quizWeek != null) maxOf(1, AutoContentBank.parseQuizAttemptsFromNote(sub.note).attemptsUsed) else 0
+                                            val currentGranted = if (retryApproval?.approved == true) (retryApproval.grantedAttempt ?: 2) else 0
+                                            val nextTargetAttempt = maxOf(quizAttemptsUsed + 1, currentGranted + 1, 2)
+                                            val canGrantExtraAttempt = quizWeek != null && nextTargetAttempt <= 10
 
                                             if (retryReq != null && retryApproval != null && !retryApproval.approved && !retryApproval.used) {
                                                 Surface(
@@ -1838,7 +1935,7 @@ private fun AdminPendingQueueTab(
                                                     modifier = Modifier.fillMaxWidth()
                                                 ) {
                                                     Text(
-                                                        text = "🔁 طلب محاولة ثانية من المشارك — السبب: «$retryReq»",
+                                                        text = "🔁 طلب محاولة إضافية من المشارك — السبب: «$retryReq»",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         fontWeight = FontWeight.Bold,
                                                         color = PendingAmber,
@@ -1846,6 +1943,11 @@ private fun AdminPendingQueueTab(
                                                     )
                                                 }
                                             } else if (retryApproval != null && retryApproval.approved) {
+                                                val grantedLabel = if ((retryApproval.grantedAttempt ?: 2) <= 2) {
+                                                    "🔓 المحاولة الثانية مفتوحة للمشارك"
+                                                } else {
+                                                    "🔓 مفتوح حتى المحاولة ${retryApproval.grantedAttempt} (إضافية)"
+                                                }
                                                 Surface(
                                                     color = ApprovedEmeraldBg,
                                                     shape = RoundedCornerShape(8.dp),
@@ -1853,7 +1955,7 @@ private fun AdminPendingQueueTab(
                                                     modifier = Modifier.fillMaxWidth()
                                                 ) {
                                                     Text(
-                                                        text = "🔓 المحاولة الثانية مفتوحة${if (!retryApproval.reason.isNullOrBlank()) " — السبب: «${retryApproval.reason}»" else ""}",
+                                                        text = "$grantedLabel${if (!retryApproval.reason.isNullOrBlank()) " — السبب: «${retryApproval.reason}»" else ""}",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         fontWeight = FontWeight.Bold,
                                                         color = ApprovedEmerald,
@@ -1861,13 +1963,18 @@ private fun AdminPendingQueueTab(
                                                     )
                                                 }
                                             } else if (retryApproval != null && retryApproval.used) {
+                                                val usedLabel = if ((retryApproval.grantedAttempt ?: 2) <= 2) {
+                                                    "✓ تم استهلاك المحاولة الثانية"
+                                                } else {
+                                                    "✓ تم استهلاك المحاولة ${retryApproval.grantedAttempt} (إضافية)"
+                                                }
                                                 Surface(
                                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                                                     shape = RoundedCornerShape(8.dp),
                                                     modifier = Modifier.fillMaxWidth()
                                                 ) {
                                                     Text(
-                                                        text = "✓ تم استهلاك المحاولة الثانية${if (!retryApproval.reason.isNullOrBlank()) " — السبب: «${retryApproval.reason}»" else ""}",
+                                                        text = "$usedLabel${if (!retryApproval.reason.isNullOrBlank()) " — السبب: «${retryApproval.reason}»" else ""}",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                         modifier = Modifier.padding(8.dp)
@@ -1875,7 +1982,15 @@ private fun AdminPendingQueueTab(
                                                 }
                                             }
 
-                                            if (canUnlockSecondAttempt && quizWeek != null) {
+                                            if (canGrantExtraAttempt && quizWeek != null) {
+                                                val unlockButtonLabel = when {
+                                                    retryApproval?.approved == true ->
+                                                        "🔓 فتح محاولة إضافية أخرى (رفع الحد إلى $nextTargetAttempt محاولات)"
+                                                    nextTargetAttempt <= 2 ->
+                                                        "🔓 فتح المحاولة الثانية (مع تسجيل السبب)"
+                                                    else ->
+                                                        "🔓 فتح محاولة إضافية #$nextTargetAttempt (مع تسجيل السبب)"
+                                                }
                                                 OutlinedButton(
                                                     onClick = { onApproveQuizRetryClick(sub, quizWeek, retryReq) },
                                                     border = BorderStroke(1.dp, WarmGold),
@@ -1897,7 +2012,7 @@ private fun AdminPendingQueueTab(
                                                     )
                                                     Spacer(modifier = Modifier.width(6.dp))
                                                     Text(
-                                                        text = "🔓 فتح المحاولة الثانية (مع تسجيل السبب)",
+                                                        text = unlockButtonLabel,
                                                         style = MaterialTheme.typography.labelMedium,
                                                         fontWeight = FontWeight.Bold
                                                     )
@@ -3264,18 +3379,13 @@ private fun AdminLeaderboardAndUsersTab(
                                                     val isPending = sub.status == SubmissionStatus.PENDING.key
                                                     val isRejected = sub.status == SubmissionStatus.REJECTED.key
                                                     val profileQuizWeek = AutoContentBank.extractQuizWeekFromPeriodKey(sub.periodKey)
-                                                    val profileNeedsAdminRetry = profileQuizWeek != null && AutoContentBank.requiresAdminRetryApproval(profileQuizWeek)
-                                                    val profileRetryReq = if (profileNeedsAdminRetry) AutoContentBank.parseQuizRetryRequestFromNote(sub.note) else null
-                                                    val profileRetryApproval = if (profileNeedsAdminRetry) AutoContentBank.parseQuizRetryApprovalFromAdminNote(sub.adminNote) else null
-                                                    val profileAttemptsUsed = if (profileNeedsAdminRetry) AutoContentBank.parseQuizAttemptsFromNote(sub.note).attemptsUsed else 0
+                                                    val profileRetryReq = if (profileQuizWeek != null) AutoContentBank.parseQuizRetryRequestFromNote(sub.note) else null
+                                                    val profileRetryApproval = if (profileQuizWeek != null) AutoContentBank.parseQuizRetryApprovalFromAdminNote(sub.adminNote) else null
+                                                    val profileAttemptsUsed = if (profileQuizWeek != null) maxOf(1, AutoContentBank.parseQuizAttemptsFromNote(sub.note).attemptsUsed) else 0
+                                                    val profileCurrentGranted = if (profileRetryApproval?.approved == true) (profileRetryApproval.grantedAttempt ?: 2) else 0
+                                                    val profileNextTargetAttempt = maxOf(profileAttemptsUsed + 1, profileCurrentGranted + 1, 2)
                                                     val profileCanUnlockRetry =
-                                                        profileNeedsAdminRetry &&
-                                                            profileQuizWeek != null &&
-                                                            !isRejected &&
-                                                            profileAttemptsUsed < AutoContentBank.getMaxQuizAttempts(profileQuizWeek) &&
-                                                            profileRetryApproval != null &&
-                                                            !profileRetryApproval.approved &&
-                                                            !profileRetryApproval.used
+                                                        profileQuizWeek != null && profileNextTargetAttempt <= 10
 
                                                     Surface(
                                                         shape = RoundedCornerShape(9.dp),
@@ -3487,8 +3597,15 @@ private fun AdminLeaderboardAndUsersTab(
                                                                         ) {
                                                                             Icon(
                                                                                 imageVector = Icons.Filled.LockOpen,
-                                                                                contentDescription = "فتح المحاولة الثانية",
+                                                                                contentDescription = "فتح محاولة إضافية #$profileNextTargetAttempt",
                                                                                 modifier = Modifier.size(12.dp)
+                                                                            )
+                                                                            Spacer(modifier = Modifier.width(2.dp))
+                                                                            Text(
+                                                                                text = "+م$profileNextTargetAttempt",
+                                                                                fontSize = 9.5.sp,
+                                                                                fontWeight = FontWeight.Bold,
+                                                                                maxLines = 1
                                                                             )
                                                                         }
                                                                     }
@@ -3503,7 +3620,7 @@ private fun AdminLeaderboardAndUsersTab(
                                                                     modifier = Modifier.fillMaxWidth()
                                                                 ) {
                                                                     Text(
-                                                                        text = "🔁 طلب محاولة ثانية — السبب: «$profileRetryReq»",
+                                                                        text = "🔁 طلب محاولة إضافية — السبب: «$profileRetryReq»",
                                                                         fontSize = 10.sp,
                                                                         fontWeight = FontWeight.Bold,
                                                                         color = PendingAmber,
@@ -3511,6 +3628,11 @@ private fun AdminLeaderboardAndUsersTab(
                                                                     )
                                                                 }
                                                             } else if (profileRetryApproval != null && profileRetryApproval.approved) {
+                                                                val grantedLabel = if ((profileRetryApproval.grantedAttempt ?: 2) <= 2) {
+                                                                    "🔓 المحاولة الثانية مفتوحة"
+                                                                } else {
+                                                                    "🔓 مفتوح حتى المحاولة ${profileRetryApproval.grantedAttempt} (إضافية)"
+                                                                }
                                                                 Surface(
                                                                     color = ApprovedEmeraldBg,
                                                                     shape = RoundedCornerShape(6.dp),
@@ -3518,7 +3640,7 @@ private fun AdminLeaderboardAndUsersTab(
                                                                     modifier = Modifier.fillMaxWidth()
                                                                 ) {
                                                                     Text(
-                                                                        text = "🔓 المحاولة الثانية مفتوحة${if (!profileRetryApproval.reason.isNullOrBlank()) " — السبب: «${profileRetryApproval.reason}»" else ""}",
+                                                                        text = "$grantedLabel${if (!profileRetryApproval.reason.isNullOrBlank()) " — السبب: «${profileRetryApproval.reason}»" else ""}",
                                                                         fontSize = 10.sp,
                                                                         fontWeight = FontWeight.Bold,
                                                                         color = ApprovedEmerald,
@@ -3526,13 +3648,18 @@ private fun AdminLeaderboardAndUsersTab(
                                                                     )
                                                                 }
                                                             } else if (profileRetryApproval != null && profileRetryApproval.used) {
+                                                                val usedLabel = if ((profileRetryApproval.grantedAttempt ?: 2) <= 2) {
+                                                                    "✓ تم استهلاك المحاولة الثانية"
+                                                                } else {
+                                                                    "✓ تم استهلاك المحاولة ${profileRetryApproval.grantedAttempt} (إضافية)"
+                                                                }
                                                                 Surface(
                                                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                                                                     shape = RoundedCornerShape(6.dp),
                                                                     modifier = Modifier.fillMaxWidth()
                                                                 ) {
                                                                     Text(
-                                                                        text = "✓ تم استهلاك المحاولة الثانية${if (!profileRetryApproval.reason.isNullOrBlank()) " — السبب: «${profileRetryApproval.reason}»" else ""}",
+                                                                        text = "$usedLabel${if (!profileRetryApproval.reason.isNullOrBlank()) " — السبب: «${profileRetryApproval.reason}»" else ""}",
                                                                         fontSize = 10.sp,
                                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)

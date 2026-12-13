@@ -83,7 +83,8 @@ data class AutoQuizAttemptRecord(
 data class QuizRetryApprovalInfo(
     val approved: Boolean = false,
     val used: Boolean = false,
-    val reason: String? = null
+    val reason: String? = null,
+    val grantedAttempt: Int? = null
 )
 
 data class UserAutoQuizState(
@@ -110,6 +111,7 @@ object AutoContentBank {
     const val QUIZ_DURATION_SECONDS: Int = 45 * 60
     const val MAX_QUIZ_ATTEMPTS: Int = 3
     const val MAX_QUIZ_ATTEMPTS_FROM_WEEK_2: Int = 2
+    const val MAX_ADMIN_GRANTED_ATTEMPTS: Int = 20
 
     fun getMaxQuizAttempts(weekNumber: Int): Int =
         if (weekNumber <= 1) MAX_QUIZ_ATTEMPTS else MAX_QUIZ_ATTEMPTS_FROM_WEEK_2
@@ -129,26 +131,63 @@ object AutoContentBank {
     fun buildRetryRequestTag(reason: String): String =
         "🔁 طلب محاولة ثانية: «${sanitizeQuizReason(reason)}»"
 
-    fun buildRetryApprovalAdminNote(reason: String): String =
-        "🔓 موافقة الأدمن على المحاولة الثانية — السبب: «${sanitizeQuizReason(reason)}»"
+    fun buildRetryApprovalAdminNote(reason: String, grantedAttempt: Int = 2): String {
+        val clean = sanitizeQuizReason(reason)
+        return if (grantedAttempt <= 2) {
+            "🔓 موافقة الأدمن على المحاولة الثانية — السبب: «$clean»"
+        } else {
+            "🔓 موافقة الأدمن حتى المحاولة $grantedAttempt (إضافية) — السبب: «$clean»"
+        }
+    }
 
-    fun buildRetryUsedAdminNote(reason: String): String =
-        "تم استهلاك المحاولة الثانية — السبب: «${sanitizeQuizReason(reason)}»"
+    fun buildRetryUsedAdminNote(reason: String, usedAttempt: Int = 2): String {
+        val clean = sanitizeQuizReason(reason)
+        return if (usedAttempt <= 2) {
+            "تم استهلاك المحاولة الثانية — السبب: «$clean»"
+        } else {
+            "تم استهلاك المحاولة $usedAttempt (إضافية) — السبب: «$clean»"
+        }
+    }
 
     fun parseQuizRetryRequestFromNote(note: String?): String? {
         if (note.isNullOrBlank()) return null
-        val match = Regex("""طلب محاولة ثانية\s*:\s*«([^»]+)»""").find(note)
+        val match = Regex("""طلب محاولة (?:ثانية|إضافية)\s*:\s*«([^»]+)»""").find(note)
         return match?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
     }
 
     fun parseQuizRetryApprovalFromAdminNote(adminNote: String?): QuizRetryApprovalInfo {
         if (adminNote.isNullOrBlank()) return QuizRetryApprovalInfo()
+        val usedNumMatch = Regex(
+            """تم استهلاك المحاولة\s+(\d+)(?:\s*\(إضافية\))?(?:\s*—\s*السبب\s*:\s*«([^»]+)»)?"""
+        ).find(adminNote)
+        if (usedNumMatch != null) {
+            val num = usedNumMatch.groupValues.getOrNull(1)?.toIntOrNull()?.takeIf { it >= 2 } ?: 2
+            return QuizRetryApprovalInfo(
+                approved = false,
+                used = true,
+                reason = usedNumMatch.groupValues.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() },
+                grantedAttempt = num
+            )
+        }
         val usedMatch = Regex("""تم استهلاك المحاولة الثانية(?:\s*—\s*السبب\s*:\s*«([^»]+)»)?""").find(adminNote)
         if (usedMatch != null) {
             return QuizRetryApprovalInfo(
                 approved = false,
                 used = true,
-                reason = usedMatch.groupValues.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+                reason = usedMatch.groupValues.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() },
+                grantedAttempt = 2
+            )
+        }
+        val approvedNumMatch = Regex(
+            """موافقة الأدمن\s+(?:حتى|على)\s+المحاولة\s+(\d+)(?:\s*\(إضافية\))?(?:\s*—\s*السبب\s*:\s*«([^»]+)»)?"""
+        ).find(adminNote)
+        if (approvedNumMatch != null) {
+            val num = approvedNumMatch.groupValues.getOrNull(1)?.toIntOrNull()?.takeIf { it >= 2 } ?: 2
+            return QuizRetryApprovalInfo(
+                approved = true,
+                used = false,
+                reason = approvedNumMatch.groupValues.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() },
+                grantedAttempt = num
             )
         }
         val approvedMatch = Regex("""موافقة الأدمن على المحاولة الثانية(?:\s*—\s*السبب\s*:\s*«([^»]+)»)?""").find(adminNote)
@@ -156,7 +195,8 @@ object AutoContentBank {
             return QuizRetryApprovalInfo(
                 approved = true,
                 used = false,
-                reason = approvedMatch.groupValues.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+                reason = approvedMatch.groupValues.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() },
+                grantedAttempt = 2
             )
         }
         return QuizRetryApprovalInfo()
@@ -345,18 +385,17 @@ object AutoContentBank {
         today: FastDate = FastDate.today()
     ): AutoQuizAttemptRecord {
         if (userId.isBlank()) return AutoQuizAttemptRecord()
-        val maxAttempts = getMaxQuizAttempts(weekNumber)
         val raw = context.getSharedPreferences(PREFS_ATTEMPTS, Context.MODE_PRIVATE)
             .getString(attemptKey(userId, weekNumber, today), null)
             ?: return AutoQuizAttemptRecord()
         return runCatching {
             val obj = JSONObject(raw)
-            val used = obj.optInt("attemptsUsed", 0).coerceIn(0, maxAttempts)
+            val used = obj.optInt("attemptsUsed", 0).coerceIn(0, MAX_ADMIN_GRANTED_ATTEMPTS)
             val arr = obj.optJSONArray("scores") ?: JSONArray()
             val scores = List(arr.length()) { idx -> arr.optInt(idx, 0) }
             val best = maxOf(obj.optInt("bestPoints", 0), scores.maxOrNull() ?: 0)
             AutoQuizAttemptRecord(
-                attemptsUsed = maxOf(used, scores.size).coerceAtMost(maxAttempts),
+                attemptsUsed = maxOf(used, scores.size).coerceAtMost(MAX_ADMIN_GRANTED_ATTEMPTS),
                 scores = scores,
                 bestPoints = best
             )
@@ -371,10 +410,9 @@ object AutoContentBank {
         today: FastDate = FastDate.today()
     ) {
         if (userId.isBlank()) return
-        val maxAttempts = getMaxQuizAttempts(weekNumber)
         runCatching {
             val obj = JSONObject().apply {
-                put("attemptsUsed", record.attemptsUsed.coerceIn(0, maxAttempts))
+                put("attemptsUsed", record.attemptsUsed.coerceIn(0, MAX_ADMIN_GRANTED_ATTEMPTS))
                 put("scores", JSONArray().apply { record.scores.forEach { put(it) } })
                 put("bestPoints", record.bestPoints)
             }
@@ -390,12 +428,13 @@ object AutoContentBank {
         userId: String,
         weekNumber: Int,
         knownRemoteAttempts: Int = 0,
-        today: FastDate = FastDate.today()
+        today: FastDate = FastDate.today(),
+        effectiveMaxAttempts: Int = getMaxQuizAttempts(weekNumber)
     ): AutoQuizAttemptRecord {
-        val maxAttempts = getMaxQuizAttempts(weekNumber)
+        val cap = effectiveMaxAttempts.coerceIn(getMaxQuizAttempts(weekNumber), MAX_ADMIN_GRANTED_ATTEMPTS)
         val current = loadAttempts(context, userId, weekNumber, today)
         val base = maxOf(current.attemptsUsed, knownRemoteAttempts)
-        val nextCount = (base + 1).coerceAtMost(maxAttempts)
+        val nextCount = (base + 1).coerceAtMost(cap)
         val updated = current.copy(attemptsUsed = nextCount)
         saveAttempts(context, userId, weekNumber, updated, today)
         return updated
@@ -407,14 +446,16 @@ object AutoContentBank {
         weekNumber: Int,
         earnedPoints: Int,
         attemptNumber: Int,
-        today: FastDate = FastDate.today()
+        today: FastDate = FastDate.today(),
+        effectiveMaxAttempts: Int = getMaxQuizAttempts(weekNumber)
     ): AutoQuizAttemptRecord {
-        val maxAttempts = getMaxQuizAttempts(weekNumber)
+        val cap = maxOf(effectiveMaxAttempts, attemptNumber)
+            .coerceIn(getMaxQuizAttempts(weekNumber), MAX_ADMIN_GRANTED_ATTEMPTS)
         val current = loadAttempts(context, userId, weekNumber, today)
-        val nextScores = (current.scores + earnedPoints).takeLast(maxAttempts)
+        val nextScores = (current.scores + earnedPoints).takeLast(cap)
         val nextBest = maxOf(current.bestPoints, earnedPoints, nextScores.maxOrNull() ?: 0)
         val nextUsed = maxOf(current.attemptsUsed, attemptNumber, nextScores.size)
-            .coerceIn(1, maxAttempts)
+            .coerceIn(1, cap)
         val updated = AutoQuizAttemptRecord(
             attemptsUsed = nextUsed,
             scores = nextScores,
@@ -431,7 +472,7 @@ object AutoContentBank {
         weekNumber: Int,
         today: FastDate = FastDate.today()
     ): UserAutoQuizState {
-        val maxAttempts = getMaxQuizAttempts(weekNumber)
+        val baseMaxAttempts = getMaxQuizAttempts(weekNumber)
         val needsAdminGate = requiresAdminRetryApproval(weekNumber)
         val sub = findUserAutoQuizSubmission(submissions, userId, weekNumber, today)
         val local = loadAttempts(context, userId, weekNumber, today)
@@ -445,11 +486,22 @@ object AutoContentBank {
         val isPending = sub?.status == SubmissionStatus.PENDING.key
 
         val subAttempts = if (sub != null) maxOf(1, fromNote.attemptsUsed) else 0
-        val attemptsUsed = maxOf(local.attemptsUsed, subAttempts).coerceIn(0, maxAttempts)
+        val approvedMaxTarget = if (!isApproved && retryApproval.approved) {
+            maxOf(retryApproval.grantedAttempt ?: 2, subAttempts + 1)
+        } else {
+            0
+        }
+        val maxAttempts = maxOf(baseMaxAttempts, subAttempts, local.attemptsUsed, approvedMaxTarget)
+            .coerceAtMost(MAX_ADMIN_GRANTED_ATTEMPTS)
+
+        var attemptsUsed = maxOf(local.attemptsUsed, subAttempts).coerceIn(0, maxAttempts)
+        if (approvedMaxTarget > 0 && subAttempts < approvedMaxTarget && attemptsUsed >= approvedMaxTarget) {
+            attemptsUsed = subAttempts
+        }
         val remainingAttempts = if (isApproved) 0 else (maxAttempts - attemptsUsed).coerceAtLeast(0)
 
         val retryApprovedByAdmin =
-            needsAdminGate && !isApproved && attemptsUsed < maxAttempts && retryApproval.approved
+            !isApproved && retryApproval.approved && remainingAttempts > 0
         val needsAdminApprovalForRetry =
             needsAdminGate && !isApproved && attemptsUsed >= 1 && remainingAttempts > 0 && !retryApprovedByAdmin
 

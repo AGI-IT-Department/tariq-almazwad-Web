@@ -1809,8 +1809,13 @@ private fun InteractiveTaskCard(
                                                                         border = BorderStroke(1.dp, ApprovedEmerald.copy(alpha = 0.55f)),
                                                                         modifier = Modifier.fillMaxWidth()
                                                                     ) {
+                                                                        val approvalHeader = if (qState.maxAttempts <= 2) {
+                                                                            "🔓 تمت موافقة الأدمن على فتح المحاولة الثانية"
+                                                                        } else {
+                                                                            "🔓 تمت موافقة الأدمن على محاولة إضافية (حتى ${qState.maxAttempts} محاولات)"
+                                                                        }
                                                                         Text(
-                                                                            text = "🔓 تمت موافقة الأدمن على فتح المحاولة الثانية" +
+                                                                            text = approvalHeader +
                                                                                 (qState.retryApprovalReason?.let { " — السبب: «$it»" } ?: ""),
                                                                             style = MaterialTheme.typography.labelSmall,
                                                                             color = ApprovedEmerald,
@@ -1866,7 +1871,7 @@ private fun InteractiveTaskCard(
                                                                             Text(
                                                                                 text = when {
                                                                                     isAfterEnd -> "انتهت فترة التحدي"
-                                                                                    qState.retryApprovedByAdmin -> "ابدأ المحاولة الثانية (مفتوحة بموافقة الأدمن • 2/${qState.maxAttempts})"
+                                                                                    qState.retryApprovedByAdmin -> "ابدأ المحاولة ${qState.attemptsUsed + 1} (مفتوحة بموافقة الأدمن • ${qState.attemptsUsed + 1}/${qState.maxAttempts})"
                                                                                     qState.attemptsUsed > 0 -> "محاولة جديدة (${qState.attemptsUsed + 1}/${qState.maxAttempts}) • متبقي ${qState.remainingAttempts}"
                                                                                     qState.requiresAdminRetryApproval -> "ابدأ ${quiz.titleAr} (45 د • محاولتان والثانية بموافقة الأدمن)"
                                                                                     else -> "ابدأ ${quiz.titleAr} (100 سؤال • 45 دقيقة)"

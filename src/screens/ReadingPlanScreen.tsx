@@ -422,7 +422,9 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
                   <div className="flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[10.5px] font-bold text-emerald-900">
                     <Unlock className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
                     <span>
-                      تمت موافقة الأدمن على فتح المحاولة الثانية
+                      {selectedQuizState.maxAttempts <= 2
+                        ? 'تمت موافقة الأدمن على فتح المحاولة الثانية'
+                        : `تمت موافقة الأدمن على فتح محاولة إضافية (حتى ${selectedQuizState.maxAttempts} محاولات)`}
                       {selectedQuizState.retryApprovalReason
                         ? ` («${selectedQuizState.retryApprovalReason}»)`
                         : ''}
@@ -454,7 +456,7 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
                       {isAfterEnd
                         ? 'انتهت فترة التحدي'
                         : selectedQuizState.retryApprovedByAdmin
-                          ? `ابدأ المحاولة الثانية (2/${selectedQuizState.maxAttempts})`
+                          ? `ابدأ المحاولة ${selectedQuizState.attemptsUsed + 1} (${selectedQuizState.attemptsUsed + 1}/${selectedQuizState.maxAttempts})`
                           : selectedQuizState.attemptsUsed > 0
                             ? `محاولة إضافية لتحسين الدرجة (متبقي ${selectedQuizState.remainingAttempts} من ${selectedQuizState.maxAttempts})`
                             : `ابدأ ${selectedQuizData.titleAr} الآن (45 دقيقة)`}

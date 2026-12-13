@@ -807,8 +807,13 @@ fun ReadingPlanScreen(
                                                 }
                                             }
                                             if (selectedQuizState.retryApprovedByAdmin && selectedQuizState.canAttempt) {
+                                                val approvalHeader = if (selectedQuizState.maxAttempts <= 2) {
+                                                    "🔓 تمت موافقة الأدمن على فتح المحاولة الثانية"
+                                                } else {
+                                                    "🔓 تمت موافقة الأدمن على محاولة إضافية (حتى ${selectedQuizState.maxAttempts} محاولات)"
+                                                }
                                                 Text(
-                                                    text = "🔓 تمت موافقة الأدمن على فتح المحاولة الثانية" +
+                                                    text = approvalHeader +
                                                         (selectedQuizState.retryApprovalReason?.let { " («$it»)" } ?: ""),
                                                     fontSize = 10.5.sp,
                                                     color = ApprovedEmerald,
@@ -850,7 +855,7 @@ fun ReadingPlanScreen(
                                                         Text(
                                                             text = when {
                                                                 isAfterEnd -> "انتهت فترة التحدي"
-                                                                selectedQuizState.retryApprovedByAdmin -> "ابدأ المحاولة الثانية (2/${selectedQuizState.maxAttempts})"
+                                                                selectedQuizState.retryApprovedByAdmin -> "ابدأ المحاولة ${selectedQuizState.attemptsUsed + 1} (${selectedQuizState.attemptsUsed + 1}/${selectedQuizState.maxAttempts})"
                                                                 selectedQuizState.attemptsUsed > 0 -> "محاولة إضافية (${selectedQuizState.attemptsUsed + 1}/${selectedQuizState.maxAttempts})"
                                                                 else -> "ابدأ ${selectedQuizData.titleAr} الآن (45 دقيقة)"
                                                             },

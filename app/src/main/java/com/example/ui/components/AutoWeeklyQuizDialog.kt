@@ -268,7 +268,8 @@ fun AutoWeeklyQuizDialog(
             userId = userId,
             weekNumber = quiz.weekNumber,
             knownRemoteAttempts = localAttemptsUsed,
-            today = today
+            today = today,
+            effectiveMaxAttempts = maxAttempts
         )
         AutoContentBank.clearDraft(context, userId, quiz.weekNumber)
         localAttemptsUsed = updated.attemptsUsed
@@ -627,7 +628,7 @@ fun AutoWeeklyQuizDialog(
                                 .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            if (resolvedState.retryApprovedByAdmin && needsAdminGate) {
+                            if (resolvedState.retryApprovedByAdmin) {
                                 Card(
                                     shape = RoundedCornerShape(18.dp),
                                     colors = CardDefaults.cardColors(containerColor = ApprovedEmeraldBg),
@@ -648,7 +649,11 @@ fun AutoWeeklyQuizDialog(
                                         )
                                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Text(
-                                                text = "تمت موافقة الأدمن على فتح المحاولة الثانية (الأخيرة) لك 🔓",
+                                                text = if (maxAttempts <= 2) {
+                                                    "تمت موافقة الأدمن على فتح المحاولة الثانية لك 🔓"
+                                                } else {
+                                                    "تمت موافقة الأدمن على فتح محاولة إضافية (حتى $maxAttempts محاولات) 🔓"
+                                                },
                                                 style = MaterialTheme.typography.titleSmall,
                                                 color = ApprovedEmerald,
                                                 fontWeight = FontWeight.ExtraBold

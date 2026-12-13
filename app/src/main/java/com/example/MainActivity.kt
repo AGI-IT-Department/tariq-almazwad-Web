@@ -199,12 +199,13 @@ fun TariqAlMazwadApp(
                     onUpdateTask = viewModel::updateTask,
                     onUpdateConfig = viewModel::updateAppConfig,
                     onToggleQuizWeek = viewModel::toggleQuizWeek,
-                    onApproveQuizRetry = { userId, weekNumber, reason, submissionId, onDone ->
+                    onApproveQuizRetry = { userId, weekNumber, reason, submissionId, targetAttempt, onDone ->
                         viewModel.approveQuizRetry(
                             userId = userId,
                             weekNumber = weekNumber,
                             reason = reason,
                             submissionId = submissionId,
+                            targetAttempt = targetAttempt,
                             onComplete = onDone
                         )
                     },

@@ -228,7 +228,7 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
 
   const handleStartExam = () => {
     if (!acknowledgedRules) return;
-    const rec = recordAutoQuizAttemptStart(userId, quiz.weekNumber);
+    const rec = recordAutoQuizAttemptStart(userId, quiz.weekNumber, undefined, maxAttempts);
     const nextAttempt = Math.min(maxAttempts, Math.max(rec.attemptsUsed, attemptsUsedAfterRun + 1));
     autoSubmitFiredRef.current = false;
     setCurrentAttemptNumber(nextAttempt);
@@ -468,12 +468,14 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
                     </div>
                   </div>
                 </div>
-                {retryApprovedByAdmin && needsAdminGate && (
+                {retryApprovedByAdmin && (
                   <div className="mt-3 rounded-2xl bg-emerald-500/20 border border-emerald-300/60 px-3.5 py-2.5 text-xs font-bold text-emerald-100 flex items-start gap-2">
                     <Unlock className="w-4 h-4 shrink-0 text-emerald-300 mt-0.5" />
                     <div className="space-y-0.5">
                       <p className="font-extrabold text-white">
-                        تمت موافقة الأدمن على فتح المحاولة الثانية (الأخيرة) لك 🔓
+                        {maxAttempts <= 2
+                          ? 'تمت موافقة الأدمن على فتح المحاولة الثانية لك 🔓'
+                          : `تمت موافقة الأدمن على فتح محاولة إضافية لك (حتى ${maxAttempts} محاولات) 🔓`}
                       </p>
                       {retryApprovalReason && (
                         <p className="text-[11px] text-emerald-100">

@@ -1069,7 +1069,9 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                                             <div className="flex items-start gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-900">
                                               <Unlock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" />
                                               <span>
-                                                تمت موافقة الأدمن على فتح المحاولة الثانية
+                                                {qState.maxAttempts <= 2
+                                                  ? 'تمت موافقة الأدمن على فتح المحاولة الثانية'
+                                                  : `تمت موافقة الأدمن على فتح محاولة إضافية (حتى ${qState.maxAttempts} محاولات)`}
                                                 {qState.retryApprovalReason
                                                   ? ` — السبب: «${qState.retryApprovalReason}»`
                                                   : ''}
@@ -1106,7 +1108,7 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                                                 {isAfterEnd
                                                   ? 'انتهت فترة التحدي'
                                                   : qState.retryApprovedByAdmin
-                                                    ? `ابدأ المحاولة الثانية (مفتوحة بموافقة الأدمن • 2/${qState.maxAttempts})`
+                                                    ? `ابدأ المحاولة ${qState.attemptsUsed + 1} (مفتوحة بموافقة الأدمن • ${qState.attemptsUsed + 1}/${qState.maxAttempts})`
                                                     : qState.attemptsUsed > 0
                                                       ? `محاولة إضافية لتحسين الدرجة (متبقي ${qState.remainingAttempts} من ${qState.maxAttempts})`
                                                       : `ابدأ ${quiz.titleAr} (45 دقيقة • ${

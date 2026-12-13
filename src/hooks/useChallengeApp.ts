@@ -822,7 +822,6 @@ export function useChallengeApp() {
 
       const isTrial = FastCalendar.isTrialMode(today);
       const quiz = getAutoWeeklyQuiz(weekNumber);
-      const maxAttempts = getMaxQuizAttempts(weekNumber);
       const needsAdminGate = requiresAdminRetryApproval(weekNumber);
       const periodKey = autoQuizPeriodKey(weekNumber, today);
       const targetTask =
@@ -834,17 +833,20 @@ export function useChallengeApp() {
       const safePoints = Math.min(Math.max(Math.round(earnedPoints), 0), quiz.maxPoints);
 
       const prevState = getUserAutoQuizState(submissions, activeUser.id, weekNumber, today);
+      const maxAttempts = prevState.maxAttempts;
       if (needsAdminGate && prevState.attemptsUsed >= 1 && !prevState.retryApprovedByAdmin) {
         const isFirstSubmissionForCrash = !existing && (options?.attemptNumber ?? 1) <= 1;
         if (!isFirstSubmissionForCrash) {
-          showToast('المحاولة الثانية غير متاحة إلا بعد موافقة الأدمن وتوضيح سبب الإعادة 🔒');
+          showToast('إعادة المحاولة غير متاحة إلا بعد موافقة الأدمن وتوضيح سبب الإعادة 🔒');
           return false;
         }
       }
 
+      const prevNoteParsed = parseQuizAttemptsFromNote(existing?.note);
+      const subPrevAttempts = existing ? Math.max(1, prevNoteParsed.attemptsUsed) : 0;
       const attemptNum = Math.min(
         maxAttempts,
-        Math.max(options?.attemptNumber ?? 0, prevState.attemptsUsed, existing ? 2 : 1)
+        Math.max(options?.attemptNumber ?? 0, prevState.attemptsUsed, subPrevAttempts + 1)
       );
 
       const localRec = recordAutoQuizAttemptScore(
@@ -852,9 +854,10 @@ export function useChallengeApp() {
         weekNumber,
         safePoints,
         attemptNum,
-        today
+        today,
+        maxAttempts
       );
-      const noteScores = parseQuizAttemptsFromNote(existing?.note).scores;
+      const noteScores = prevNoteParsed.scores;
       const combinedScores =
         noteScores.length > 0
           ? [...noteScores, safePoints].slice(-maxAttempts)
@@ -870,11 +873,19 @@ export function useChallengeApp() {
       const scoresSummary =
         combinedScores.length > 0 ? ` • المحاولات: [${combinedScores.join('، ')}]` : '';
       const retryReasonUsed =
-        attemptNum >= 2 && needsAdminGate
+        (attemptNum >= 2 && needsAdminGate) || prevState.retryApprovedByAdmin
           ? prevState.retryApprovalReason || prevState.retryRequestReason || 'بموافقة الأدمن'
           : null;
       const retryReasonNote = retryReasonUsed
-        ? ` • سبب المحاولة الثانية (بموافقة الأدمن): «${sanitizeQuizReason(retryReasonUsed)}»`
+        ? attemptNum <= 2
+          ? ` • سبب المحاولة الثانية (بموافقة الأدمن): «${sanitizeQuizReason(retryReasonUsed)}»`
+          : ` • سبب المحاولة ${attemptNum} (إضافية بموافقة الأدمن): «${sanitizeQuizReason(retryReasonUsed)}»`
+        : '';
+
+      const nextAdminNote = retryReasonUsed
+        ? prevState.retryApprovedByAdmin && attemptNum < maxAttempts
+          ? buildRetryApprovalAdminNote(retryReasonUsed, maxAttempts)
+          : buildRetryUsedAdminNote(retryReasonUsed, attemptNum)
         : '';
 
       const submission: TaskSubmission = {
@@ -888,7 +899,7 @@ export function useChallengeApp() {
         submissionDate: toIsoString(today),
         note: `المحاولة ${attemptNum}/${maxAttempts} • أعلى نتيجة: ${bestPoints}/${quiz.maxPoints} (${bestCorrect}/${totalItems} صحيح) • هذه المحاولة: ${safePoints} نقطة${scoresSummary}${retryReasonNote}${timeoutLabel} • بانتظار اعتماد الأدمن`,
         status: 'pending',
-        adminNote: retryReasonUsed ? buildRetryUsedAdminNote(retryReasonUsed) : '',
+        adminNote: nextAdminNote,
         submittedAt: now,
         reviewedAt: null,
       };
@@ -912,7 +923,7 @@ export function useChallengeApp() {
 
       const remainText =
         remaining > 0
-          ? needsAdminGate
+          ? needsAdminGate && !prevState.retryApprovedByAdmin
             ? ' (المحاولة الثانية تتطلب موافقة الأدمن)'
             : ` (متبقي ${remaining} محاولة لتحسين الدرجة)`
           : ` (استُخدمت المحاولات الـ ${maxAttempts})`;
@@ -1009,16 +1020,16 @@ export function useChallengeApp() {
       userId: string,
       weekNumber: number,
       reason: string,
-      submissionId?: string
+      submissionId?: string,
+      targetAttempt?: number
     ): Promise<boolean> => {
       const cleanReason = sanitizeQuizReason(reason);
       if (cleanReason.length < 3) {
-        showToast('يرجى كتابة سبب السماح بالمحاولة الثانية (إلزامي للتوثيق)');
+        showToast('يرجى كتابة سبب السماح بالمحاولة الإضافية (إلزامي للتوثيق)');
         return false;
       }
       const today = todayFastDate();
       const quiz = getAutoWeeklyQuiz(weekNumber);
-      const maxAttempts = getMaxQuizAttempts(weekNumber);
       const periodKey = autoQuizPeriodKey(weekNumber, today);
       const targetUser = users.find((u) => u.id === userId);
       const existing =
@@ -1028,12 +1039,18 @@ export function useChallengeApp() {
         ) ??
         submissions.find((s) => s.userId === userId && s.periodKey === periodKey);
 
+      const prevUsed = existing ? Math.max(1, parseQuizAttemptsFromNote(existing.note).attemptsUsed) : 1;
+      const grantedAttempt = Math.min(
+        20,
+        Math.max(targetAttempt ?? prevUsed + 1, prevUsed + 1, 2)
+      );
+
       const targetTask =
         tasks.find((t) => t.id === 'task_weekly_exam_incarnation') ??
         tasks.find((t) => t.id === 'task_weekly_quiz');
       const resolvedTaskId = existing?.taskId ?? targetTask?.id ?? 'task_weekly_exam_incarnation';
       const now = Date.now();
-      const approvalNote = buildRetryApprovalAdminNote(cleanReason);
+      const approvalNote = buildRetryApprovalAdminNote(cleanReason, grantedAttempt);
 
       const submission: TaskSubmission = existing
         ? {
@@ -1047,11 +1064,11 @@ export function useChallengeApp() {
             userId,
             userName: targetUser?.fullName ?? 'مشارك',
             taskId: resolvedTaskId,
-            taskTitle: `${quiz.titleAr} (بانتظار المحاولة الثانية)`,
+            taskTitle: `${quiz.titleAr} (بانتظار المحاولة ${grantedAttempt})`,
             points: 0,
             periodKey,
             submissionDate: toIsoString(today),
-            note: `المحاولة 1/${maxAttempts} • فتح محاولة ثانية بموافقة الأدمن`,
+            note: `المحاولة 1/${grantedAttempt} • فتح محاولة إضافية بموافقة الأدمن`,
             status: 'pending',
             adminNote: approvalNote,
             submittedAt: now,
@@ -1065,7 +1082,7 @@ export function useChallengeApp() {
           }
           await supabaseClient.upsertSubmission(submission);
         } catch (err) {
-          showToast(`تعذر حفظ موافقة المحاولة الثانية: ${err instanceof Error ? err.message : ''}`);
+          showToast(`تعذر حفظ موافقة المحاولة الإضافية: ${err instanceof Error ? err.message : ''}`);
           return false;
         }
       }
@@ -1073,7 +1090,11 @@ export function useChallengeApp() {
       const nextSubs = [submission, ...submissions.filter((s) => s.id !== submission.id)];
       setSubmissions(nextSubs);
       localStore.saveSubmissions(nextSubs);
-      showToast(`تم فتح المحاولة الثانية لـ ${submission.userName} (${quiz.titleAr}) 🔓`);
+      const label =
+        grantedAttempt <= 2
+          ? 'المحاولة الثانية'
+          : `محاولة إضافية (حتى ${grantedAttempt} محاولات)`;
+      showToast(`تم فتح ${label} لـ ${submission.userName} (${quiz.titleAr}) 🔓`);
       return true;
     },
     [users, submissions, tasks, showToast]

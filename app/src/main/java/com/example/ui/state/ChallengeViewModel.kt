@@ -278,13 +278,21 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
         val user = uiState.value.activeUser ?: return
         val quiz = AutoContentBank.getAutoWeeklyQuiz(appContext, weekNumber)
         val today = FastDate.today()
+        val quizState = AutoContentBank.getUserAutoQuizState(
+            context = appContext,
+            submissions = uiState.value.allSubmissions,
+            userId = user.id,
+            weekNumber = weekNumber,
+            today = today
+        )
         val updatedAttempt = AutoContentBank.recordAttemptScore(
             context = appContext,
             userId = user.id,
             weekNumber = weekNumber,
             earnedPoints = earnedPoints,
             attemptNumber = attemptNumber,
-            today = today
+            today = today,
+            effectiveMaxAttempts = maxOf(quizState.maxAttempts, attemptNumber)
         )
         viewModelScope.launch {
             val result = repository.submitAutoQuizResult(
@@ -345,6 +353,7 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
         weekNumber: Int,
         reason: String,
         submissionId: String? = null,
+        targetAttempt: Int? = null,
         onComplete: (Boolean) -> Unit = {}
     ) {
         val quiz = AutoContentBank.getAutoWeeklyQuiz(appContext, weekNumber)
@@ -355,13 +364,14 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
                 quizTitle = quiz.titleAr,
                 reason = reason,
                 submissionId = submissionId,
+                targetAttempt = targetAttempt,
                 date = FastDate.today()
             )
             result.onSuccess { msg ->
                 emitMessage(msg)
                 onComplete(true)
             }.onFailure { err ->
-                emitMessage(err.message ?: "تعذر فتح المحاولة الثانية")
+                emitMessage(err.message ?: "تعذر فتح المحاولة الإضافية")
                 onComplete(false)
             }
         }
