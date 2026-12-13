@@ -186,8 +186,12 @@ fun TariqAlMazwadApp(
                     onClose = viewModel::closeAdmin,
                     onLock = viewModel::lockAdmin,
                     onRefresh = viewModel::refreshNow,
-                    onReviewSubmission = viewModel::reviewSubmission,
-                    onUpdateSubmissionStatus = viewModel::updateSubmissionStatus,
+                    onReviewSubmission = { id, approve, note, overridePoints, attemptNum ->
+                        viewModel.reviewSubmission(id, approve, note, overridePoints, attemptNum)
+                    },
+                    onUpdateSubmissionStatus = { id, status, note, overridePoints, attemptNum ->
+                        viewModel.updateSubmissionStatus(id, status, note, overridePoints, attemptNum)
+                    },
                     onApproveAllPending = viewModel::approveAllPending,
                     onApproveSelectedPending = viewModel::approveSelectedPending,
                     onAdjustBonus = viewModel::adjustUserBonus,

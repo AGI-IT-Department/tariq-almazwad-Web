@@ -411,9 +411,21 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
         _isAdminOpen.value = false
     }
 
-    fun reviewSubmission(submissionId: String, approve: Boolean, note: String = "") {
+    fun reviewSubmission(
+        submissionId: String,
+        approve: Boolean,
+        note: String = "",
+        overridePoints: Int? = null,
+        selectedAttemptNumber: Int? = null
+    ) {
         viewModelScope.launch {
-            val result = repository.reviewSubmission(submissionId, approve, note)
+            val result = repository.reviewSubmission(
+                submissionId = submissionId,
+                approve = approve,
+                adminNote = note,
+                overridePoints = overridePoints,
+                selectedAttemptNumber = selectedAttemptNumber
+            )
             result.onSuccess { emitMessage(it) }
                 .onFailure { emitMessage(it.message ?: "حدث خطأ أثناء المراجعة") }
         }
@@ -422,10 +434,18 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
     fun updateSubmissionStatus(
         submissionId: String,
         newStatus: SubmissionStatus,
-        note: String = ""
+        note: String = "",
+        overridePoints: Int? = null,
+        selectedAttemptNumber: Int? = null
     ) {
         viewModelScope.launch {
-            val result = repository.updateSubmissionStatus(submissionId, newStatus, note)
+            val result = repository.updateSubmissionStatus(
+                submissionId = submissionId,
+                newStatus = newStatus,
+                adminNote = note,
+                overridePoints = overridePoints,
+                selectedAttemptNumber = selectedAttemptNumber
+            )
             result.onSuccess { emitMessage(it) }
                 .onFailure { emitMessage(it.message ?: "تعذر تعديل حالة الاعتماد") }
         }

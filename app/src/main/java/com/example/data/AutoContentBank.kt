@@ -362,7 +362,7 @@ object AutoContentBank {
 
         val scoresMatch = Regex("""المحاولات:\s*\[([^\]]*)\]""").find(note)
         val scores = scoresMatch?.groupValues?.getOrNull(1)
-            ?.split(",")
+            ?.split(Regex("""[,،]"""))
             ?.mapNotNull { it.trim().toIntOrNull() }
             ?: emptyList()
 

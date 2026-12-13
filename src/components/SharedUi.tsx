@@ -267,7 +267,7 @@ export const TaskSubmissionSheet: React.FC<TaskSubmissionSheetProps> = ({
 export const ToastHost: React.FC<{ toast: ToastMessage | null }> = ({ toast }) => {
   if (!toast) return null;
   return (
-    <div className="fixed top-4 inset-x-0 z-50 flex justify-center px-4 pointer-events-none safe-pt">
+    <div className="fixed top-4 inset-x-0 z-[90] flex justify-center px-4 pointer-events-none safe-pt">
       <div
         key={toast.id}
         className="pointer-events-auto max-w-[520px] rounded-2xl border border-gold-warm/60 bg-midnight-dark px-4 py-3 text-center text-sm font-semibold text-white shadow-xl animate-slide-up"

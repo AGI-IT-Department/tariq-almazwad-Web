@@ -76,11 +76,19 @@ interface AdminDashboardScreenProps {
   onClose: () => void;
   onLock: () => void;
   onRefresh?: () => void;
-  onReviewSubmission: (id: string, approve: boolean, note?: string) => void;
+  onReviewSubmission: (
+    id: string,
+    approve: boolean,
+    note?: string,
+    overridePoints?: number,
+    selectedAttemptNumber?: number
+  ) => void;
   onUpdateSubmissionStatus: (
     id: string,
     newStatus: 'approved' | 'pending' | 'rejected',
-    note?: string
+    note?: string,
+    overridePoints?: number,
+    selectedAttemptNumber?: number
   ) => void;
   onApproveAllPending: () => void;
   onApproveSelectedPending: (ids: string[]) => void;
@@ -299,7 +307,9 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             pending={pendingSubmissions}
             leaderboard={leaderboard}
             allTasks={allTasks}
-            onApprove={(sub) => onReviewSubmission(sub.id, true, '')}
+            onApprove={(sub, overridePoints, selectedAttemptNumber) =>
+              onReviewSubmission(sub.id, true, '', overridePoints, selectedAttemptNumber)
+            }
             onReject={(sub) => setRejectingSub(sub)}
             onApproveQuizRetryClick={(sub, weekNumber, requestedReason) =>
               setRetryApprovalTarget({ submission: sub, weekNumber, requestedReason })
@@ -633,7 +643,11 @@ const PendingQueueTab: React.FC<{
   pending: TaskSubmission[];
   leaderboard: LeaderboardEntry[];
   allTasks: ChallengeTask[];
-  onApprove: (sub: TaskSubmission) => void;
+  onApprove: (
+    sub: TaskSubmission,
+    overridePoints?: number,
+    selectedAttemptNumber?: number
+  ) => void;
   onReject: (sub: TaskSubmission) => void;
   onApproveQuizRetryClick: (
     sub: TaskSubmission,
@@ -656,6 +670,7 @@ const PendingQueueTab: React.FC<{
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [selectedAttemptIdxBySub, setSelectedAttemptIdxBySub] = useState<Record<string, number>>({});
 
   const activeTasks = useMemo(
     () => allTasks.filter((t) => t.isActive).sort((a, b) => a.sortOrder - b.sortOrder),
@@ -1208,24 +1223,99 @@ const PendingQueueTab: React.FC<{
                                   </div>
                                 )}
 
-                                <div className="grid grid-cols-2 gap-2 pt-1">
-                                  <button
-                                    type="button"
-                                    onClick={() => onApprove(sub)}
-                                    className="flex h-9 items-center justify-center gap-1 rounded-lg bg-status-approved text-xs font-bold text-white transition hover:opacity-95 active:scale-95"
-                                  >
-                                    <CheckCircle2 className="h-3.5 w-3.5" />
-                                    <span>اعتماد</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => onReject(sub)}
-                                    className="flex h-9 items-center justify-center gap-1 rounded-lg border border-status-rejected text-xs font-bold text-status-rejected transition hover:bg-status-rejectedBg active:scale-95"
-                                  >
-                                    <XCircle className="h-3.5 w-3.5" />
-                                    <span>رفض</span>
-                                  </button>
-                                </div>
+                                {(() => {
+                                  const attemptScores = isQuizSubmission
+                                    ? parseQuizAttemptsFromNote(sub.note).scores
+                                    : [];
+                                  const hasMultipleAttempts = attemptScores.length >= 2;
+                                  const maxScoreVal = hasMultipleAttempts
+                                    ? Math.max(...attemptScores)
+                                    : sub.points;
+                                  const defaultIdx = hasMultipleAttempts
+                                    ? (() => {
+                                        const matchSub = attemptScores.findIndex(
+                                          (sc) => sc === sub.points
+                                        );
+                                        if (matchSub >= 0) return matchSub;
+                                        const maxIdx = attemptScores.indexOf(maxScoreVal);
+                                        return maxIdx >= 0 ? maxIdx : attemptScores.length - 1;
+                                      })()
+                                    : 0;
+                                  const pickedIdx = hasMultipleAttempts
+                                    ? Math.min(
+                                        attemptScores.length - 1,
+                                        Math.max(0, selectedAttemptIdxBySub[sub.id] ?? defaultIdx)
+                                      )
+                                    : 0;
+                                  const pickedScore = hasMultipleAttempts
+                                    ? attemptScores[pickedIdx]
+                                    : sub.points;
+
+                                  return (
+                                    <>
+                                      {hasMultipleAttempts && (
+                                        <div className="rounded-lg border border-gold-warm/45 bg-gold-warm/10 p-2 space-y-1.5">
+                                          <div className="text-[10.5px] font-extrabold text-midnight">
+                                            🎯 اختر المحاولة المراد اعتماد نتيجتها ({attemptScores.length} محاولات):
+                                          </div>
+                                          <div className="flex flex-wrap gap-1.5">
+                                            {attemptScores.map((sc, idx) => {
+                                              const isPicked = idx === pickedIdx;
+                                              const isTop = sc === maxScoreVal;
+                                              return (
+                                                <button
+                                                  key={idx}
+                                                  type="button"
+                                                  data-testid={`pending_pick_attempt_${sub.id}_${idx + 1}`}
+                                                  onClick={() =>
+                                                    setSelectedAttemptIdxBySub((prev) => ({
+                                                      ...prev,
+                                                      [sub.id]: idx,
+                                                    }))
+                                                  }
+                                                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition ${
+                                                    isPicked
+                                                      ? 'border-midnight bg-midnight text-gold-bright shadow-xs'
+                                                      : 'border-parchment-outline bg-white text-ink-deep hover:border-midnight/50'
+                                                  }`}
+                                                >
+                                                  محاولة {idx + 1}: {sc} ن{isTop ? ' ★' : ''}
+                                                </button>
+                                              );
+                                            })}
+                                          </div>
+                                        </div>
+                                      )}
+
+                                      <div className="grid grid-cols-2 gap-2 pt-1">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            hasMultipleAttempts
+                                              ? onApprove(sub, pickedScore, pickedIdx + 1)
+                                              : onApprove(sub)
+                                          }
+                                          className="flex h-9 items-center justify-center gap-1 rounded-lg bg-status-approved text-xs font-bold text-white transition hover:opacity-95 active:scale-95"
+                                        >
+                                          <CheckCircle2 className="h-3.5 w-3.5" />
+                                          <span>
+                                            {hasMultipleAttempts
+                                              ? `اعتماد م${pickedIdx + 1} (+${pickedScore})`
+                                              : 'اعتماد'}
+                                          </span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => onReject(sub)}
+                                          className="flex h-9 items-center justify-center gap-1 rounded-lg border border-status-rejected text-xs font-bold text-status-rejected transition hover:bg-status-rejectedBg active:scale-95"
+                                        >
+                                          <XCircle className="h-3.5 w-3.5" />
+                                          <span>رفض</span>
+                                        </button>
+                                      </div>
+                                    </>
+                                  );
+                                })()}
 
                                 {isQuizSubmission && quizWeek !== null && (
                                   <button
@@ -1430,7 +1520,9 @@ const LeaderboardUsersTab: React.FC<{
   onUpdateSubmissionStatus: (
     id: string,
     newStatus: 'approved' | 'pending' | 'rejected',
-    note?: string
+    note?: string,
+    overridePoints?: number,
+    selectedAttemptNumber?: number
   ) => void;
   onApproveQuizRetryClick: (
     sub: TaskSubmission,
@@ -2317,6 +2409,48 @@ const LeaderboardUsersTab: React.FC<{
                                         : `✓ تم استهلاك المحاولة ${retryApproval.grantedAttempt} (إضافية) — السبب: «${retryApproval.reason}»`}
                                     </div>
                                   )}
+                                  {quizWeek !== null &&
+                                    (() => {
+                                      const attemptScores = parseQuizAttemptsFromNote(sub.note).scores;
+                                      if (attemptScores.length < 2) return null;
+                                      const maxScoreVal = Math.max(...attemptScores);
+                                      return (
+                                        <div className="mt-1.5 flex flex-wrap items-center gap-1 rounded-md border border-gold-warm/45 bg-gold-warm/10 px-2 py-1">
+                                          <span className="text-[10px] font-extrabold text-midnight">
+                                            🎯 اختر المحاولة للاعتماد:
+                                          </span>
+                                          {attemptScores.map((sc, idx) => {
+                                            const isCurrentApproved =
+                                              isApproved && sub.points === sc;
+                                            const isTop = sc === maxScoreVal;
+                                            return (
+                                              <button
+                                                key={idx}
+                                                type="button"
+                                                data-testid={`profile_pick_attempt_${sub.id}_${idx + 1}`}
+                                                onClick={() =>
+                                                  onUpdateSubmissionStatus(
+                                                    sub.id,
+                                                    'approved',
+                                                    '',
+                                                    sc,
+                                                    idx + 1
+                                                  )
+                                                }
+                                                className={`rounded px-2 py-0.5 text-[10px] font-extrabold border transition ${
+                                                  isCurrentApproved
+                                                    ? 'border-status-approved bg-status-approved text-white'
+                                                    : 'border-midnight/25 bg-white text-midnight hover:bg-midnight hover:text-white'
+                                                }`}
+                                              >
+                                                م{idx + 1}: {sc} ن{isTop ? ' ★' : ''}
+                                                {isCurrentApproved ? ' ✓' : ''}
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+                                      );
+                                    })()}
                                 </div>
                               );
                             })}

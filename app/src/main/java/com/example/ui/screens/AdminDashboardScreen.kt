@@ -144,8 +144,8 @@ fun AdminDashboardScreen(
     onClose: () -> Unit,
     onLock: () -> Unit,
     onRefresh: () -> Unit,
-    onReviewSubmission: (String, Boolean, String) -> Unit,
-    onUpdateSubmissionStatus: (String, SubmissionStatus, String) -> Unit,
+    onReviewSubmission: (String, Boolean, String, Int?, Int?) -> Unit,
+    onUpdateSubmissionStatus: (String, SubmissionStatus, String, Int?, Int?) -> Unit,
     onApproveAllPending: () -> Unit,
     onApproveSelectedPending: (List<String>) -> Unit,
     onAdjustBonus: (String, Int, String) -> Unit,
@@ -400,7 +400,7 @@ fun AdminDashboardScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onReviewSubmission(sub.id, false, reason)
+                        onReviewSubmission(sub.id, false, reason, null, null)
                         rejectingSubmission = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = RejectedRed)
@@ -1002,7 +1002,9 @@ fun AdminDashboardScreen(
                     pending = uiState.pendingSubmissions,
                     allUsers = uiState.allUsers,
                     allTasks = uiState.allTasks,
-                    onApprove = { sub -> onReviewSubmission(sub.id, true, "") },
+                    onApprove = { sub, overridePoints, attemptNum ->
+                        onReviewSubmission(sub.id, true, "", overridePoints, attemptNum)
+                    },
                     onReject = { sub -> rejectingSubmission = sub },
                     onApproveAll = onApproveAllPending,
                     onApproveSelected = onApproveSelectedPending,
@@ -1014,8 +1016,8 @@ fun AdminDashboardScreen(
                     entries = uiState.leaderboard,
                     allTasks = uiState.allTasks,
                     allSubmissions = uiState.allSubmissions,
-                    onUpdateSubmissionStatus = { id, status ->
-                        onUpdateSubmissionStatus(id, status, "")
+                    onUpdateSubmissionStatus = { id, status, overridePoints, attemptNum ->
+                        onUpdateSubmissionStatus(id, status, "", overridePoints, attemptNum)
                     },
                     onAddUserClick = { showAddUserDialog = true },
                     onOpenReminderClick = { showReminderDialog = true },
@@ -1193,7 +1195,7 @@ private fun AdminPendingQueueTab(
     pending: List<TaskSubmission>,
     allUsers: List<YouthUser>,
     allTasks: List<ChallengeTask>,
-    onApprove: (TaskSubmission) -> Unit,
+    onApprove: (TaskSubmission, Int?, Int?) -> Unit,
     onReject: (TaskSubmission) -> Unit,
     onApproveAll: () -> Unit,
     onApproveSelected: (List<String>) -> Unit,
@@ -1209,6 +1211,7 @@ private fun AdminPendingQueueTab(
     var selectedTaskId by remember { mutableStateOf<String?>(null) }
     var expandedUserId by remember { mutableStateOf<String?>(null) }
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
+    var selectedAttemptIdxBySub by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
 
     val activeTasks = remember(allTasks) {
         allTasks.filter { it.isActive }.sortedBy { it.sortOrder }
@@ -2019,12 +2022,100 @@ private fun AdminPendingQueueTab(
                                                 }
                                             }
 
+                                            val attemptScores = if (quizWeek != null) {
+                                                AutoContentBank.parseQuizAttemptsFromNote(sub.note).scores
+                                            } else {
+                                                emptyList()
+                                            }
+                                            val hasMultipleAttempts = attemptScores.size >= 2
+                                            val maxScoreVal = attemptScores.maxOrNull() ?: sub.points
+                                            val defaultAttemptIdx = if (hasMultipleAttempts) {
+                                                val matchSub = attemptScores.indexOfFirst { it == sub.points }
+                                                when {
+                                                    matchSub >= 0 -> matchSub
+                                                    else -> attemptScores.indexOf(maxScoreVal).coerceAtLeast(0)
+                                                }
+                                            } else {
+                                                0
+                                            }
+                                            val pickedAttemptIdx = if (hasMultipleAttempts) {
+                                                (selectedAttemptIdxBySub[sub.id] ?: defaultAttemptIdx)
+                                                    .coerceIn(0, attemptScores.lastIndex)
+                                            } else {
+                                                0
+                                            }
+                                            val pickedAttemptScore = if (hasMultipleAttempts) {
+                                                attemptScores[pickedAttemptIdx]
+                                            } else {
+                                                sub.points
+                                            }
+
+                                            if (hasMultipleAttempts) {
+                                                Surface(
+                                                    color = WarmGold.copy(alpha = if (isDark) 0.14f else 0.12f),
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    border = BorderStroke(1.dp, WarmGold.copy(alpha = 0.5f)),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(8.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "🎯 اختر المحاولة المراد اعتماد نتيجتها (${attemptScores.size} محاولات):",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            color = if (isDark) BrightGold else MidnightTeal
+                                                        )
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .horizontalScroll(rememberScrollState()),
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            attemptScores.forEachIndexed { idx, sc ->
+                                                                val isPicked = idx == pickedAttemptIdx
+                                                                val isTop = sc == maxScoreVal
+                                                                Surface(
+                                                                    color = if (isPicked) MidnightTeal else MaterialTheme.colorScheme.surface,
+                                                                    shape = RoundedCornerShape(8.dp),
+                                                                    border = BorderStroke(
+                                                                        1.dp,
+                                                                        if (isPicked) WarmGold else MaterialTheme.colorScheme.outlineVariant
+                                                                    ),
+                                                                    modifier = Modifier
+                                                                        .clickable {
+                                                                            selectedAttemptIdxBySub =
+                                                                                selectedAttemptIdxBySub + (sub.id to idx)
+                                                                        }
+                                                                        .testTag("pending_pick_attempt_${sub.id}_${idx + 1}")
+                                                                ) {
+                                                                    Text(
+                                                                        text = "محاولة ${idx + 1}: $sc ن${if (isTop) " ★" else ""}",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        fontWeight = FontWeight.ExtraBold,
+                                                                        color = if (isPicked) BrightGold else MaterialTheme.colorScheme.onSurface,
+                                                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 Button(
-                                                    onClick = { onApprove(sub) },
+                                                    onClick = {
+                                                        if (hasMultipleAttempts) {
+                                                            onApprove(sub, pickedAttemptScore, pickedAttemptIdx + 1)
+                                                        } else {
+                                                            onApprove(sub, null, null)
+                                                        }
+                                                    },
                                                     colors = ButtonDefaults.buttonColors(containerColor = ApprovedEmerald),
                                                     shape = RoundedCornerShape(10.dp),
                                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -2040,7 +2131,15 @@ private fun AdminPendingQueueTab(
                                                         modifier = Modifier.size(16.dp)
                                                     )
                                                     Spacer(modifier = Modifier.width(4.dp))
-                                                    Text("اعتماد", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                                                    Text(
+                                                        text = if (hasMultipleAttempts) {
+                                                            "اعتماد م${pickedAttemptIdx + 1} (+$pickedAttemptScore)"
+                                                        } else {
+                                                            "اعتماد"
+                                                        },
+                                                        color = Color.White,
+                                                        style = MaterialTheme.typography.labelMedium
+                                                    )
                                                 }
                                                 OutlinedButton(
                                                     onClick = { onReject(sub) },
@@ -2252,7 +2351,7 @@ private fun AdminLeaderboardAndUsersTab(
     entries: List<LeaderboardEntry>,
     allTasks: List<ChallengeTask>,
     allSubmissions: List<TaskSubmission>,
-    onUpdateSubmissionStatus: (String, SubmissionStatus) -> Unit,
+    onUpdateSubmissionStatus: (String, SubmissionStatus, Int?, Int?) -> Unit,
     onAddUserClick: () -> Unit,
     onOpenReminderClick: () -> Unit,
     onBonusClick: (LeaderboardEntry) -> Unit,
@@ -3487,7 +3586,9 @@ private fun AdminLeaderboardAndUsersTab(
                                                                             onClick = {
                                                                                 onUpdateSubmissionStatus(
                                                                                     sub.id,
-                                                                                    SubmissionStatus.APPROVED
+                                                                                    SubmissionStatus.APPROVED,
+                                                                                    null,
+                                                                                    null
                                                                                 )
                                                                             },
                                                                             colors = ButtonDefaults.buttonColors(
@@ -3520,7 +3621,9 @@ private fun AdminLeaderboardAndUsersTab(
                                                                             onClick = {
                                                                                 onUpdateSubmissionStatus(
                                                                                     sub.id,
-                                                                                    SubmissionStatus.PENDING
+                                                                                    SubmissionStatus.PENDING,
+                                                                                    null,
+                                                                                    null
                                                                                 )
                                                                             },
                                                                             border = BorderStroke(1.dp, PendingAmber.copy(alpha = 0.7f)),
@@ -3553,7 +3656,9 @@ private fun AdminLeaderboardAndUsersTab(
                                                                             onClick = {
                                                                                 onUpdateSubmissionStatus(
                                                                                     sub.id,
-                                                                                    SubmissionStatus.REJECTED
+                                                                                    SubmissionStatus.REJECTED,
+                                                                                    null,
+                                                                                    null
                                                                                 )
                                                                             },
                                                                             border = BorderStroke(1.dp, deleteAccentColor.copy(alpha = 0.6f)),
@@ -3664,6 +3769,67 @@ private fun AdminLeaderboardAndUsersTab(
                                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                                                                     )
+                                                                }
+                                                            }
+
+                                                            val profileAttemptScores = if (profileQuizWeek != null) {
+                                                                AutoContentBank.parseQuizAttemptsFromNote(sub.note).scores
+                                                            } else {
+                                                                emptyList()
+                                                            }
+                                                            if (profileAttemptScores.size >= 2) {
+                                                                val maxScoreVal = profileAttemptScores.maxOrNull() ?: sub.points
+                                                                Surface(
+                                                                    color = WarmGold.copy(alpha = if (isDark) 0.14f else 0.12f),
+                                                                    shape = RoundedCornerShape(7.dp),
+                                                                    border = BorderStroke(0.8.dp, WarmGold.copy(alpha = 0.45f)),
+                                                                    modifier = Modifier.fillMaxWidth()
+                                                                ) {
+                                                                    Row(
+                                                                        modifier = Modifier
+                                                                            .fillMaxWidth()
+                                                                            .horizontalScroll(rememberScrollState())
+                                                                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                                    ) {
+                                                                        Text(
+                                                                            text = "🎯 اختر المحاولة:",
+                                                                            fontSize = 9.5.sp,
+                                                                            fontWeight = FontWeight.ExtraBold,
+                                                                            color = if (isDark) BrightGold else MidnightTeal
+                                                                        )
+                                                                        profileAttemptScores.forEachIndexed { idx, sc ->
+                                                                            val isCurrentApproved = isApproved && sub.points == sc
+                                                                            val isTop = sc == maxScoreVal
+                                                                            Surface(
+                                                                                color = if (isCurrentApproved) ApprovedEmerald else MaterialTheme.colorScheme.surface,
+                                                                                shape = RoundedCornerShape(6.dp),
+                                                                                border = BorderStroke(
+                                                                                    0.8.dp,
+                                                                                    if (isCurrentApproved) ApprovedEmerald else MidnightTeal.copy(alpha = 0.35f)
+                                                                                ),
+                                                                                modifier = Modifier
+                                                                                    .clickable {
+                                                                                        onUpdateSubmissionStatus(
+                                                                                            sub.id,
+                                                                                            SubmissionStatus.APPROVED,
+                                                                                            sc,
+                                                                                            idx + 1
+                                                                                        )
+                                                                                    }
+                                                                                    .testTag("profile_pick_attempt_${sub.id}_${idx + 1}")
+                                                                            ) {
+                                                                                Text(
+                                                                                    text = "م${idx + 1}: $sc ن${if (isTop) " ★" else ""}${if (isCurrentApproved) " ✓" else ""}",
+                                                                                    fontSize = 9.5.sp,
+                                                                                    fontWeight = FontWeight.ExtraBold,
+                                                                                    color = if (isCurrentApproved) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                         }

@@ -37,17 +37,21 @@ import {
   syncRemindersToServiceWorker,
 } from '../lib/notifications';
 import {
+  MAX_ADMIN_GRANTED_ATTEMPTS,
   autoQuizPeriodKey,
   buildRetryApprovalAdminNote,
   buildRetryRequestTag,
   buildRetryUsedAdminNote,
   clearAutoQuizDraft,
+  extractQuizWeekFromPeriodKey,
   findUserAutoQuizSubmission,
   getAutoWeeklyQuiz,
   getMaxQuizAttempts,
   getTodayAutoDevotion,
   getUserAutoQuizState,
   parseQuizAttemptsFromNote,
+  parseQuizRetryApprovalFromAdminNote,
+  parseQuizRetryRequestFromNote,
   recordAutoQuizAttemptScore,
   requiresAdminRetryApproval,
   sanitizeQuizReason,
@@ -814,16 +818,35 @@ export function useChallengeApp() {
         return false;
       }
 
-      const existing = findUserAutoQuizSubmission(submissions, activeUser.id, weekNumber, today);
+      const isTrial = FastCalendar.isTrialMode(today);
+      const quiz = getAutoWeeklyQuiz(weekNumber);
+      const baseMaxAttempts = getMaxQuizAttempts(weekNumber);
+      const needsAdminGate = requiresAdminRetryApproval(weekNumber);
+      const periodKey = autoQuizPeriodKey(weekNumber, today);
+
+      let existing = findUserAutoQuizSubmission(submissions, activeUser.id, weekNumber, today);
+      if (supabaseClient.isConfigured) {
+        const localApproval = parseQuizRetryApprovalFromAdminNote(existing?.adminNote);
+        if (!existing || !localApproval.approved) {
+          try {
+            const remoteExisting = await supabaseClient.fetchUserQuizSubmission(
+              activeUser.id,
+              periodKey
+            );
+            if (remoteExisting && remoteExisting.status !== 'rejected') {
+              existing = remoteExisting;
+            }
+          } catch {
+            // Fall back to in-memory submission if offline
+          }
+        }
+      }
+
       if (existing && existing.status === 'approved') {
         showToast(`تم اعتماد نتيجتك في هذه المسابقة بالفعل (${existing.points} نقطة) ✅`);
         return false;
       }
 
-      const isTrial = FastCalendar.isTrialMode(today);
-      const quiz = getAutoWeeklyQuiz(weekNumber);
-      const needsAdminGate = requiresAdminRetryApproval(weekNumber);
-      const periodKey = autoQuizPeriodKey(weekNumber, today);
       const targetTask =
         tasks.find((t) => t.id === preferredTaskId) ??
         tasks.find((t) => t.id === 'task_weekly_exam_incarnation') ??
@@ -832,24 +855,40 @@ export function useChallengeApp() {
       const now = Date.now();
       const safePoints = Math.min(Math.max(Math.round(earnedPoints), 0), quiz.maxPoints);
 
-      const prevState = getUserAutoQuizState(submissions, activeUser.id, weekNumber, today);
-      const maxAttempts = prevState.maxAttempts;
-      if (needsAdminGate && prevState.attemptsUsed >= 1 && !prevState.retryApprovedByAdmin) {
-        const isFirstSubmissionForCrash = !existing && (options?.attemptNumber ?? 1) <= 1;
-        if (!isFirstSubmissionForCrash) {
-          showToast('إعادة المحاولة غير متاحة إلا بعد موافقة الأدمن وتوضيح سبب الإعادة 🔒');
-          return false;
-        }
-      }
-
+      // Gate strictly on authoritative submission record (NEVER on localStorage attemptsUsed,
+      // which was incremented when the participant clicked "Start Attempt")
+      const retryApproval = parseQuizRetryApprovalFromAdminNote(existing?.adminNote);
+      const retryRequestReason = parseQuizRetryRequestFromNote(existing?.note);
       const prevNoteParsed = parseQuizAttemptsFromNote(existing?.note);
       const subPrevAttempts = existing ? Math.max(1, prevNoteParsed.attemptsUsed) : 0;
-      const attemptNum = Math.min(
-        maxAttempts,
-        Math.max(options?.attemptNumber ?? 0, prevState.attemptsUsed, subPrevAttempts + 1)
+
+      if (needsAdminGate && subPrevAttempts >= 1 && !retryApproval.approved) {
+        showToast('إعادة المحاولة غير متاحة إلا بعد موافقة الأدمن وتوضيح سبب الإعادة 🔒');
+        return false;
+      }
+      if (!needsAdminGate && subPrevAttempts >= baseMaxAttempts && !retryApproval.approved) {
+        showToast('استنفدت جميع المحاولات المتاحة — تواصل مع الأدمن إذا كنت بحاجة لمحاولة إضافية 🔒');
+        return false;
+      }
+
+      const approvedMaxTarget = retryApproval.approved
+        ? Math.max(retryApproval.grantedAttempt ?? 2, subPrevAttempts + 1)
+        : 0;
+      const maxAttempts = Math.min(
+        MAX_ADMIN_GRANTED_ATTEMPTS,
+        Math.max(
+          baseMaxAttempts,
+          subPrevAttempts + (retryApproval.approved ? 1 : 0),
+          approvedMaxTarget
+        )
       );
 
-      const localRec = recordAutoQuizAttemptScore(
+      const attemptNum = Math.min(
+        maxAttempts,
+        Math.max(subPrevAttempts + 1, options?.attemptNumber ?? 1)
+      );
+
+      recordAutoQuizAttemptScore(
         activeUser.id,
         weekNumber,
         safePoints,
@@ -857,24 +896,35 @@ export function useChallengeApp() {
         today,
         maxAttempts
       );
-      const noteScores = prevNoteParsed.scores;
-      const combinedScores =
-        noteScores.length > 0
-          ? [...noteScores, safePoints].slice(-maxAttempts)
-          : localRec.scores;
 
-      const bestPoints = existing ? Math.max(existing.points, safePoints) : safePoints;
+      const prevScores =
+        prevNoteParsed.scores.length > 0
+          ? prevNoteParsed.scores
+          : existing && subPrevAttempts >= 1
+            ? [existing.points]
+            : [];
+      const combinedScores = [...prevScores, safePoints].slice(-maxAttempts);
+
+      const bestPoints = Math.max(
+        existing ? existing.points : 0,
+        safePoints,
+        ...combinedScores
+      );
       const bestCorrect =
-        !existing || safePoints >= existing.points
+        !existing || safePoints >= bestPoints
           ? correctCount
           : Math.round(bestPoints / Math.max(quiz.pointsPerItem, 1));
       const remaining = Math.max(0, maxAttempts - attemptNum);
       const timeoutLabel = options?.timedOut ? ' • انتهى وقت الـ 45 دقيقة وأُرسلت تلقائياً' : '';
       const scoresSummary =
         combinedScores.length > 0 ? ` • المحاولات: [${combinedScores.join('، ')}]` : '';
+      const usedAdminExtraAttempt =
+        (attemptNum >= 2 && needsAdminGate) ||
+        attemptNum > baseMaxAttempts ||
+        retryApproval.approved;
       const retryReasonUsed =
-        (attemptNum >= 2 && needsAdminGate) || prevState.retryApprovedByAdmin
-          ? prevState.retryApprovalReason || prevState.retryRequestReason || 'بموافقة الأدمن'
+        usedAdminExtraAttempt && attemptNum >= 2
+          ? retryApproval.reason || retryRequestReason || 'بموافقة الأدمن'
           : null;
       const retryReasonNote = retryReasonUsed
         ? attemptNum <= 2
@@ -882,11 +932,15 @@ export function useChallengeApp() {
           : ` • سبب المحاولة ${attemptNum} (إضافية بموافقة الأدمن): «${sanitizeQuizReason(retryReasonUsed)}»`
         : '';
 
-      const nextAdminNote = retryReasonUsed
-        ? prevState.retryApprovedByAdmin && attemptNum < maxAttempts
-          ? buildRetryApprovalAdminNote(retryReasonUsed, maxAttempts)
-          : buildRetryUsedAdminNote(retryReasonUsed, attemptNum)
-        : '';
+      const nextAdminNote =
+        retryApproval.approved && attemptNum < maxAttempts
+          ? buildRetryApprovalAdminNote(
+              retryApproval.reason || retryRequestReason || 'بموافقة الأدمن',
+              maxAttempts
+            )
+          : retryReasonUsed
+            ? buildRetryUsedAdminNote(retryReasonUsed, attemptNum)
+            : '';
 
       const submission: TaskSubmission = {
         id: existing?.id ?? generateUuid(),
@@ -923,7 +977,7 @@ export function useChallengeApp() {
 
       const remainText =
         remaining > 0
-          ? needsAdminGate && !prevState.retryApprovedByAdmin
+          ? needsAdminGate && !retryApproval.approved
             ? ' (المحاولة الثانية تتطلب موافقة الأدمن)'
             : ` (متبقي ${remaining} محاولة لتحسين الدرجة)`
           : ` (استُخدمت المحاولات الـ ${maxAttempts})`;
@@ -1149,17 +1203,44 @@ export function useChallengeApp() {
   );
 
   const reviewSubmission = useCallback(
-    async (submissionId: string, approve: boolean, adminNote = '') => {
+    async (
+      submissionId: string,
+      approve: boolean,
+      adminNote = '',
+      overridePoints?: number,
+      selectedAttemptNumber?: number
+    ) => {
       const existing = submissions.find((s) => s.id === submissionId);
       if (!existing) {
         showToast('المشاركة غير موجودة');
         return;
       }
+      const nextPoints =
+        approve && typeof overridePoints === 'number' && Number.isFinite(overridePoints)
+          ? Math.max(0, Math.round(overridePoints))
+          : existing.points;
+      const attemptNote =
+        approve && selectedAttemptNumber && selectedAttemptNumber >= 1
+          ? `تم اعتماد المحاولة ${selectedAttemptNumber} (${nextPoints} نقطة) بواسطة الأدمن ✅`
+          : '';
+      const updatedTitle =
+        approve &&
+        typeof overridePoints === 'number' &&
+        Number.isFinite(overridePoints) &&
+        extractQuizWeekFromPeriodKey(existing.periodKey) !== null
+          ? existing.taskTitle.replace(
+              /\((?:أعلى نتيجة:\s*)?\d+\/(\d+)\)/,
+              (_m, total) => `(${Math.round(nextPoints / 2)}/${total})`
+            )
+          : existing.taskTitle;
       const updated: TaskSubmission = {
         ...existing,
+        taskTitle: updatedTitle,
+        points: nextPoints,
         status: approve ? 'approved' : 'rejected',
         adminNote:
           adminNote.trim() ||
+          attemptNote ||
           (approve ? 'أحسنت! ربنا يبارك تعبك' : 'يرجى مراجعة المهمة وإعادة الإرسال'),
         reviewedAt: Date.now(),
       };
@@ -1176,7 +1257,13 @@ export function useChallengeApp() {
       const nextSubs = submissions.map((s) => (s.id === submissionId ? updated : s));
       setSubmissions(nextSubs);
       localStore.saveSubmissions(nextSubs);
-      showToast(approve ? `تم الاعتماد وإضافة ${updated.points} نقطة!` : 'تم رفض المشاركة');
+      showToast(
+        approve
+          ? selectedAttemptNumber
+            ? `تم اعتماد المحاولة ${selectedAttemptNumber} وإضافة ${updated.points} نقطة ✅`
+            : `تم الاعتماد وإضافة ${updated.points} نقطة!`
+          : 'تم رفض المشاركة'
+      );
     },
     [submissions, showToast]
   );
@@ -1185,20 +1272,46 @@ export function useChallengeApp() {
     async (
       submissionId: string,
       newStatus: 'approved' | 'pending' | 'rejected',
-      adminNote = ''
+      adminNote = '',
+      overridePoints?: number,
+      selectedAttemptNumber?: number
     ) => {
       const existing = submissions.find((s) => s.id === submissionId);
       if (!existing) {
         showToast('المشاركة غير موجودة');
         return;
       }
-      if (existing.status === newStatus) return;
+      const nextPoints =
+        newStatus === 'approved' &&
+        typeof overridePoints === 'number' &&
+        Number.isFinite(overridePoints)
+          ? Math.max(0, Math.round(overridePoints))
+          : existing.points;
+      if (existing.status === newStatus && nextPoints === existing.points) return;
+
+      const attemptNote =
+        newStatus === 'approved' && selectedAttemptNumber && selectedAttemptNumber >= 1
+          ? `تم اعتماد المحاولة ${selectedAttemptNumber} (${nextPoints} نقطة) بواسطة الأدمن ✅`
+          : '';
+      const updatedTitle =
+        newStatus === 'approved' &&
+        typeof overridePoints === 'number' &&
+        Number.isFinite(overridePoints) &&
+        extractQuizWeekFromPeriodKey(existing.periodKey) !== null
+          ? existing.taskTitle.replace(
+              /\((?:أعلى نتيجة:\s*)?\d+\/(\d+)\)/,
+              (_m, total) => `(${Math.round(nextPoints / 2)}/${total})`
+            )
+          : existing.taskTitle;
 
       const updated: TaskSubmission = {
         ...existing,
+        taskTitle: updatedTitle,
+        points: nextPoints,
         status: newStatus,
         adminNote:
           adminNote.trim() ||
+          attemptNote ||
           (newStatus === 'approved'
             ? 'أحسنت! ربنا يبارك تعبك'
             : newStatus === 'pending'
@@ -1221,7 +1334,11 @@ export function useChallengeApp() {
       localStore.saveSubmissions(nextSubs);
 
       if (newStatus === 'approved') {
-        showToast(`تم اعتماد «${updated.taskTitle}» (+${updated.points} نقطة) ✅`);
+        showToast(
+          selectedAttemptNumber
+            ? `تم اعتماد المحاولة ${selectedAttemptNumber} لـ «${updated.taskTitle}» (+${updated.points} نقطة) ✅`
+            : `تم اعتماد «${updated.taskTitle}» (+${updated.points} نقطة) ✅`
+        );
       } else if (newStatus === 'pending') {
         showToast(
           existing.status === 'approved'

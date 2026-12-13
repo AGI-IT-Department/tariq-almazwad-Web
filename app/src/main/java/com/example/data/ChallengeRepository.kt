@@ -559,10 +559,20 @@ class ChallengeRepository(
         val needsAdminGate = AutoContentBank.requiresAdminRetryApproval(weekNumber)
         val periodKey = AutoContentBank.autoQuizPeriodKey(weekNumber, date)
         val allSubs = submissionDao.observeAllSubmissions().first()
-        val existing = AutoContentBank.findUserAutoQuizSubmission(allSubs, user.id, weekNumber, date)
+        var existing = AutoContentBank.findUserAutoQuizSubmission(allSubs, user.id, weekNumber, date)
+        if (supabase.isConfigured) {
+            val localApproval = AutoContentBank.parseQuizRetryApprovalFromAdminNote(existing?.adminNote)
+            if (existing == null || !localApproval.approved) {
+                supabase.fetchUserQuizSubmission(user.id, periodKey).getOrNull()?.let { remoteSub ->
+                    if (remoteSub.status != SubmissionStatus.REJECTED.key) {
+                        existing = remoteSub
+                    }
+                }
+            }
+        }
         if (existing?.status == SubmissionStatus.APPROVED.key) {
             return Result.failure(
-                IllegalStateException("تم اعتماد نتيجتك في هذه المسابقة بالفعل (${existing.points} نقطة ✅)")
+                IllegalStateException("تم اعتماد نتيجتك في هذه المسابقة بالفعل (${existing?.points ?: 0} نقطة ✅)")
             )
         }
 
@@ -575,8 +585,11 @@ class ChallengeRepository(
         } else {
             0
         }
-        val maxAttempts = maxOf(baseMaxAttempts, prevAttemptsUsed, approvedMaxTarget)
-            .coerceAtMost(AutoContentBank.MAX_ADMIN_GRANTED_ATTEMPTS)
+        val maxAttempts = maxOf(
+            baseMaxAttempts,
+            prevAttemptsUsed + (if (retryApproval.approved) 1 else 0),
+            approvedMaxTarget
+        ).coerceAtMost(AutoContentBank.MAX_ADMIN_GRANTED_ATTEMPTS)
 
         if (needsAdminGate && prevAttemptsUsed >= 1 && !retryApproval.approved) {
             return Result.failure(
@@ -598,15 +611,15 @@ class ChallengeRepository(
         val now = System.currentTimeMillis()
         val safePoints = earnedPoints.coerceIn(0, maxPoints.coerceAtLeast(0))
 
-        val combinedFromNote = (parsedPrev.scores + safePoints).takeLast(maxAttempts)
-        val mergedScores = if (localScores.size >= combinedFromNote.size && localScores.isNotEmpty()) {
-            localScores.takeLast(maxAttempts)
-        } else {
-            combinedFromNote
+        val prevScores = when {
+            parsedPrev.scores.isNotEmpty() -> parsedPrev.scores
+            existing != null && prevAttemptsUsed >= 1 -> listOf(existing!!.points)
+            else -> emptyList()
         }
+        val mergedScores = (prevScores + safePoints).takeLast(maxAttempts)
         val mergedAttemptCount = maxOf(
             attemptNumber,
-            parsedPrev.attemptsUsed + 1,
+            prevAttemptsUsed + 1,
             mergedScores.size
         ).coerceIn(1, maxAttempts)
 
@@ -840,14 +853,40 @@ class ChallengeRepository(
     suspend fun reviewSubmission(
         submissionId: String,
         approve: Boolean,
-        adminNote: String
+        adminNote: String,
+        overridePoints: Int? = null,
+        selectedAttemptNumber: Int? = null
     ): Result<String> {
         val existing = submissionDao.findById(submissionId)
             ?: return Result.failure(IllegalStateException("المشاركة غير موجودة"))
+        val nextPoints = if (approve && overridePoints != null) {
+            overridePoints.coerceAtLeast(0)
+        } else {
+            existing.points
+        }
+        val updatedTitle = if (
+            approve && overridePoints != null &&
+            AutoContentBank.extractQuizWeekFromPeriodKey(existing.periodKey) != null
+        ) {
+            existing.taskTitle.replace(Regex("""\((?:أعلى نتيجة:\s*)?\d+/(\d+)\)""")) { mr ->
+                "(${(nextPoints + 1) / 2}/${mr.groupValues[1]})"
+            }
+        } else {
+            existing.taskTitle
+        }
+        val attemptNote = if (approve && selectedAttemptNumber != null && selectedAttemptNumber >= 1) {
+            "تم اعتماد المحاولة $selectedAttemptNumber ($nextPoints نقطة) بواسطة الأدمن ✅"
+        } else {
+            ""
+        }
         val updated = existing.copy(
+            taskTitle = updatedTitle,
+            points = nextPoints,
             status = if (approve) SubmissionStatus.APPROVED.key else SubmissionStatus.REJECTED.key,
             adminNote = adminNote.trim().ifEmpty {
-                if (approve) "أحسنت! ربنا يبارك تعبك" else "يرجى مراجعة المهمة وإعادة الإرسال"
+                attemptNote.ifEmpty {
+                    if (approve) "أحسنت! ربنا يبارك تعبك" else "يرجى مراجعة المهمة وإعادة الإرسال"
+                }
             },
             reviewedAt = System.currentTimeMillis()
         )
@@ -857,26 +896,66 @@ class ChallengeRepository(
             }
         }
         submissionDao.upsert(updated)
-        return Result.success(if (approve) "تم الاعتماد وإضافة ${updated.points} نقطة!" else "تم رفض المشاركة")
+        return Result.success(
+            if (approve) {
+                if (selectedAttemptNumber != null) {
+                    "تم اعتماد المحاولة $selectedAttemptNumber وإضافة ${updated.points} نقطة ✅"
+                } else {
+                    "تم الاعتماد وإضافة ${updated.points} نقطة!"
+                }
+            } else {
+                "تم رفض المشاركة"
+            }
+        )
     }
 
     suspend fun updateSubmissionStatus(
         submissionId: String,
         newStatus: SubmissionStatus,
-        adminNote: String = ""
+        adminNote: String = "",
+        overridePoints: Int? = null,
+        selectedAttemptNumber: Int? = null
     ): Result<String> {
         val existing = submissionDao.findById(submissionId)
             ?: return Result.failure(IllegalStateException("المشاركة غير موجودة"))
-        if (existing.status == newStatus.key) {
+        val nextPoints = if (newStatus == SubmissionStatus.APPROVED && overridePoints != null) {
+            overridePoints.coerceAtLeast(0)
+        } else {
+            existing.points
+        }
+        if (existing.status == newStatus.key && nextPoints == existing.points) {
             return Result.success("لا يوجد تغيير في حالة المهمة")
         }
+        val updatedTitle = if (
+            newStatus == SubmissionStatus.APPROVED && overridePoints != null &&
+            AutoContentBank.extractQuizWeekFromPeriodKey(existing.periodKey) != null
+        ) {
+            existing.taskTitle.replace(Regex("""\((?:أعلى نتيجة:\s*)?\d+/(\d+)\)""")) { mr ->
+                "(${(nextPoints + 1) / 2}/${mr.groupValues[1]})"
+            }
+        } else {
+            existing.taskTitle
+        }
+        val attemptNote = if (
+            newStatus == SubmissionStatus.APPROVED &&
+            selectedAttemptNumber != null &&
+            selectedAttemptNumber >= 1
+        ) {
+            "تم اعتماد المحاولة $selectedAttemptNumber ($nextPoints نقطة) بواسطة الأدمن ✅"
+        } else {
+            ""
+        }
         val updated = existing.copy(
+            taskTitle = updatedTitle,
+            points = nextPoints,
             status = newStatus.key,
             adminNote = adminNote.trim().ifEmpty {
-                when (newStatus) {
-                    SubmissionStatus.APPROVED -> "أحسنت! ربنا يبارك تعبك"
-                    SubmissionStatus.PENDING -> "تمت إعادة المهمة لحالة قيد المراجعة بواسطة الخادم"
-                    SubmissionStatus.REJECTED -> "يرجى مراجعة المهمة وإعادة الإرسال"
+                attemptNote.ifEmpty {
+                    when (newStatus) {
+                        SubmissionStatus.APPROVED -> "أحسنت! ربنا يبارك تعبك"
+                        SubmissionStatus.PENDING -> "تمت إعادة المهمة لحالة قيد المراجعة بواسطة الخادم"
+                        SubmissionStatus.REJECTED -> "يرجى مراجعة المهمة وإعادة الإرسال"
+                    }
                 }
             },
             reviewedAt = if (newStatus == SubmissionStatus.PENDING) null else System.currentTimeMillis()
@@ -888,7 +967,11 @@ class ChallengeRepository(
         }
         submissionDao.upsert(updated)
         val message = when (newStatus) {
-            SubmissionStatus.APPROVED -> "تم اعتماد «${updated.taskTitle}» (+${updated.points} نقطة) ✅"
+            SubmissionStatus.APPROVED -> if (selectedAttemptNumber != null) {
+                "تم اعتماد المحاولة $selectedAttemptNumber لـ «${updated.taskTitle}» (+${updated.points} نقطة) ✅"
+            } else {
+                "تم اعتماد «${updated.taskTitle}» (+${updated.points} نقطة) ✅"
+            }
             SubmissionStatus.PENDING -> if (existing.status == SubmissionStatus.APPROVED.key) {
                 "تم إرجاع «${updated.taskTitle}» إلى معلق ⏳ (خُصم ${updated.points} نقطة من المعتمد)"
             } else {

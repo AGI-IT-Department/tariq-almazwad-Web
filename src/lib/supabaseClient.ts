@@ -315,6 +315,46 @@ class SupabaseRestClient {
     }));
   }
 
+  async fetchUserQuizSubmission(
+    userId: string,
+    periodKey: string
+  ): Promise<TaskSubmission | null> {
+    const resp = await this.request(
+      'fetch user quiz submission',
+      this.buildUrl('submissions', {
+        select: '*',
+        user_id: `eq.${userId}`,
+        period_key: `eq.${periodKey}`,
+        order: 'submitted_at.desc',
+        limit: '5',
+      }),
+      { method: 'GET', headers: this.buildHeaders() }
+    );
+    const arr = (await resp.json()) as Array<Record<string, unknown>>;
+    if (!Array.isArray(arr) || arr.length === 0) return null;
+    const mapped: TaskSubmission[] = arr.map((o) => ({
+      id: String(o.id),
+      userId: String(o.user_id ?? ''),
+      userName: String(o.user_name ?? ''),
+      taskId: String(o.task_id ?? ''),
+      taskTitle: String(o.task_title ?? ''),
+      points: Number(o.points ?? 0),
+      periodKey: String(o.period_key ?? ''),
+      submissionDate: String(o.submission_date ?? ''),
+      note: String(o.note ?? ''),
+      status: normalizeStatus(String(o.status ?? 'pending')),
+      adminNote: String(o.admin_note ?? ''),
+      submittedAt: Number(o.submitted_at ?? Date.now()),
+      reviewedAt: o.reviewed_at == null ? null : Number(o.reviewed_at),
+    }));
+    return (
+      mapped.find((s) => s.status === 'approved') ??
+      mapped.find((s) => s.status === 'pending') ??
+      mapped[0] ??
+      null
+    );
+  }
+
   async upsertSubmission(submission: TaskSubmission): Promise<void> {
     await this.request('upsert submission', this.buildUrl('submissions'), {
       method: 'POST',

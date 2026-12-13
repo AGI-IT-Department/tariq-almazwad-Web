@@ -299,6 +299,57 @@ class SupabaseClient {
         }
     }
 
+    suspend fun fetchUserQuizSubmission(
+        userId: String,
+        periodKey: String
+    ): Result<TaskSubmission?> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url(
+                    buildUrl(
+                        "submissions",
+                        mapOf(
+                            "select" to "*",
+                            "user_id" to "eq.$userId",
+                            "period_key" to "eq.$periodKey",
+                            "order" to "submitted_at.desc",
+                            "limit" to "5"
+                        )
+                    )
+                )
+                .withSupabaseHeaders()
+                .get()
+                .build()
+            val body = client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) error(formatHttpError("fetchUserQuizSubmission", resp.code, raw))
+                raw
+            }
+            val arr = JSONArray(body)
+            val mapped = List(arr.length()) { i ->
+                val o = arr.getJSONObject(i)
+                TaskSubmission(
+                    id = o.getString("id"),
+                    userId = o.getString("user_id"),
+                    userName = o.getString("user_name"),
+                    taskId = o.getString("task_id"),
+                    taskTitle = o.getString("task_title"),
+                    points = o.optInt("points", 0),
+                    periodKey = o.getString("period_key"),
+                    submissionDate = o.optString("submission_date", ""),
+                    note = o.optString("note", ""),
+                    status = o.optString("status", SubmissionStatus.PENDING.key),
+                    adminNote = o.optString("admin_note", ""),
+                    submittedAt = o.optLong("submitted_at", System.currentTimeMillis()),
+                    reviewedAt = if (o.isNull("reviewed_at")) null else o.optLong("reviewed_at")
+                )
+            }
+            mapped.firstOrNull { it.status == SubmissionStatus.APPROVED.key }
+                ?: mapped.firstOrNull { it.status == SubmissionStatus.PENDING.key }
+                ?: mapped.firstOrNull()
+        }
+    }
+
     suspend fun upsertSubmission(submission: TaskSubmission): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val payload = JSONObject().apply {

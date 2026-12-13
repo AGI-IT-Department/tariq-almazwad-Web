@@ -104,6 +104,7 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
   const [submittedResult, setSubmittedResult] = useState<AutoQuizGradeResult | null>(null);
   const [wasTimedOut, setWasTimedOut] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [confirmIncomplete, setConfirmIncomplete] = useState(false);
   const [confirmEarlyExit, setConfirmEarlyExit] = useState(false);
 
@@ -118,6 +119,7 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
   const [editingRetryRequest, setEditingRetryRequest] = useState(false);
 
   const autoSubmitFiredRef = useRef(false);
+  const submittingRef = useRef(false);
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
@@ -165,29 +167,41 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
 
   const finalizeSubmit = useCallback(
     async (timedOut: boolean) => {
-      if (isSubmitting || !onSubmitResult) return;
+      if (submittingRef.current || !onSubmitResult) return;
+      submittingRef.current = true;
       setIsSubmitting(true);
+      setSubmitError(null);
       setConfirmIncomplete(false);
       setConfirmEarlyExit(false);
-      const result = gradeAutoQuiz(quiz, draftRef.current);
-      const ok = await onSubmitResult(
-        quiz.weekNumber,
-        result.correctCount,
-        result.totalItems,
-        result.earnedPoints,
-        { attemptNumber: currentAttemptNumber || 1, timedOut }
-      );
-      setIsSubmitting(false);
-      if (ok) {
-        setWasTimedOut(timedOut);
-        setSubmittedResult(result);
-        setPhase('submitted');
-        setEndsAtMs(null);
-      } else {
-        autoSubmitFiredRef.current = false;
+      try {
+        const result = gradeAutoQuiz(quiz, draftRef.current);
+        const ok = await onSubmitResult(
+          quiz.weekNumber,
+          result.correctCount,
+          result.totalItems,
+          result.earnedPoints,
+          { attemptNumber: currentAttemptNumber || 1, timedOut }
+        );
+        if (ok) {
+          setWasTimedOut(timedOut);
+          setSubmittedResult(result);
+          setPhase('submitted');
+          setEndsAtMs(null);
+        } else {
+          setSubmitError(
+            'تعذّر إرسال إجاباتك الآن — تأكد من الاتصال بالإنترنت واضغط «إنهاء وإرسال للاعتماد» مرة أخرى (إجاباتك محفوظة).'
+          );
+        }
+      } catch {
+        setSubmitError(
+          'حدث خطأ مؤقت أثناء الإرسال — إجاباتك محفوظة، اضغط «إنهاء وإرسال للاعتماد» لإعادة المحاولة.'
+        );
+      } finally {
+        submittingRef.current = false;
+        setIsSubmitting(false);
       }
     },
-    [isSubmitting, onSubmitResult, quiz, currentAttemptNumber]
+    [onSubmitResult, quiz, currentAttemptNumber]
   );
 
   // Persist draft while active
@@ -1007,35 +1021,52 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
 
       {/* Compact Bottom Sticky Action Bar */}
       <div className="bg-white border-t border-[#E5DEC9] px-3 py-2 shadow-lg shrink-0">
-        <div className="max-w-3xl mx-auto flex items-center justify-between gap-2.5">
-          {phase === 'active' ? (
-            <>
-              <div className="text-[11px] text-[#5C6B73] leading-tight">
-                <div className="font-extrabold text-[#10323F]">
-                  أجبت على {progress.answered} / {progress.total}
+        <div className="max-w-3xl mx-auto space-y-1.5">
+          {phase === 'active' && submitError && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-[11px] font-bold text-rose-900"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+              <span className="flex-1 leading-snug">{submitError}</span>
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-2.5">
+            {phase === 'active' ? (
+              <>
+                <div className="text-[11px] text-[#5C6B73] leading-tight">
+                  <div className="font-extrabold text-[#10323F]">
+                    أجبت على {progress.answered} / {progress.total}
+                  </div>
+                  <div>المتبقي: {formatQuizCountdown(remainingSeconds)}</div>
                 </div>
-                <div>المتبقي: {formatQuizCountdown(remainingSeconds)}</div>
-              </div>
+                <button
+                  type="button"
+                  disabled={isSubmitting || progress.answered === 0}
+                  onClick={handleRequestSubmit}
+                  data-testid="quiz_submit_button"
+                  className="rounded-xl bg-gradient-to-l from-[#10323F] to-[#1A4B5C] hover:opacity-95 disabled:opacity-50 text-white px-4 py-2.5 text-xs font-extrabold shadow-sm flex items-center gap-1.5 min-h-[42px]"
+                >
+                  <CheckCircle2 className="w-4 h-4 text-[#F3DA9E]" />
+                  <span>
+                    {isSubmitting
+                      ? 'جارٍ الإرسال...'
+                      : submitError
+                        ? 'إعادة محاولة الإرسال'
+                        : 'إنهاء وإرسال للاعتماد'}
+                  </span>
+                </button>
+              </>
+            ) : (
               <button
                 type="button"
-                disabled={isSubmitting || progress.answered === 0}
-                onClick={handleRequestSubmit}
-                data-testid="quiz_submit_button"
-                className="rounded-xl bg-gradient-to-l from-[#10323F] to-[#1A4B5C] hover:opacity-95 disabled:opacity-50 text-white px-4 py-2.5 text-xs font-extrabold shadow-sm flex items-center gap-1.5 min-h-[42px]"
+                onClick={onClose}
+                className="w-full rounded-xl bg-[#10323F] text-white py-2.5 text-sm font-extrabold min-h-[44px]"
               >
-                <CheckCircle2 className="w-4 h-4 text-[#F3DA9E]" />
-                <span>{isSubmitting ? 'جارٍ الإرسال...' : 'إنهاء وإرسال للاعتماد'}</span>
+                العودة إلى التطبيق
               </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              onClick={onClose}
-              className="w-full rounded-xl bg-[#10323F] text-white py-2.5 text-sm font-extrabold min-h-[44px]"
-            >
-              العودة إلى التطبيق
-            </button>
-          )}
+            )}
+          </div>
         </div>
       </div>
 

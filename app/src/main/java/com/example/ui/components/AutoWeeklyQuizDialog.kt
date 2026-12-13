@@ -231,6 +231,7 @@ fun AutoWeeklyQuizDialog(
     var wasTimedOut by remember { mutableStateOf(false) }
     var submittedResult by remember { mutableStateOf<AutoQuizGradeResult?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
+    var submitError by remember { mutableStateOf<String?>(null) }
     var showIncompleteConfirm by remember { mutableStateOf(false) }
     var showExitConfirm by remember { mutableStateOf(false) }
 
@@ -289,6 +290,7 @@ fun AutoWeeklyQuizDialog(
         val submitCb = onSubmitResult ?: return
         if (isSubmitting) return
         isSubmitting = true
+        submitError = null
         showIncompleteConfirm = false
         showExitConfirm = false
         wasTimedOut = timedOut
@@ -303,14 +305,14 @@ fun AutoWeeklyQuizDialog(
         ) { ok ->
             isSubmitting = false
             if (ok) {
+                submitError = null
                 val updatedBest = maxOf(localBestPoints ?: 0, grade.earnedPoints)
                 localBestPoints = updatedBest
                 localScores = (localScores + grade.earnedPoints).takeLast(maxAttempts)
                 submittedResult = grade
                 phase = AutoQuizPhase.SUBMITTED
-            } else if (timedOut) {
-                // Retry guard stays released so user can tap submit again if offline
-                hasAutoSubmitted = false
+            } else {
+                submitError = "تعذّر إرسال إجاباتك الآن — تأكد من الاتصال بالإنترنت واضغط «إعادة محاولة الإرسال» (إجاباتك محفوظة)."
             }
         }
     }
@@ -1727,77 +1729,109 @@ fun AutoWeeklyQuizDialog(
                             color = MaterialTheme.colorScheme.surface,
                             shadowElevation = 6.dp
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .navigationBarsPadding()
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                if (showAnswers) {
-                                    Button(
-                                        onClick = onDismiss,
-                                        colors = ButtonDefaults.buttonColors(containerColor = MidnightTeal),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
+                                if (!showAnswers && !submitError.isNullOrBlank()) {
+                                    Surface(
+                                        color = RejectedRedBg,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, RejectedRed.copy(alpha = 0.55f)),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Text(
-                                            text = "إغلاق المراجعة",
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Warning,
+                                                contentDescription = null,
+                                                tint = RejectedRed,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = submitError.orEmpty(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = RejectedRed,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                     }
-                                } else {
-                                    val nextSection = if (section == AutoQuizSectionTab.MCQ) {
-                                        AutoQuizSectionTab.TF
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (showAnswers) {
+                                        Button(
+                                            onClick = onDismiss,
+                                            colors = ButtonDefaults.buttonColors(containerColor = MidnightTeal),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                        ) {
+                                            Text(
+                                                text = "إغلاق المراجعة",
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                     } else {
-                                        AutoQuizSectionTab.MCQ
-                                    }
-                                    OutlinedButton(
-                                        onClick = { section = nextSection },
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.heightIn(min = 48.dp)
-                                    ) {
-                                        Text(
-                                            text = if (section == AutoQuizSectionTab.MCQ) "قسم صح وخطأ" else "قسم الاختيار",
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                    Button(
-                                        onClick = {
-                                            if (totalAnswered < totalItems) {
-                                                showIncompleteConfirm = true
-                                            } else {
-                                                finalizeSubmit(timedOut = false)
-                                            }
-                                        },
-                                        enabled = !isSubmitting,
-                                        colors = ButtonDefaults.buttonColors(containerColor = NativityBurgundy),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("submit_auto_quiz_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Check,
-                                            contentDescription = null,
-                                            tint = BrightGold,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = if (isSubmitting) {
-                                                "جاري الإرسال..."
-                                            } else {
-                                                "إرسال الإجابات ($totalAnswered/$totalItems)"
+                                        val nextSection = if (section == AutoQuizSectionTab.MCQ) {
+                                            AutoQuizSectionTab.TF
+                                        } else {
+                                            AutoQuizSectionTab.MCQ
+                                        }
+                                        OutlinedButton(
+                                            onClick = { section = nextSection },
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text(
+                                                text = if (section == AutoQuizSectionTab.MCQ) "قسم صح وخطأ" else "قسم الاختيار",
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        Button(
+                                            onClick = {
+                                                if (totalAnswered < totalItems) {
+                                                    showIncompleteConfirm = true
+                                                } else {
+                                                    finalizeSubmit(timedOut = false)
+                                                }
                                             },
-                                            color = Color.White,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
+                                            enabled = !isSubmitting,
+                                            colors = ButtonDefaults.buttonColors(containerColor = NativityBurgundy),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("submit_auto_quiz_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = null,
+                                                tint = BrightGold,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = when {
+                                                    isSubmitting -> "جاري الإرسال..."
+                                                    !submitError.isNullOrBlank() -> "إعادة محاولة الإرسال"
+                                                    else -> "إرسال الإجابات ($totalAnswered/$totalItems)"
+                                                },
+                                                color = Color.White,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
                                     }
                                 }
                             }
