@@ -138,6 +138,7 @@ export const App: React.FC = () => {
                 onLogout={() => setShowLogoutConfirm(true)}
                 onFeedback={app.showToast}
                 myReferralCode={app.activeUserReferralSummary?.myCode}
+                inactivityStatus={app.activeUserInactivityStatus}
               />
             )}
             {app.selectedTab === 'plan' && (

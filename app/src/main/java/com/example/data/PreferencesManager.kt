@@ -251,6 +251,18 @@ class PreferencesManager(private val context: Context) {
         }
     }
 
+    suspend fun getLastNotifiedInactivityKey(userId: String): String? {
+        val key = stringPreferencesKey("inactivity_warn_notified_$userId")
+        return context.dataStore.data.first()[key]?.takeIf { it.isNotBlank() }
+    }
+
+    suspend fun markInactivityNotified(userId: String, warningKey: String) {
+        val key = stringPreferencesKey("inactivity_warn_notified_$userId")
+        context.dataStore.edit { prefs ->
+            prefs[key] = warningKey
+        }
+    }
+
     val dismissedAdminRemindersFlow: Flow<Map<String, String>> = context.dataStore.data.map { prefs ->
         val raw = prefs[stringPreferencesKey("admin_reminder_dismissed_map")] ?: return@map emptyMap()
         runCatching {

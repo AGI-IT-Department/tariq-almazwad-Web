@@ -15,7 +15,12 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.FastCalendar
+import com.example.data.FastDate
+import com.example.data.InactivityEngine
+import com.example.data.InactivityStage
 import com.example.data.ReminderSettings
+import com.example.data.YouthUser
 import java.util.Calendar
 
 object ReminderScheduler {
@@ -38,6 +43,7 @@ object ReminderScheduler {
     const val TYPE_STATIC = "static"
     const val TYPE_DAILY_TASKS = "daily_tasks"
     const val TYPE_BIBLE_CHAPTER = "bible_chapter"
+    const val TYPE_INACTIVITY_WARNING = "inactivity_warning"
 
     const val ID_MORNING_PRAYER = 1001
     const val ID_NIGHT_PRAYER = 1002
@@ -46,6 +52,8 @@ object ReminderScheduler {
     const val ID_DAILY_ENCOURAGEMENT = 1005
     const val ID_DAILY_TASKS_ACHIEVEMENTS = 1006
     const val ID_BIBLE_CHAPTER_DAILY = 1007
+    const val ID_INACTIVITY_DAY_14 = 1088
+    const val ID_INACTIVITY_DAY_15 = 1089
     const val ID_INSTANT_BIBLE_TEST = 1098
     const val ID_INSTANT_TEST = 1099
     const val ID_POINTS_APPROVED_BASE = 2000
@@ -364,6 +372,71 @@ object ReminderScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         alarmManager.cancel(pendingIntent)
+    }
+
+    /**
+     * Schedules one-shot background warnings at 10:00 AM on Day 14 and Day 15
+     * after the participant's latest real activity date so they are alerted even
+     * if they do not open the app. Automatically pushes forward or cancels whenever
+     * they complete a task.
+     */
+    fun scheduleInactivityWarnings(
+        context: Context,
+        user: YouthUser?,
+        lastActivityDate: FastDate?
+    ) {
+        if (user == null || lastActivityDate == null || !InactivityEngine.isPolicyActive()) {
+            cancelReminder(context, ID_INACTIVITY_DAY_14)
+            cancelReminder(context, ID_INACTIVITY_DAY_15)
+            return
+        }
+        ensureNotificationChannel(context)
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val now = System.currentTimeMillis()
+
+        fun armOneShot(requestCode: Int, targetDate: FastDate, stage: InactivityStage) {
+            if (targetDate > FastCalendar.END_DATE) {
+                cancelReminder(context, requestCode)
+                return
+            }
+            val triggerCal = Calendar.getInstance().apply {
+                set(Calendar.YEAR, targetDate.year)
+                set(Calendar.MONTH, targetDate.month - 1)
+                set(Calendar.DAY_OF_MONTH, targetDate.day)
+                set(Calendar.HOUR_OF_DAY, 10)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            if (triggerCal.timeInMillis <= now) {
+                cancelReminder(context, requestCode)
+                return
+            }
+            val (title, body) = InactivityEngine.buildWarningNotificationContent(stage, user.fullName)
+            val pi = buildPendingIntent(
+                context = context,
+                requestCode = requestCode,
+                title = title,
+                message = body,
+                reminderType = TYPE_INACTIVITY_WARNING,
+                scheduleKind = "once",
+                hour = 10,
+                minute = 0,
+                dayOfWeek = -1
+            )
+            scheduleDozeSafeAlarm(context, alarmManager, triggerCal.timeInMillis, pi)
+        }
+
+        armOneShot(
+            requestCode = ID_INACTIVITY_DAY_14,
+            targetDate = lastActivityDate.plusDays(InactivityEngine.INACTIVITY_WARNING_DAY_1),
+            stage = InactivityStage.WARNING_DAY_14
+        )
+        armOneShot(
+            requestCode = ID_INACTIVITY_DAY_15,
+            targetDate = lastActivityDate.plusDays(InactivityEngine.INACTIVITY_WARNING_DAY_2),
+            stage = InactivityStage.WARNING_DAY_15
+        )
     }
 
     private fun buildPendingIntent(

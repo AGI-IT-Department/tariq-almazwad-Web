@@ -58,6 +58,12 @@ import {
   withToggledQuizWeek,
 } from '../lib/autoContent';
 import {
+  type UserInactivityStatus,
+  buildInactivityWarningContent,
+  evaluateUserInactivity,
+  findExpiredInactiveUsers,
+} from '../lib/inactivityPolicy';
+import {
   REFERRAL_BONUS_POINTS,
   REFERRAL_REQUIRED_ACTIVE_DAYS,
   buildReferralCodeMaps,
@@ -209,6 +215,8 @@ export function useChallengeApp() {
   });
   const toastTimerRef = useRef<number | null>(null);
   const activeUserIdRef = useRef<string | null>(activeUserId);
+  const isAdminUnlockedRef = useRef<boolean>(isAdminUnlocked);
+  const attemptedAutoDeleteIdsRef = useRef<Set<string>>(new Set());
   const reminderSettingsRef = useRef<ReminderSettings>(reminderSettings);
   const tasksRef = useRef<ChallengeTask[]>(tasks);
   const submissionsRef = useRef<TaskSubmission[]>(submissions);
@@ -216,6 +224,10 @@ export function useChallengeApp() {
   useEffect(() => {
     activeUserIdRef.current = activeUserId;
   }, [activeUserId]);
+
+  useEffect(() => {
+    isAdminUnlockedRef.current = isAdminUnlocked;
+  }, [isAdminUnlocked]);
 
   useEffect(() => {
     reminderSettingsRef.current = reminderSettings;
@@ -273,12 +285,49 @@ export function useChallengeApp() {
         setTasks(mergedTasks);
         localStore.saveTasks(mergedTasks);
       }
-      setUsers(remoteUsers);
-      localStore.saveUsers(remoteUsers);
+      // Automatic end-of-Day-15 inactivity cleanup (strictly guarded: active fast window + non-empty users & submissions)
+      let effectiveUsers = remoteUsers;
+      let effectiveSubs = remoteSubs;
+      const expiredStatuses = findExpiredInactiveUsers(remoteUsers, remoteSubs).filter(
+        (s) => !attemptedAutoDeleteIdsRef.current.has(s.user.id)
+      );
+      if (expiredStatuses.length > 0) {
+        const deletedIds = new Set<string>();
+        for (const item of expiredStatuses) {
+          attemptedAutoDeleteIdsRef.current.add(item.user.id);
+          try {
+            await supabaseClient.deleteUser(item.user.id);
+            deletedIds.add(item.user.id);
+          } catch {
+            // Transient network error; allow retry on a future session/refresh
+            attemptedAutoDeleteIdsRef.current.delete(item.user.id);
+          }
+        }
+        if (deletedIds.size > 0) {
+          effectiveUsers = remoteUsers.filter((u) => !deletedIds.has(u.id));
+          effectiveSubs = remoteSubs.filter((s) => !deletedIds.has(s.userId));
+          const currentUid = activeUserIdRef.current;
+          if (currentUid && deletedIds.has(currentUid)) {
+            activeUserIdRef.current = null;
+            setActiveUserId(null);
+            localStore.setActiveUserId(null);
+            showToast(
+              'تم حذف حسابك تلقائياً لمرور أكثر من 15 يوماً متواصلة بدون تفاعل أو إكمال أي مهمة — يمكنك التسجيل من جديد والبدء الآن!'
+            );
+          } else if (isAdminUnlockedRef.current) {
+            showToast(
+              `تم حذف ${deletedIds.size} حساب غير نشط تلقائياً لمرور أكثر من 15 يوماً بدون تفاعل`
+            );
+          }
+        }
+      }
+
+      setUsers(effectiveUsers);
+      localStore.saveUsers(effectiveUsers);
 
       // Automatically evaluate and award any newly eligible +150 referral bonuses (7+ active days)
-      let mergedRemoteSubs = remoteSubs;
-      const pendingBonuses = findPendingAutoReferralBonuses(remoteUsers, remoteSubs);
+      let mergedRemoteSubs = effectiveSubs;
+      const pendingBonuses = findPendingAutoReferralBonuses(effectiveUsers, effectiveSubs);
       if (pendingBonuses.length > 0) {
         const awarded: TaskSubmission[] = [];
         for (const bonusSub of pendingBonuses) {
@@ -291,7 +340,7 @@ export function useChallengeApp() {
         }
         if (awarded.length > 0) {
           const awardedIds = new Set(awarded.map((a) => a.id));
-          mergedRemoteSubs = [...awarded, ...remoteSubs.filter((s) => !awardedIds.has(s.id))];
+          mergedRemoteSubs = [...awarded, ...effectiveSubs.filter((s) => !awardedIds.has(s.id))];
         }
       }
 
@@ -550,6 +599,25 @@ export function useChallengeApp() {
       `tariq-admin-reminder-${activeAdminReminder.id}`
     );
   }, [activeUser, activeAdminReminder]);
+
+  const activeUserInactivityStatus = useMemo<UserInactivityStatus | null>(() => {
+    if (!activeUser) return null;
+    return evaluateUserInactivity(activeUser, submissions);
+  }, [activeUser, submissions]);
+
+  // Automatically notify the participant once on Day 14 and once on Day 15 of consecutive inactivity
+  useEffect(() => {
+    if (!activeUser || !activeUserInactivityStatus) return;
+    const { stage } = activeUserInactivityStatus;
+    if (stage !== 'warning_day_14' && stage !== 'warning_day_15') return;
+    const todayIso = toIsoString(todayFastDate());
+    const key = `inactivity_${stage}_${activeUser.id}`;
+    if (localStore.hasFiredReminderToday(todayIso, key)) return;
+    localStore.markReminderFiredToday(todayIso, key);
+    const { title, body } = buildInactivityWarningContent(stage, activeUser.fullName);
+    showToast(`${title} — ${body}`);
+    void showLocalOrSwNotification(title, body, `tariq-${key}-${todayIso}`);
+  }, [activeUser, activeUserInactivityStatus, showToast]);
 
   const dismissAdminReminder = useCallback(
     (reminderId: string) => {
@@ -2431,6 +2499,7 @@ export function useChallengeApp() {
     initialReferralCode,
     referralCodeByUserId,
     activeUserReferralSummary,
+    activeUserInactivityStatus,
     appConfig,
     activeAdminReminder,
     reminderSettings,

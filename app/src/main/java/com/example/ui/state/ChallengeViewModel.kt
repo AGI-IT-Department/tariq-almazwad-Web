@@ -11,6 +11,7 @@ import com.example.data.ChallengeRepository
 import com.example.data.ChallengeTask
 import com.example.data.ExcelExporter
 import com.example.data.FastDate
+import com.example.data.InactivityEngine
 import com.example.data.LeaderboardEntry
 import com.example.data.OfficialReadingPlan
 import com.example.data.PreferencesManager
@@ -19,6 +20,7 @@ import com.example.data.ReminderSettings
 import com.example.data.SubmissionStatus
 import com.example.data.SupabaseClient
 import com.example.data.TaskSubmission
+import com.example.data.UserInactivityStatus
 import com.example.data.UserReferralSummary
 import com.example.data.YouthUser
 import com.example.notifications.ReminderScheduler
@@ -55,6 +57,7 @@ data class AppUiState(
     val activeUserRankEntry: LeaderboardEntry? = null,
     val referralCodeByUserId: Map<String, String> = emptyMap(),
     val activeUserReferralSummary: UserReferralSummary? = null,
+    val activeUserInactivityStatus: UserInactivityStatus? = null,
     val appConfig: AppConfigEntity = AppConfigEntity(),
     val activeAdminReminder: OfficialReadingPlan.AdminReminderBroadcast? = null,
     val reminderSettings: ReminderSettings = ReminderSettings(),
@@ -119,6 +122,9 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
         val activeReferralSummary = activeUser?.let { u ->
             ReferralEngine.getUserReferralSummary(u.id, data.users, data.submissions)
         }
+        val activeInactivityStatus = activeUser?.let { u ->
+            InactivityEngine.evaluateUserInactivity(u, data.submissions)
+        }
         val isTrialNow = com.example.data.FastCalendar.isTrialMode()
         val pendingSubs = data.submissions
             .filter {
@@ -168,6 +174,7 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
             activeUserRankEntry = activeRank,
             referralCodeByUserId = referralCodeByUserId,
             activeUserReferralSummary = activeReferralSummary,
+            activeUserInactivityStatus = activeInactivityStatus,
             appConfig = data.config,
             activeAdminReminder = activeAdminReminder,
             reminderSettings = reminders,
@@ -213,6 +220,44 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
                     message = reminder.message
                 )
                 emitMessage("🔔 ${reminder.title}")
+            }
+        }
+
+        // Listen for automatic Day 14 & Day 15 inactivity warnings
+        viewModelScope.launch {
+            repository.inactivityWarningEvents.collect { (title, body) ->
+                ReminderScheduler.showNotificationNow(
+                    context = appContext,
+                    notificationId = ReminderScheduler.ID_INACTIVITY_DAY_15,
+                    title = title,
+                    message = body
+                )
+                emitMessage("$title — $body")
+            }
+        }
+
+        // Listen for automatic end-of-Day-15 removal notices
+        viewModelScope.launch {
+            repository.inactivityRemovalEvents.collect { msg ->
+                ReminderScheduler.scheduleInactivityWarnings(appContext, null, null)
+                emitMessage(msg)
+            }
+        }
+
+        // Keep background Day 14 & Day 15 alarms automatically aligned with latest user activity
+        viewModelScope.launch {
+            var lastScheduledKey = ""
+            uiState.collect { state ->
+                if (state.isLoading) return@collect
+                val key = "${state.activeUser?.id.orEmpty()}|${state.activeUserInactivityStatus?.lastActivityIso.orEmpty()}"
+                if (key != lastScheduledKey) {
+                    lastScheduledKey = key
+                    ReminderScheduler.scheduleInactivityWarnings(
+                        context = appContext,
+                        user = state.activeUser,
+                        lastActivityDate = state.activeUserInactivityStatus?.lastActivityDate
+                    )
+                }
             }
         }
 

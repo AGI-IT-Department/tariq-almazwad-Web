@@ -52,6 +52,14 @@ class ChallengeRepository(
     private val _adminReminderEvents = MutableSharedFlow<OfficialReadingPlan.AdminReminderBroadcast>(extraBufferCapacity = 4)
     val adminReminderEvents: SharedFlow<OfficialReadingPlan.AdminReminderBroadcast> = _adminReminderEvents.asSharedFlow()
 
+    private val _inactivityWarningEvents = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 4)
+    val inactivityWarningEvents: SharedFlow<Pair<String, String>> = _inactivityWarningEvents.asSharedFlow()
+
+    private val _inactivityRemovalEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val inactivityRemovalEvents: SharedFlow<String> = _inactivityRemovalEvents.asSharedFlow()
+
+    private val attemptedAutoDeleteIds = HashSet<String>()
+
     companion object {
         private const val DUPLICATE_TASK_ID = "task_incarnation_reading"
         private const val LEGACY_WEEKLY_QUIZ_ID = "task_weekly_quiz"
@@ -108,12 +116,13 @@ class ChallengeRepository(
                     taskDao.upsertAll(missingAddons)
                 }
             }
-            val remoteUsers = supabase.fetchUsers().getOrThrow()
-            if (remoteUsers.isNotEmpty()) {
+            val rawRemoteUsers = supabase.fetchUsers().getOrThrow()
+            val rawRemoteSubs = supabase.fetchSubmissions().getOrThrow()
+            val (remoteUsers, cleanedRemoteSubs) = reconcileExpiredInactiveUsers(rawRemoteUsers, rawRemoteSubs)
+            if (remoteUsers.isNotEmpty() || rawRemoteUsers.isNotEmpty()) {
                 userDao.replaceAll(remoteUsers)
             }
-            val remoteSubs = supabase.fetchSubmissions().getOrThrow()
-            val mergedRemoteSubs = reconcilePendingReferralBonuses(remoteUsers, remoteSubs)
+            val mergedRemoteSubs = reconcilePendingReferralBonuses(remoteUsers, cleanedRemoteSubs)
             submissionDao.replaceAll(mergedRemoteSubs)
             val remoteConfig = supabase.fetchAppConfig().getOrNull()
             if (remoteConfig != null) {
@@ -121,7 +130,60 @@ class ChallengeRepository(
                 checkAndEmitAdminReminder(remoteConfig)
             }
             checkAndEmitPointsApproval(remoteUsers, mergedRemoteSubs)
+            checkAndEmitInactivityWarning(remoteUsers, mergedRemoteSubs)
         }
+    }
+
+    private suspend fun reconcileExpiredInactiveUsers(
+        remoteUsers: List<YouthUser>,
+        remoteSubs: List<TaskSubmission>,
+        today: FastDate = FastDate.today()
+    ): Pair<List<YouthUser>, List<TaskSubmission>> {
+        val expired = InactivityEngine.findExpiredInactiveUsers(remoteUsers, remoteSubs, today)
+            .filter { it.user.id !in attemptedAutoDeleteIds }
+        if (expired.isEmpty()) return remoteUsers to remoteSubs
+
+        val deletedIds = HashSet<String>()
+        for (item in expired) {
+            attemptedAutoDeleteIds.add(item.user.id)
+            val delRes = supabase.deleteUser(item.user.id)
+            if (delRes.isSuccess) {
+                deletedIds.add(item.user.id)
+            } else {
+                attemptedAutoDeleteIds.remove(item.user.id)
+            }
+        }
+        if (deletedIds.isEmpty()) return remoteUsers to remoteSubs
+
+        val remainingUsers = remoteUsers.filterNot { it.id in deletedIds }
+        val remainingSubs = remoteSubs.filterNot { it.userId in deletedIds }
+        val activeUid = preferences.activeUserIdFlow.first()
+        if (activeUid != null && activeUid in deletedIds) {
+            preferences.setActiveUserId(null)
+            _inactivityRemovalEvents.tryEmit(
+                "تم حذف حسابك تلقائياً لمرور أكثر من 15 يوماً متواصلة بدون تفاعل أو إكمال أي مهمة — يمكنك التسجيل من جديد والبدء الآن!"
+            )
+        }
+        return remainingUsers to remainingSubs
+    }
+
+    private suspend fun checkAndEmitInactivityWarning(
+        users: List<YouthUser>,
+        submissions: List<TaskSubmission>,
+        today: FastDate = FastDate.today()
+    ) {
+        val activeUid = preferences.activeUserIdFlow.first() ?: return
+        val user = users.firstOrNull { it.id == activeUid } ?: return
+        val status = InactivityEngine.evaluateUserInactivity(user, submissions, today)
+        if (status.stage != InactivityStage.WARNING_DAY_14 && status.stage != InactivityStage.WARNING_DAY_15) {
+            return
+        }
+        val warningKey = "${today.toIsoString()}_${status.stage.name}"
+        if (preferences.getLastNotifiedInactivityKey(activeUid) == warningKey) return
+        preferences.markInactivityNotified(activeUid, warningKey)
+        _inactivityWarningEvents.tryEmit(
+            InactivityEngine.buildWarningNotificationContent(status.stage, user.fullName)
+        )
     }
 
     private suspend fun reconcilePendingReferralBonuses(

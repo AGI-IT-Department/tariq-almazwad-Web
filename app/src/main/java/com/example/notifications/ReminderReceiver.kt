@@ -8,6 +8,8 @@ import com.example.data.AutoContentBank
 import com.example.data.BibleReadingPlan
 import com.example.data.FastCalendar
 import com.example.data.FastDate
+import com.example.data.InactivityEngine
+import com.example.data.InactivityStage
 import com.example.data.PreferencesManager
 import com.example.data.ReminderSettings
 import com.example.data.SpiritualGuides
@@ -53,6 +55,30 @@ class ReminderReceiver : BroadcastReceiver() {
             try {
                 val prefs = PreferencesManager(appContext)
                 prefs.ensureOptInRemindersMigration()
+
+                // Account-protection inactivity alerts (Day 14 & Day 15) verify live activity in Room
+                if (reminderType == ReminderScheduler.TYPE_INACTIVITY_WARNING ||
+                    id == ReminderScheduler.ID_INACTIVITY_DAY_14 ||
+                    id == ReminderScheduler.ID_INACTIVITY_DAY_15
+                ) {
+                    val activeUid = prefs.activeUserIdFlow.first() ?: return@launch
+                    val db = AppDatabase.getInstance(appContext)
+                    val user = db.youthUserDao().observeAllUsers().first().firstOrNull { it.id == activeUid }
+                        ?: return@launch
+                    val allSubs = db.taskSubmissionDao().observeAllSubmissions().first()
+                    val status = InactivityEngine.evaluateUserInactivity(user, allSubs)
+                    if (status.stage == InactivityStage.WARNING_DAY_14 ||
+                        status.stage == InactivityStage.WARNING_DAY_15
+                    ) {
+                        val (title, body) = InactivityEngine.buildWarningNotificationContent(
+                            status.stage,
+                            user.fullName
+                        )
+                        ReminderScheduler.showNotificationNow(appContext, id, title, body)
+                    }
+                    return@launch
+                }
+
                 val settings = prefs.getReminderSettingsSnapshot()
 
                 // Strictly enforce opt-in: if the user has NOT explicitly enabled this personal

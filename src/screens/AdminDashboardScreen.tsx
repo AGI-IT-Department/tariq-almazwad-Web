@@ -58,6 +58,12 @@ import {
 import { AutoWeeklyQuizModal } from '../components/AutoWeeklyQuizModal';
 import { AdminAnalyticsTab } from '../components/AdminAnalyticsTab';
 import { AdminReminderModal } from '../components/AdminReminderModal';
+import {
+  type UserInactivityStatus,
+  buildInactivityWhatsAppMessage,
+  evaluateUserInactivity,
+  findAtRiskInactiveUsers,
+} from '../lib/inactivityPolicy';
 import { APP_ASSETS } from '../lib/assets';
 import {
   REFERRAL_BONUS_POINTS,
@@ -1726,6 +1732,19 @@ const LeaderboardUsersTab: React.FC<{
 
   const hasActiveFilter = Boolean(normalizedQuery || selectedTaskId);
 
+  const atRiskInactiveUsers = useMemo(
+    () => findAtRiskInactiveUsers(allUsers, allSubmissions),
+    [allUsers, allSubmissions]
+  );
+
+  const inactivityByUserId = useMemo(() => {
+    const map = new Map<string, UserInactivityStatus>();
+    for (const u of allUsers) {
+      map.set(u.id, evaluateUserInactivity(u, allSubmissions));
+    }
+    return map;
+  }, [allUsers, allSubmissions]);
+
   return (
     <div className="space-y-2.5">
       <div className="space-y-2 rounded-[18px] bg-midnight p-3.5 text-white shadow-sm">
@@ -1735,7 +1754,7 @@ const LeaderboardUsersTab: React.FC<{
         <p className="text-xs leading-relaxed text-white/90">
           {FastCalendar.isTrialMode()
             ? 'الوضع التجريبي مفعل حالياً 🧪 • اضغط على أي اسم لفتح التفاصيل والإجراءات.'
-            : 'الترتيب الرسمي الحصري (30/11/2026 — 5/1/2027) • اضغط على أي اسم لفتح التفاصيل.'}
+            : 'الترتيب الرسمي الحصري (30/11/2026 — 5/1/2027) • يُحذف تلقائياً من يتجاوز 15 يوماً بدون تفاعل بعد تنبيه يوم 14 و 15.'}
         </p>
         <div className="grid grid-cols-2 gap-2">
           <button
@@ -1757,6 +1776,63 @@ const LeaderboardUsersTab: React.FC<{
           </button>
         </div>
       </div>
+
+      {/* Automatic Day 14 & Day 15 Inactivity Alert Panel */}
+      {atRiskInactiveUsers.length > 0 && (
+        <div
+          data-testid="admin_inactivity_risk_panel"
+          className="space-y-2 rounded-[16px] border border-rose-300 bg-rose-50/90 p-3 shadow-2xs"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-extrabold text-rose-900">
+              🚨 تنبيه خمول تلقائي (يوم 14 و 15) — {atRiskInactiveUsers.length} مشارك قبل الحذف التلقائي
+            </span>
+          </div>
+          <div className="space-y-1.5">
+            {atRiskInactiveUsers.map((st) => {
+              const isDay15 = st.stage === 'warning_day_15';
+              return (
+                <div
+                  key={st.user.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-rose-200/80 bg-white px-2.5 py-1.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-xs font-bold text-ink-deep">
+                        {st.user.fullName}
+                      </span>
+                      <span
+                        className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-extrabold text-white ${
+                          isDay15 ? 'bg-rose-600' : 'bg-amber-600'
+                        }`}
+                      >
+                        {isDay15 ? 'اليوم 15 — يُحذف آخر اليوم' : 'اليوم 14 بدون تفاعل'}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-ink-muted">
+                      آخر نشاط: {st.lastActivityIso}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!st.user.phone.trim()) {
+                        onNoPhoneFeedback();
+                      } else {
+                        openWhatsAppChat(st.user.phone, buildInactivityWhatsAppMessage(st));
+                      }
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-whatsapp px-2.5 py-1.5 text-[10.5px] font-bold text-white transition hover:opacity-95"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" />
+                    <span>تذكير واتساب</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Search by Name, Phone, Task Name, or Registration Date */}
       <div className="relative">
@@ -1947,6 +2023,22 @@ const LeaderboardUsersTab: React.FC<{
                           #{referralCodeByUserId.get(entry.user.id)}
                         </span>
                       )}
+                      {(() => {
+                        const inact = inactivityByUserId.get(entry.user.id);
+                        if (!inact || (inact.stage !== 'warning_day_14' && inact.stage !== 'warning_day_15')) {
+                          return null;
+                        }
+                        const is15 = inact.stage === 'warning_day_15';
+                        return (
+                          <span
+                            className={`shrink-0 rounded-full px-1.5 py-0 text-[9.5px] font-extrabold text-white ${
+                              is15 ? 'bg-rose-600' : 'bg-amber-600'
+                            }`}
+                          >
+                            {is15 ? '🚨 يوم 15 (آخر يوم)' : '⏰ 14 يوم خمول'}
+                          </span>
+                        );
+                      })()}
                       {matchedTaskSummary && (
                         <span className="truncate text-[10.5px] font-semibold text-status-approved">
                           • ✓ {matchedTaskSummary}

@@ -76,6 +76,10 @@ import {
   requestBrowserNotificationPermission,
 } from '../lib/notifications';
 import { localStore } from '../lib/storage';
+import {
+  type UserInactivityStatus,
+  buildInactivityWarningContent,
+} from '../lib/inactivityPolicy';
 
 interface DailyTasksScreenProps {
   user: YouthUser;
@@ -106,6 +110,7 @@ interface DailyTasksScreenProps {
   onLogout: () => void;
   onFeedback: (msg: string) => void;
   myReferralCode?: string;
+  inactivityStatus?: UserInactivityStatus | null;
 }
 
 const FREQUENCY_SECTIONS: Array<{
@@ -135,6 +140,7 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
   onLogout,
   onFeedback,
   myReferralCode,
+  inactivityStatus,
 }) => {
   const today = useMemo(() => todayFastDate(), []);
   const currentDay = FastCalendar.currentFastDayIndex(today);
@@ -559,6 +565,57 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Automatic Day 14 / Day 15 Consecutive Inactivity Warning Banner */}
+      {inactivityStatus &&
+        (inactivityStatus.stage === 'warning_day_14' ||
+          inactivityStatus.stage === 'warning_day_15') && (() => {
+          const isFinalDay = inactivityStatus.stage === 'warning_day_15';
+          const { title, body } = buildInactivityWarningContent(
+            inactivityStatus.stage,
+            user.fullName
+          );
+          return (
+            <section
+              data-testid="inactivity_warning_banner"
+              className={`rounded-[18px] border-2 p-3 shadow-sm ${
+                isFinalDay
+                  ? 'border-rose-500 bg-rose-50 text-rose-950'
+                  : 'border-amber-500 bg-amber-50 text-amber-950'
+              }`}
+            >
+              <div className="flex items-start gap-2.5">
+                <div
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white shadow-xs ${
+                    isFinalDay ? 'bg-rose-600' : 'bg-amber-600'
+                  }`}
+                >
+                  <AlertCircle className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <span
+                      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-extrabold text-white ${
+                        isFinalDay ? 'bg-rose-600' : 'bg-amber-600'
+                      }`}
+                    >
+                      {isFinalDay
+                        ? 'اليوم 15 والأخير • الحذف نهاية اليوم'
+                        : 'اليوم 14 • متبقي يوم واحد فقط'}
+                    </span>
+                    <span className="text-[10px] font-bold opacity-80">
+                      آخر نشاط: {inactivityStatus.lastActivityIso}
+                    </span>
+                  </div>
+                  <h3 className="text-xs font-extrabold">{title}</h3>
+                  <p className="text-[11px] leading-relaxed font-medium opacity-95">
+                    {body}
+                  </p>
+                </div>
+              </div>
+            </section>
+          );
+        })()}
 
       {/* Compact Single-Row Share & Referral Bonus Shortcut */}
       {myReferralCode && (

@@ -107,6 +107,8 @@ import com.example.data.AutoWeeklyQuiz
 import com.example.data.ChallengeTask
 import com.example.data.ExcelExporter
 import com.example.data.FastCalendar
+import com.example.data.InactivityEngine
+import com.example.data.InactivityStage
 import com.example.data.LeaderboardEntry
 import com.example.data.OfficialReadingPlan
 import com.example.data.ParticipantExcelReportInput
@@ -115,6 +117,7 @@ import com.example.data.SubmissionStatus
 import com.example.data.TaskFrequency
 import com.example.data.TaskSubmission
 import com.example.data.YouthUser
+import com.example.ui.components.APP_PUBLIC_SHARE_URL
 import com.example.ui.components.AutoWeeklyQuizDialog
 import com.example.ui.components.formatTimestampArabic
 import com.example.ui.components.openWhatsAppChat
@@ -2481,6 +2484,13 @@ private fun AdminLeaderboardAndUsersTab(
     }
     val hasActiveFilter = normalizedQuery.isNotEmpty() || selectedTaskId != null
 
+    val atRiskInactiveUsers = remember(allUsers, allSubmissions) {
+        InactivityEngine.findAtRiskInactiveUsers(allUsers, allSubmissions)
+    }
+    val inactivityByUserId = remember(allUsers, allSubmissions) {
+        allUsers.associate { u -> u.id to InactivityEngine.evaluateUserInactivity(u, allSubmissions) }
+    }
+
     LazyColumn(
         modifier = Modifier
             .widthIn(max = 640.dp)
@@ -2509,7 +2519,7 @@ private fun AdminLeaderboardAndUsersTab(
                         text = if (FastCalendar.isTrialMode()) {
                             "الوضع التجريبي مفعل حالياً 🧪 • اضغط على أي اسم لفتح التفاصيل والإجراءات."
                         } else {
-                            "الترتيب الرسمي الحصري (30/11/2026 — 5/1/2027) • اضغط على أي اسم لفتح التفاصيل."
+                            "الترتيب الرسمي الحصري (30/11/2026 — 5/1/2027) • يُحذف تلقائياً من يتجاوز 15 يوماً بدون تفاعل بعد تنبيه يوم 14 و 15."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.88f)
@@ -2573,6 +2583,116 @@ private fun AdminLeaderboardAndUsersTab(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Automatic Day 14 & Day 15 Inactivity Alert Panel
+        if (atRiskInactiveUsers.isNotEmpty()) {
+            item(key = "admin_inactivity_risk_panel") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = RejectedRedBg,
+                    border = BorderStroke(1.dp, RejectedRed.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_inactivity_risk_panel")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(11.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Text(
+                            text = "🚨 تنبيه خمول تلقائي (يوم 14 و 15) — ${atRiskInactiveUsers.size} مشارك قبل الحذف التلقائي",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = RejectedRed
+                        )
+                        atRiskInactiveUsers.forEach { st ->
+                            val isDay15 = st.stage == InactivityStage.WARNING_DAY_15
+                            val stageColor = if (isDay15) RejectedRed else PendingAmber
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(0.8.dp, stageColor.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 9.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Text(
+                                                text = st.user.fullName,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            Surface(
+                                                color = stageColor,
+                                                shape = RoundedCornerShape(50)
+                                            ) {
+                                                Text(
+                                                    text = if (isDay15) "يوم 15 • يُحذف آخر اليوم" else "يوم 14 خمول",
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = Color.White,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "آخر نشاط: ${st.lastActivityIso}",
+                                            fontSize = 9.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Button(
+                                        onClick = {
+                                            if (st.user.phone.isBlank()) {
+                                                onNoPhoneFeedback()
+                                            } else {
+                                                openWhatsAppChat(
+                                                    context,
+                                                    st.user.phone,
+                                                    InactivityEngine.buildWhatsAppWarningMessage(st, APP_PUBLIC_SHARE_URL)
+                                                )
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = WhatsAppGreen),
+                                        shape = RoundedCornerShape(9.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.testTag("admin_inactivity_wa_${st.user.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Chat,
+                                            contentDescription = "تذكير واتساب",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "تذكير واتساب",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -2867,6 +2987,26 @@ private fun AdminLeaderboardAndUsersTab(
                                                 fontSize = 9.5.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (isDark) BrightGold else MidnightTeal,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                    val userInact = inactivityByUserId[entry.user.id]
+                                    if (userInact != null &&
+                                        (userInact.stage == InactivityStage.WARNING_DAY_14 ||
+                                            userInact.stage == InactivityStage.WARNING_DAY_15)
+                                    ) {
+                                        val is15 = userInact.stage == InactivityStage.WARNING_DAY_15
+                                        Surface(
+                                            color = if (is15) RejectedRed else PendingAmber,
+                                            shape = RoundedCornerShape(50)
+                                        ) {
+                                            Text(
+                                                text = if (is15) "🚨 يوم 15" else "⏰ 14 يوم",
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color.White,
                                                 maxLines = 1,
                                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                             )

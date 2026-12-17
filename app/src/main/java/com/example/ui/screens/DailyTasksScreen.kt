@@ -93,6 +93,8 @@ import com.example.data.AutoContentBank
 import com.example.data.ChallengeTask
 import com.example.data.FastCalendar
 import com.example.data.FastDate
+import com.example.data.InactivityEngine
+import com.example.data.InactivityStage
 import com.example.data.JesusPrayerItem
 import com.example.data.OfficialBibleDayPlan
 import com.example.data.OfficialReadingPlan
@@ -124,6 +126,8 @@ import com.example.ui.theme.MidnightTealDark
 import com.example.ui.theme.NativityBurgundy
 import com.example.ui.theme.PendingAmber
 import com.example.ui.theme.PendingAmberBg
+import com.example.ui.theme.RejectedRed
+import com.example.ui.theme.RejectedRedBg
 import com.example.ui.theme.WarmGold
 
 private data class TaskGroupSection(
@@ -731,6 +735,99 @@ fun DailyTasksScreen(
                                 trackColor = Color.White.copy(alpha = 0.22f),
                                 strokeCap = StrokeCap.Round
                             )
+                        }
+                    }
+                }
+            }
+
+            // Automatic Day 14 / Day 15 Consecutive Inactivity Warning Banner
+            uiState.activeUserInactivityStatus?.let { inact ->
+                if (inact.stage == InactivityStage.WARNING_DAY_14 ||
+                    inact.stage == InactivityStage.WARNING_DAY_15
+                ) {
+                    val isFinalDay = inact.stage == InactivityStage.WARNING_DAY_15
+                    val (warnTitle, warnBody) = InactivityEngine.buildWarningNotificationContent(
+                        inact.stage,
+                        user.fullName
+                    )
+                    val accent = if (isFinalDay) RejectedRed else PendingAmber
+                    val bgTint = if (isFinalDay) RejectedRedBg else PendingAmberBg
+                    item(key = "inactivity_warning_banner") {
+                        Surface(
+                            color = bgTint,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.5.dp, accent),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("inactivity_warning_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    color = accent,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.ErrorOutline,
+                                            contentDescription = "تنبيه عدم التفاعل",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Surface(
+                                            color = accent,
+                                            shape = RoundedCornerShape(50)
+                                        ) {
+                                            Text(
+                                                text = if (isFinalDay) {
+                                                    "اليوم 15 والأخير • الحذف نهاية اليوم"
+                                                } else {
+                                                    "اليوم 14 • متبقي يوم واحد فقط"
+                                                },
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = "آخر نشاط: ${inact.lastActivityIso}",
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = accent
+                                        )
+                                    }
+                                    Text(
+                                        text = warnTitle,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = accent
+                                    )
+                                    Text(
+                                        text = warnBody,
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
                         }
                     }
                 }
