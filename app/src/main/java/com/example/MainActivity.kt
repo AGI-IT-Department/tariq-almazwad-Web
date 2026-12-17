@@ -216,6 +216,7 @@ fun TariqAlMazwadApp(
                     onSendAdminReminder = viewModel::sendAdminReminder,
                     onExportCsv = viewModel::exportLeaderboardCsv,
                     onChangeAdminPin = viewModel::changeAdminPin,
+                    onAdminUnlinkReferral = viewModel::adminUnlinkReferral,
                     onFeedback = { msg ->
                         coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
                     },
@@ -231,6 +232,7 @@ fun TariqAlMazwadApp(
                 LoginScreen(
                     isSyncing = uiState.isSyncing,
                     isSupabaseLive = uiState.isSupabaseLive,
+                    allUsers = uiState.allUsers,
                     onLoginOrRegister = viewModel::loginOrRegister,
                     onOpenAdmin = viewModel::openAdmin,
                     modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding())
@@ -376,7 +378,17 @@ fun TariqAlMazwadApp(
                             )
                             YouthTab.MY_RANK -> MyRankScreen(
                                 uiState = uiState,
-                                onOpenEditProfile = { showEditProfileDialog = true }
+                                onOpenEditProfile = { showEditProfileDialog = true },
+                                onLinkReferralCode = viewModel::linkReferralCode,
+                                onFeedback = { msg ->
+                                    coroutineScope.launch {
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        snackbarHostState.showSnackbar(
+                                            message = msg,
+                                            duration = if (msg.length > 80) SnackbarDuration.Long else SnackbarDuration.Short
+                                        )
+                                    }
+                                }
                             )
                         }
                     }

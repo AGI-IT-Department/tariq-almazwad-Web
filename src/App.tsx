@@ -96,12 +96,16 @@ export const App: React.FC = () => {
           onSendAdminReminder={app.sendAdminReminder}
           onExportCsv={app.exportLeaderboardCsv}
           onChangeAdminPin={app.changeAdminPin}
+          referralCodeByUserId={app.referralCodeByUserId}
+          onAdminUnlinkReferral={app.adminUnlinkReferral}
           onFeedback={app.showToast}
         />
       ) : !app.activeUser ? (
         <LoginScreen
           isSyncing={app.isSyncing}
           isSupabaseLive={app.isSupabaseLive}
+          initialReferralCode={app.initialReferralCode}
+          allUsers={app.allUsers}
           onLoginOrRegister={app.loginOrRegister}
           onOpenAdmin={app.openAdmin}
         />
@@ -133,6 +137,7 @@ export const App: React.FC = () => {
                 onOpenReminders={() => setShowReminders(true)}
                 onLogout={() => setShowLogoutConfirm(true)}
                 onFeedback={app.showToast}
+                myReferralCode={app.activeUserReferralSummary?.myCode}
               />
             )}
             {app.selectedTab === 'plan' && (
@@ -155,7 +160,13 @@ export const App: React.FC = () => {
                 user={app.activeUser}
                 rankEntry={app.activeUserRankEntry}
                 totalParticipants={app.leaderboard.length}
+                allUsers={app.allUsers}
+                allSubmissions={app.allSubmissions}
+                referralSummary={app.activeUserReferralSummary}
+                initialReferralCode={app.initialReferralCode}
+                onLinkReferralCode={app.linkReferralCode}
                 onOpenEditProfile={() => setShowEditProfile(true)}
+                onFeedback={app.showToast}
               />
             )}
           </main>

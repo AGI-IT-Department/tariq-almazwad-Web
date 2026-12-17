@@ -173,7 +173,8 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
   // Valid non-bonus submissions according to selected inclusion mode
   const validSubmissions = useMemo(() => {
     return allSubmissions.filter((s) => {
-      if ((s.periodKey || '').startsWith('BONUS_')) return false;
+      const pk = s.periodKey || '';
+      if (pk.startsWith('BONUS_') || pk === 'REF_LINK' || pk.startsWith('REF_BONUS_')) return false;
       if (s.status === 'rejected') return false;
       if (inclusionMode === 'approved_only') return s.status === 'approved';
       return s.status === 'approved' || s.status === 'pending';
@@ -618,12 +619,24 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
       Math.round((distinctActiveYouth / safeUsersCount) * 100)
     );
 
-    const approvedTotal = allSubmissions.filter(
-      (s) => s.status === 'approved' && !(s.periodKey || '').startsWith('BONUS_')
-    ).length;
-    const pendingTotal = allSubmissions.filter(
-      (s) => s.status === 'pending' && !(s.periodKey || '').startsWith('BONUS_')
-    ).length;
+    const approvedTotal = allSubmissions.filter((s) => {
+      const pk = s.periodKey || '';
+      return (
+        s.status === 'approved' &&
+        !pk.startsWith('BONUS_') &&
+        pk !== 'REF_LINK' &&
+        !pk.startsWith('REF_BONUS_')
+      );
+    }).length;
+    const pendingTotal = allSubmissions.filter((s) => {
+      const pk = s.periodKey || '';
+      return (
+        s.status === 'pending' &&
+        !pk.startsWith('BONUS_') &&
+        pk !== 'REF_LINK' &&
+        !pk.startsWith('REF_BONUS_')
+      );
+    }).length;
 
     return {
       todayDailyPct,

@@ -113,14 +113,38 @@ class ChallengeRepository(
                 userDao.replaceAll(remoteUsers)
             }
             val remoteSubs = supabase.fetchSubmissions().getOrThrow()
-            submissionDao.replaceAll(remoteSubs)
+            val mergedRemoteSubs = reconcilePendingReferralBonuses(remoteUsers, remoteSubs)
+            submissionDao.replaceAll(mergedRemoteSubs)
             val remoteConfig = supabase.fetchAppConfig().getOrNull()
             if (remoteConfig != null) {
                 configDao.upsert(remoteConfig)
                 checkAndEmitAdminReminder(remoteConfig)
             }
-            checkAndEmitPointsApproval(remoteUsers, remoteSubs)
+            checkAndEmitPointsApproval(remoteUsers, mergedRemoteSubs)
         }
+    }
+
+    private suspend fun reconcilePendingReferralBonuses(
+        users: List<YouthUser>,
+        submissions: List<TaskSubmission>,
+        today: FastDate = FastDate.today()
+    ): List<TaskSubmission> {
+        val pendingBonuses = ReferralEngine.findPendingAutoReferralBonuses(users, submissions, today)
+        if (pendingBonuses.isEmpty()) return submissions
+        val awarded = mutableListOf<TaskSubmission>()
+        for (bonusSub in pendingBonuses) {
+            if (supabase.isConfigured) {
+                if (supabase.upsertSubmission(bonusSub).isSuccess) {
+                    awarded.add(bonusSub)
+                }
+            } else {
+                awarded.add(bonusSub)
+            }
+        }
+        if (awarded.isEmpty()) return submissions
+        awarded.forEach { submissionDao.upsert(it) }
+        val awardedIds = awarded.mapTo(HashSet()) { it.id }
+        return awarded + submissions.filterNot { it.id in awardedIds }
     }
 
     private suspend fun checkAndEmitAdminReminder(config: AppConfigEntity) {
@@ -295,11 +319,13 @@ class ChallengeRepository(
     suspend fun loginOrRegisterYouth(
         fullName: String,
         pin: String,
-        phone: String
+        phone: String,
+        referralCode: String = ""
     ): Result<String> {
         val cleanName = fullName.trim()
         val cleanPin = normalizeDigitsToAscii(pin)
         val cleanPhone = normalizeDigitsToAscii(phone)
+        val cleanRefCode = ReferralEngine.normalizeReferralDigits(referralCode)
         val phoneDigitsCount = cleanPhone.count { it in '0'..'9' }
         val newPhoneKey = canonicalPhoneKey(cleanPhone)
 
@@ -315,10 +341,10 @@ class ChallengeRepository(
         }
 
         val allUsers = userDao.getAllUsersOnce()
+        val allSubs = submissionDao.observeAllSubmissions().first()
         val existing = userDao.findByName(cleanName)
         return if (existing != null) {
             if (PinHasher.matches(cleanPin, existing.pinHash)) {
-                // If an existing user previously had no phone and just provided a valid unique one, save it
                 val phoneTakenByOther = newPhoneKey.isNotEmpty() && allUsers.any {
                     it.id != existing.id && canonicalPhoneKey(it.phone) == newPhoneKey
                 }
@@ -329,8 +355,37 @@ class ChallengeRepository(
                     }
                     userDao.upsert(updatedExisting)
                 }
+
+                var linkedMsg = ""
+                if (cleanRefCode.length == 5) {
+                    val alreadyLinked = allSubs.any {
+                        it.userId == existing.id && ReferralEngine.parseReferralLink(it) != null
+                    }
+                    val referrer = ReferralEngine.findUserByReferralCode(cleanRefCode, allUsers)
+                    val isMutual = referrer != null && allSubs.any {
+                        val parsed = ReferralEngine.parseReferralLink(it)
+                        parsed?.inviteeId == referrer.id && parsed.referrerId == existing.id
+                    }
+                    if (!alreadyLinked && referrer != null && referrer.id != existing.id && !isMutual) {
+                        val joinIso = ReferralEngine.defaultJoinDateForUser(existing, allSubs)
+                        val linkSub = ReferralEngine.buildReferralLinkSubmission(
+                            invitee = existing,
+                            referrer = referrer,
+                            referrerCode = cleanRefCode,
+                            joinDateIso = joinIso
+                        )
+                        val okRemote = !supabase.isConfigured || supabase.upsertSubmission(linkSub).isSuccess
+                        if (okRemote) {
+                            submissionDao.upsert(linkSub)
+                            val nextSubs = listOf(linkSub) + allSubs.filterNot { it.id == linkSub.id }
+                            reconcilePendingReferralBonuses(allUsers, nextSubs)
+                            linkedMsg = " • تم ربط دعوة ${referrer.fullName} 🎁"
+                        }
+                    }
+                }
+
                 preferences.setActiveUserId(existing.id)
-                Result.success("مرحباً بعودتك يا ${existing.fullName}!")
+                Result.success("مرحباً بعودتك يا ${existing.fullName}!$linkedMsg")
             } else {
                 Result.failure(IllegalArgumentException("الرقم السري غير صحيح لهذا الاسم. تواصل مع الخادم لإعادة تعيينه."))
             }
@@ -352,13 +407,25 @@ class ChallengeRepository(
                 }
             }
 
+            var resolvedReferrer: YouthUser? = null
+            if (cleanRefCode.isNotEmpty()) {
+                if (cleanRefCode.length != 5) {
+                    return Result.failure(IllegalArgumentException("كود الدعوة يجب أن يتكون من 5 أرقام فقط (أو اتركه فارغاً)"))
+                }
+                resolvedReferrer = ReferralEngine.findUserByReferralCode(cleanRefCode, allUsers)
+                if (resolvedReferrer == null) {
+                    return Result.failure(IllegalArgumentException("كود الدعوة غير موجود — تأكد من الرقم من الشخص الذي دعاك أو اتركه فارغاً"))
+                }
+            }
+
+            val now = System.currentTimeMillis()
             val newUser = YouthUser(
                 id = UUID.randomUUID().toString(),
                 fullName = cleanName,
                 phone = cleanPhone,
                 pinHash = PinHasher.hashPin(cleanPin),
                 bonusPoints = 0,
-                createdAt = System.currentTimeMillis()
+                createdAt = now
             )
             if (supabase.isConfigured) {
                 supabase.upsertUser(newUser).onFailure {
@@ -366,13 +433,119 @@ class ChallengeRepository(
                 }
             }
             userDao.upsert(newUser)
+
+            if (resolvedReferrer != null) {
+                val linkSub = ReferralEngine.buildReferralLinkSubmission(
+                    invitee = newUser,
+                    referrer = resolvedReferrer,
+                    referrerCode = cleanRefCode,
+                    joinDateIso = FastDate.today().toIsoString(),
+                    now = now
+                )
+                if (!supabase.isConfigured || supabase.upsertSubmission(linkSub).isSuccess) {
+                    submissionDao.upsert(linkSub)
+                }
+            }
+
             preferences.setActiveUserId(newUser.id)
             preferences.saveApprovalSnapshot(
                 newUser.id,
                 ApprovalSnapshot(emptySet(), 0)
             )
-            Result.success("تم تسجيلك بنجاح يا $cleanName! أهلاً بك في تحدي طريق المزود")
+            Result.success(
+                if (resolvedReferrer != null) {
+                    "تم تسجيلك بنجاح يا $cleanName! وتم ربط دعوتك بـ «${resolvedReferrer.fullName}» 🎁"
+                } else {
+                    "تم تسجيلك بنجاح يا $cleanName! أهلاً بك في تحدي طريق المزود"
+                }
+            )
         }
+    }
+
+    suspend fun linkReferralCode(
+        userId: String,
+        rawCode: String,
+        joinDateIso: String
+    ): Result<String> {
+        val cleanCode = ReferralEngine.normalizeReferralDigits(rawCode)
+        if (cleanCode.length != 5) {
+            return Result.failure(IllegalArgumentException("يرجى إدخال كود الدعوة المكوّن من 5 أرقام."))
+        }
+        val cleanJoin = joinDateIso.trim()
+        val todayIso = FastDate.today().toIsoString()
+        if (!Regex("""^\d{4}-\d{2}-\d{2}$""").matches(cleanJoin)) {
+            return Result.failure(IllegalArgumentException("يرجى إدخال تاريخ الدخول بصيغة صحيحة (YYYY-MM-DD)."))
+        }
+        if (cleanJoin > todayIso) {
+            return Result.failure(IllegalArgumentException("تاريخ الدخول لا يمكن أن يكون بعد تاريخ اليوم."))
+        }
+
+        if (supabase.isConfigured) {
+            syncFromSupabase()
+        }
+
+        val allUsers = userDao.getAllUsersOnce()
+        val allSubs = submissionDao.observeAllSubmissions().first()
+        val activeUser = allUsers.firstOrNull { it.id == userId }
+            ?: return Result.failure(IllegalStateException("تعذر العثور على بيانات حسابك حالياً."))
+
+        if (allSubs.any { it.userId == activeUser.id && ReferralEngine.parseReferralLink(it) != null }) {
+            return Result.failure(IllegalStateException("تم ربط حسابك بكود دعوة بالفعل ولا يمكن تغييره إلا من خلال الخادم."))
+        }
+
+        val referrer = ReferralEngine.findUserByReferralCode(cleanCode, allUsers)
+            ?: return Result.failure(IllegalArgumentException("كود الدعوة غير موجود — تأكد من الرقم الصحيح من الشخص الذي دعاك."))
+
+        if (referrer.id == activeUser.id) {
+            return Result.failure(IllegalArgumentException("لا يمكنك إدخال كود الدعوة الخاص بك لنفسك."))
+        }
+
+        val isMutual = allSubs.any {
+            val parsed = ReferralEngine.parseReferralLink(it)
+            parsed?.inviteeId == referrer.id && parsed.referrerId == activeUser.id
+        }
+        if (isMutual) {
+            return Result.failure(IllegalArgumentException("لا يمكن الربط المتبادل — «${referrer.fullName}» مسجّل بدعوة منك بالفعل."))
+        }
+
+        val linkSub = ReferralEngine.buildReferralLinkSubmission(
+            invitee = activeUser,
+            referrer = referrer,
+            referrerCode = cleanCode,
+            joinDateIso = cleanJoin
+        )
+        if (supabase.isConfigured) {
+            supabase.upsertSubmission(linkSub).onFailure {
+                return Result.failure(IllegalStateException("تعذر حفظ ربط الدعوة على الخادم: ${it.message}"))
+            }
+        }
+        submissionDao.upsert(linkSub)
+
+        val nextSubs = listOf(linkSub) + allSubs.filterNot { it.id == linkSub.id }
+        val reconciled = reconcilePendingReferralBonuses(allUsers, nextSubs)
+        val bonusAwarded = reconciled.any {
+            it.userId == referrer.id &&
+                it.periodKey == "${ReferralEngine.REFERRAL_BONUS_PERIOD_PREFIX}${activeUser.id}" &&
+                it.status == SubmissionStatus.APPROVED.key
+        }
+        val activeDays = ReferralEngine.countActiveDaysForInvitee(activeUser.id, cleanJoin, reconciled)
+        return Result.success(
+            if (bonusAwarded) {
+                "تم الربط بدعوة «${referrer.fullName}» وإضافة +${ReferralEngine.REFERRAL_BONUS_POINTS} نقطة بونص له تلقائياً لإكمالك $activeDays أيام نشاط! 🎉"
+            } else {
+                "تم ربط حسابك بدعوة «${referrer.fullName}» بنجاح! أيام نشاطك حالياً $activeDays/${ReferralEngine.REFERRAL_REQUIRED_ACTIVE_DAYS} — عند إكمال 7 أيام تُضاف +${ReferralEngine.REFERRAL_BONUS_POINTS} نقطة له تلقائياً ✨"
+            }
+        )
+    }
+
+    suspend fun adminUnlinkReferral(linkSubmissionId: String): Result<String> {
+        if (supabase.isConfigured) {
+            supabase.deleteSubmission(linkSubmissionId).onFailure {
+                return Result.failure(IllegalStateException("تعذر إلغاء ربط الدعوة: ${it.message}"))
+            }
+        }
+        submissionDao.deleteById(linkSubmissionId)
+        return Result.success("تم إلغاء ربط كود الدعوة بنجاح")
     }
 
     suspend fun logoutYouth() {
@@ -527,6 +700,11 @@ class ChallengeRepository(
             }
         }
         submissionDao.upsert(submission)
+        reconcilePendingReferralBonuses(
+            users = userDao.getAllUsersOnce(),
+            submissions = submissionDao.observeAllSubmissions().first(),
+            today = date
+        )
         return Result.success(
             if (isTrial) {
                 "تم إرسال «${task.title}» (وضع تجريبي 🧪 — النتيجة الرسمية تبدأ 30/11/2026)"
@@ -687,6 +865,11 @@ class ChallengeRepository(
             }
         }
         submissionDao.upsert(submission)
+        reconcilePendingReferralBonuses(
+            users = userDao.getAllUsersOnce(),
+            submissions = submissionDao.observeAllSubmissions().first(),
+            today = date
+        )
 
         val remText = when {
             remaining > 0 && needsAdminGate -> " • المحاولة الثانية تتطلب موافقة الأدمن"
@@ -1373,7 +1556,11 @@ class ChallengeRepository(
                 approvedTaskPoints = approvedTaskPts,
                 totalApprovedPoints = totalApproved,
                 pendingPoints = pendingSubs.sumOf { it.points },
-                approvedTasksCount = approvedSubs.count { it.points > 0 },
+                approvedTasksCount = approvedSubs.count {
+                    it.points > 0 &&
+                        !ReferralEngine.isReferralBonusSubmission(it) &&
+                        !ReferralEngine.isReferralLinkSubmission(it)
+                },
                 pendingTasksCount = pendingSubs.size
             )
         }.sortedWith(

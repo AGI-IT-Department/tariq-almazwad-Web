@@ -358,7 +358,15 @@ export function getUserMissingTaskTitles(
   const doneWeekly = new Set<string>();
   allSubmissions.forEach((s) => {
     if (s.userId !== userId) return;
-    if (s.status === 'rejected' || (s.periodKey || '').startsWith('BONUS_')) return;
+    const pk = s.periodKey || '';
+    if (
+      s.status === 'rejected' ||
+      pk.startsWith('BONUS_') ||
+      pk === 'REF_LINK' ||
+      pk.startsWith('REF_BONUS_')
+    ) {
+      return;
+    }
     if (s.periodKey === dailyKey) doneDaily.add(s.taskId);
     if (s.periodKey === weeklyKey) doneWeekly.add(s.taskId);
   });

@@ -105,6 +105,7 @@ interface DailyTasksScreenProps {
   onOpenReminders: () => void;
   onLogout: () => void;
   onFeedback: (msg: string) => void;
+  myReferralCode?: string;
 }
 
 const FREQUENCY_SECTIONS: Array<{
@@ -133,6 +134,7 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
   onOpenReminders,
   onLogout,
   onFeedback,
+  myReferralCode,
 }) => {
   const today = useMemo(() => todayFastDate(), []);
   const currentDay = FastCalendar.currentFastDayIndex(today);
@@ -557,6 +559,26 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Compact Single-Row Share & Referral Bonus Shortcut */}
+      {myReferralCode && (
+        <button
+          type="button"
+          data-testid="daily_referral_shortcut_banner"
+          onClick={onOpenMyRank}
+          className="flex w-full items-center justify-between gap-2 rounded-[14px] border border-gold-warm/55 bg-gradient-to-l from-gold-warm/15 via-white to-parchment px-3 py-1.5 text-right shadow-2xs transition hover:border-gold-warm active:scale-[0.99]"
+        >
+          <span className="truncate text-[11px] font-extrabold text-midnight">
+            🎁 شارك التحدي واكسب <span className="text-burgundy">+150 نقطة</span> عن كل صديق فعّال 7 أيام
+          </span>
+          <span
+            dir="ltr"
+            className="shrink-0 rounded-lg bg-midnight px-2 py-0.5 font-mono text-[11px] font-black tracking-wider text-gold-bright"
+          >
+            #{myReferralCode}
+          </span>
+        </button>
+      )}
 
       {/* Warm Direct Encouraging Reminder from Challenge Servants */}
       {activeAdminReminder && (

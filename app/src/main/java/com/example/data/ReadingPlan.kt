@@ -365,7 +365,7 @@ object OfficialReadingPlan {
         val doneWeekly = HashSet<String>()
         allSubmissions.forEach { s ->
             if (s.userId != userId) return@forEach
-            if (s.status == SubmissionStatus.REJECTED.key || s.periodKey.startsWith("BONUS_")) return@forEach
+            if (s.status == SubmissionStatus.REJECTED.key || ReferralEngine.isSystemOrBonusSubmission(s)) return@forEach
             if (s.periodKey == dailyKey) doneDaily.add(s.taskId)
             if (s.periodKey == weeklyKey) doneWeekly.add(s.taskId)
         }

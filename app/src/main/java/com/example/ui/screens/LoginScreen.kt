@@ -80,26 +80,37 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.ReferralEngine
+import com.example.data.YouthUser
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.ApprovedEmerald
 import com.example.ui.theme.ApprovedEmeraldBg
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.MidnightTeal
 import com.example.ui.theme.MidnightTealDark
+import com.example.ui.theme.PendingAmber
+import com.example.ui.theme.PendingAmberBg
 import com.example.ui.theme.WarmGold
 
 @Composable
 fun LoginScreen(
     isSyncing: Boolean,
     isSupabaseLive: Boolean,
-    onLoginOrRegister: (fullName: String, pin: String, phone: String) -> Unit,
+    allUsers: List<YouthUser> = emptyList(),
+    onLoginOrRegister: (fullName: String, pin: String, phone: String, referralCode: String) -> Unit,
     onOpenAdmin: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var fullName by remember { mutableStateOf("") }
     var pin by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
+    var referralCode by remember { mutableStateOf("") }
     var showPin by remember { mutableStateOf(false) }
+
+    val cleanRefCode = remember(referralCode) { ReferralEngine.normalizeReferralDigits(referralCode) }
+    val matchedReferrer = remember(cleanRefCode, allUsers) {
+        if (cleanRefCode.length == 5) ReferralEngine.findUserByReferralCode(cleanRefCode, allUsers) else null
+    }
 
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val accentTitleColor = if (isDark) BrightGold else MidnightTeal
@@ -426,15 +437,71 @@ fun LoginScreen(
                         )
                     }
 
+                    OutlinedTextField(
+                        value = referralCode,
+                        onValueChange = { input ->
+                            referralCode = ReferralEngine.normalizeReferralDigits(input).take(5)
+                        },
+                        label = {
+                            Text(
+                                "كود الدعوة (اختياري • +150 لصديقك)",
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        placeholder = { Text("أدخل رقم الشير من 5 أرقام إن دعاك صديق", fontSize = 11.5.sp) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.CardGiftcard,
+                                contentDescription = null,
+                                tint = WarmGold,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("login_referral_code_input")
+                    )
+
+                    if (cleanRefCode.length == 5) {
+                        val found = matchedReferrer != null
+                        Surface(
+                            color = if (found) ApprovedEmeraldBg else PendingAmberBg,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                0.8.dp,
+                                if (found) ApprovedEmerald.copy(alpha = 0.45f) else PendingAmber.copy(alpha = 0.45f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = if (found) {
+                                    "✓ بدعوة من: ${matchedReferrer!!.fullName} — عند تفاعلك 7 أيام يُضاف له +150 نقطة تلقائياً 🎁"
+                                } else {
+                                    "لم يتم العثور على هذا الكود (#$cleanRefCode) — تأكد من الـ 5 أرقام أو اتركه فارغاً"
+                                },
+                                fontSize = 10.5.sp,
+                                lineHeight = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (found) ApprovedEmerald else PendingAmber,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+
                     Button(
-                        onClick = { onLoginOrRegister(fullName, pin, phone) },
+                        onClick = { onLoginOrRegister(fullName, pin, phone, cleanRefCode) },
                         enabled = !isSyncing,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MidnightTeal),
                         elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(46.dp)
+                            .height(48.dp)
                             .testTag("login_submit_button")
                     ) {
                         if (isSyncing) {

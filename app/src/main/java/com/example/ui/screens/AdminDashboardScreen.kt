@@ -110,6 +110,7 @@ import com.example.data.FastCalendar
 import com.example.data.LeaderboardEntry
 import com.example.data.OfficialReadingPlan
 import com.example.data.ParticipantExcelReportInput
+import com.example.data.ReferralEngine
 import com.example.data.SubmissionStatus
 import com.example.data.TaskFrequency
 import com.example.data.TaskSubmission
@@ -181,6 +182,7 @@ fun AdminDashboardScreen(
     ) -> Unit,
     onExportCsv: (Boolean) -> Unit,
     onChangeAdminPin: (String, String) -> Unit,
+    onAdminUnlinkReferral: (String) -> Unit = {},
     onFeedback: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1014,8 +1016,10 @@ fun AdminDashboardScreen(
                 )
                 1 -> AdminLeaderboardAndUsersTab(
                     entries = uiState.leaderboard,
+                    allUsers = uiState.allUsers,
                     allTasks = uiState.allTasks,
                     allSubmissions = uiState.allSubmissions,
+                    referralCodeByUserId = uiState.referralCodeByUserId,
                     onUpdateSubmissionStatus = { id, status, overridePoints, attemptNum ->
                         onUpdateSubmissionStatus(id, status, "", overridePoints, attemptNum)
                     },
@@ -1030,6 +1034,7 @@ fun AdminDashboardScreen(
                     },
                     onEditUserClick = { editingUserEntry = it },
                     onDeleteUserClick = { deletingUserEntry = it },
+                    onAdminUnlinkReferral = onAdminUnlinkReferral,
                     onNoPhoneFeedback = {
                         onFeedback("لا يوجد رقم واتساب مسجل لهذا المشارك — اضغط «تعديل» لإضافته")
                     },
@@ -2349,8 +2354,10 @@ private fun extractBonusDelta(sub: TaskSubmission): Int {
 @Composable
 private fun AdminLeaderboardAndUsersTab(
     entries: List<LeaderboardEntry>,
+    allUsers: List<YouthUser>,
     allTasks: List<ChallengeTask>,
     allSubmissions: List<TaskSubmission>,
+    referralCodeByUserId: Map<String, String>,
     onUpdateSubmissionStatus: (String, SubmissionStatus, Int?, Int?) -> Unit,
     onAddUserClick: () -> Unit,
     onOpenReminderClick: () -> Unit,
@@ -2359,6 +2366,7 @@ private fun AdminLeaderboardAndUsersTab(
     onDeleteBonusRecordClick: (LeaderboardEntry, TaskSubmission, Int) -> Unit,
     onEditUserClick: (LeaderboardEntry) -> Unit,
     onDeleteUserClick: (LeaderboardEntry) -> Unit,
+    onAdminUnlinkReferral: (String) -> Unit,
     onNoPhoneFeedback: () -> Unit,
     onExportParticipantExcel: (LeaderboardEntry) -> Unit,
     onApproveQuizRetryClick: (TaskSubmission, Int, String?) -> Unit
@@ -2396,7 +2404,10 @@ private fun AdminLeaderboardAndUsersTab(
             allSubmissions.filter { FastCalendar.isOfficialSubmission(it) }
         }
         counted
-            .filterNot { it.points == 0 && it.periodKey.startsWith("BONUS_") }
+            .filterNot {
+                ReferralEngine.isReferralLinkSubmission(it) ||
+                    (it.points == 0 && it.periodKey.startsWith("BONUS_"))
+            }
             .sortedByDescending { it.submittedAt }
             .groupBy { it.userId }
     }
@@ -2417,13 +2428,13 @@ private fun AdminLeaderboardAndUsersTab(
         selectedTaskId?.let { id -> activeTasks.firstOrNull { it.id == id } }
     }
 
-    val filteredWithMatches = remember(entries, submissionsByUser, selectedTaskId, normalizedQuery, parsedDateQuery, query, taskTitleById) {
+    val filteredWithMatches = remember(entries, submissionsByUser, referralCodeByUserId, selectedTaskId, normalizedQuery, parsedDateQuery, query, taskTitleById) {
         val rawQ = query.trim()
         val digitsQ = normalizeSearchDigits(rawQ)
         entries.mapNotNull { entry ->
             val userSubs = submissionsByUser[entry.user.id].orEmpty()
             val validTaskSubs = userSubs.filter {
-                it.status != SubmissionStatus.REJECTED.key && !it.periodKey.startsWith("BONUS_")
+                it.status != SubmissionStatus.REJECTED.key && !ReferralEngine.isSystemOrBonusSubmission(it)
             }
 
             val chipMatchedSubs = if (selectedTaskId != null) {
@@ -2441,10 +2452,14 @@ private fun AdminLeaderboardAndUsersTab(
                 )
             }
 
-            val nameOrPhoneMatch =
+            val refCode = referralCodeByUserId[entry.user.id].orEmpty()
+            val nameOrPhoneOrCodeMatch =
                 normalizeArabicSearch(entry.user.fullName).contains(normalizedQuery) ||
                     entry.user.phone.contains(rawQ) ||
-                    (digitsQ.isNotEmpty() && normalizeSearchDigits(entry.user.phone).contains(digitsQ))
+                    (digitsQ.isNotEmpty() && (
+                        normalizeSearchDigits(entry.user.phone).contains(digitsQ) ||
+                            (refCode.isNotEmpty() && refCode.contains(digitsQ))
+                        ))
 
             val dateMatch = matchesRegistrationDate(entry.user.createdAt, parsedDateQuery)
 
@@ -2455,7 +2470,7 @@ private fun AdminLeaderboardAndUsersTab(
                     normalizeArabicSearch(liveTitle).contains(normalizedQuery)
             }
 
-            if (!nameOrPhoneMatch && !dateMatch && queryTaskSubs.isEmpty()) return@mapNotNull null
+            if (!nameOrPhoneOrCodeMatch && !dateMatch && queryTaskSubs.isEmpty()) return@mapNotNull null
 
             LeaderboardFilteredRow(
                 entry = entry,
@@ -2568,7 +2583,7 @@ private fun AdminLeaderboardAndUsersTab(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                label = { Text("بحث بالاسم أو الموبايل أو المهمة أو تاريخ الاشتراك...") },
+                label = { Text("بحث بالاسم أو الموبايل أو كود الشير أو المهمة أو التاريخ...") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
@@ -2840,6 +2855,23 @@ private fun AdminLeaderboardAndUsersTab(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.testTag("user_joined_date_${entry.user.id}")
                                     )
+                                    val userShareCode = referralCodeByUserId[entry.user.id]
+                                    if (!userShareCode.isNullOrBlank()) {
+                                        Surface(
+                                            color = MidnightTeal.copy(alpha = if (isDark) 0.35f else 0.10f),
+                                            shape = RoundedCornerShape(50),
+                                            modifier = Modifier.testTag("admin_user_ref_code_${entry.user.id}")
+                                        ) {
+                                            Text(
+                                                text = "🎁 #$userShareCode",
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isDark) BrightGold else MidnightTeal,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
                                     if (matchedTaskSummary != null) {
                                         Text(
                                             text = "• ✓ $matchedTaskSummary",
@@ -3297,6 +3329,127 @@ private fun AdminLeaderboardAndUsersTab(
                                                                 )
                                                             }
                                                         }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Referral & Share Details Card (Code, Referrer + Unlink, Invited Friends)
+                                val userRefSummary = remember(entry.user.id, allUsers, allSubmissions) {
+                                    ReferralEngine.getUserReferralSummary(
+                                        userId = entry.user.id,
+                                        users = allUsers,
+                                        submissions = allSubmissions
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = WarmGold.copy(alpha = if (isDark) 0.14f else 0.10f),
+                                    border = BorderStroke(0.8.dp, WarmGold.copy(alpha = 0.55f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_user_referral_card_${entry.user.id}")
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 9.dp, vertical = 7.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "🎁 كود الشير: #${userRefSummary.myCode}",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (isDark) BrightGold else MidnightTeal
+                                            )
+                                            if (userRefSummary.totalEarnedReferralBonus > 0) {
+                                                Surface(
+                                                    color = ApprovedEmeraldBg,
+                                                    shape = RoundedCornerShape(50)
+                                                ) {
+                                                    Text(
+                                                        text = "بونص شير: +${userRefSummary.totalEarnedReferralBonus}",
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = ApprovedEmerald,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        userRefSummary.referredBy?.let { refBy ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "بدعوة من: ${refBy.referrerName} (#${refBy.referrerCode}) • دخول: ${refBy.joinDateIso} • ${refBy.myActiveDaysCount}/7 أيام",
+                                                    fontSize = 10.sp,
+                                                    lineHeight = 13.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                OutlinedButton(
+                                                    onClick = { onAdminUnlinkReferral(refBy.link.submissionId) },
+                                                    border = BorderStroke(0.9.dp, deleteAccentColor.copy(alpha = 0.7f)),
+                                                    shape = RoundedCornerShape(7.dp),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                    modifier = Modifier
+                                                        .testTag("admin_unlink_referral_${entry.user.id}")
+                                                ) {
+                                                    Text(
+                                                        text = "إلغاء الربط",
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = deleteAccentColor
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        if (userRefSummary.invitedFriends.isNotEmpty()) {
+                                            Text(
+                                                text = "المشتركون المدعوّون برقمه (${userRefSummary.invitedFriends.size}):",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                userRefSummary.invitedFriends.forEach { friend ->
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = "• ${friend.inviteeName} (دخول ${friend.joinDateIso})",
+                                                            fontSize = 10.sp,
+                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text(
+                                                            text = if (friend.bonusAwarded) {
+                                                                "✅ +150"
+                                                            } else {
+                                                                "${friend.activeDaysCount.coerceAtMost(friend.requiredDays)}/${friend.requiredDays} أيام"
+                                                            },
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            color = if (friend.bonusAwarded) ApprovedEmerald else PendingAmber
+                                                        )
                                                     }
                                                 }
                                             }

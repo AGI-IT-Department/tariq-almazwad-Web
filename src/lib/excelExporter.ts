@@ -537,7 +537,8 @@ function resolveEffectiveExcelInput(input: AdminExcelReportInput): {
   const activeUserIds = new Set<string>();
 
   input.submissions.forEach((s) => {
-    if ((s.periodKey || '').startsWith('BONUS_')) return;
+    const pk = s.periodKey || '';
+    if (pk.startsWith('BONUS_') || pk === 'REF_LINK' || pk.startsWith('REF_BONUS_')) return;
     if (s.status !== 'approved' && s.status !== 'pending') return;
     if (!isTrialNow && !FastCalendar.isOfficialSubmission(s)) return;
     activeUserIds.add(s.userId);
@@ -598,9 +599,10 @@ function computeAdminDataset(
   const taskById = new Map<string, ChallengeTask>();
   tasks.forEach((t) => taskById.set(t.id, t));
 
-  const nonBonusSubmissions = submissions.filter(
-    (s) => !(s.periodKey || '').startsWith('BONUS_')
-  );
+  const nonBonusSubmissions = submissions.filter((s) => {
+    const pk = s.periodKey || '';
+    return !pk.startsWith('BONUS_') && pk !== 'REF_LINK' && !pk.startsWith('REF_BONUS_');
+  });
   const approvedNonBonus = nonBonusSubmissions.filter((s) => s.status === 'approved');
   const pendingNonBonus = nonBonusSubmissions.filter((s) => s.status === 'pending');
   const validSubmissions = nonBonusSubmissions.filter(
@@ -1965,7 +1967,10 @@ function buildParticipantReportSheets(input: ParticipantExcelReportInput): strin
     .sort((a, b) => b.submittedAt - a.submittedAt);
 
   const taskSubs = scopedUserSubs
-    .filter((s) => !(s.periodKey || '').startsWith('BONUS_'))
+    .filter((s) => {
+      const pk = s.periodKey || '';
+      return !pk.startsWith('BONUS_') && pk !== 'REF_LINK';
+    })
     .sort((a, b) => {
       const orderA = taskOrderById.get(a.taskId) ?? Number.MAX_SAFE_INTEGER;
       const orderB = taskOrderById.get(b.taskId) ?? Number.MAX_SAFE_INTEGER;

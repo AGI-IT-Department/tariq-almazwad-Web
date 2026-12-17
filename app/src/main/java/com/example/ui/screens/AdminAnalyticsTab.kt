@@ -253,7 +253,7 @@ fun AdminSpiritualAnalyticsTab(
 
     val validSubmissions = remember(allSubmissions, inclusionMode) {
         allSubmissions.filter { s ->
-            if (s.periodKey.startsWith("BONUS_")) return@filter false
+            if (com.example.data.ReferralEngine.isSystemOrBonusSubmission(s)) return@filter false
             if (s.status == SubmissionStatus.REJECTED.key) return@filter false
             when (inclusionMode) {
                 AnalyticsInclusionMode.APPROVED_ONLY -> s.status == SubmissionStatus.APPROVED.key
@@ -571,10 +571,16 @@ fun AdminSpiritualAnalyticsTab(
     }
 
     val approvedTotal = remember(allSubmissions) {
-        allSubmissions.count { it.status == SubmissionStatus.APPROVED.key && !it.periodKey.startsWith("BONUS_") }
+        allSubmissions.count {
+            it.status == SubmissionStatus.APPROVED.key &&
+                !com.example.data.ReferralEngine.isSystemOrBonusSubmission(it)
+        }
     }
     val pendingTotal = remember(allSubmissions) {
-        allSubmissions.count { it.status == SubmissionStatus.PENDING.key && !it.periodKey.startsWith("BONUS_") }
+        allSubmissions.count {
+            it.status == SubmissionStatus.PENDING.key &&
+                !com.example.data.ReferralEngine.isSystemOrBonusSubmission(it)
+        }
     }
     val todayPoint = dailyTrend.lastOrNull()
     val currentWeekRow = if (isTrialNow) {

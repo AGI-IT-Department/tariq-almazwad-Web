@@ -57,6 +57,21 @@ import {
   sanitizeQuizReason,
   withToggledQuizWeek,
 } from '../lib/autoContent';
+import {
+  REFERRAL_BONUS_POINTS,
+  REFERRAL_REQUIRED_ACTIVE_DAYS,
+  buildReferralCodeMaps,
+  buildReferralLinkSubmission,
+  countActiveDaysForInvitee,
+  defaultJoinDateForUser,
+  findPendingAutoReferralBonuses,
+  findUserByReferralCode,
+  getUserReferralSummary,
+  isReferralBonusSubmission,
+  isReferralLinkSubmission,
+  normalizeReferralDigits,
+  parseReferralLink,
+} from '../lib/referral';
 
 export interface ToastMessage {
   id: number;
@@ -115,7 +130,9 @@ export function computeLeaderboard(
       approvedTaskPoints,
       totalApprovedPoints,
       pendingPoints: pendingSubs.reduce((sum, s) => sum + s.points, 0),
-      approvedTasksCount: approvedSubs.filter((s) => s.points > 0).length,
+      approvedTasksCount: approvedSubs.filter(
+        (s) => s.points > 0 && !isReferralBonusSubmission(s) && !isReferralLinkSubmission(s)
+      ).length,
       pendingTasksCount: pendingSubs.length,
     };
   });
@@ -174,6 +191,22 @@ export function useChallengeApp() {
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [dismissedReminderTick, setDismissedReminderTick] = useState(0);
+  const [initialReferralCode, setInitialReferralCode] = useState<string>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const fromUrl = normalizeReferralDigits(params.get('ref') || '');
+      if (fromUrl.length === 5) {
+        window.sessionStorage.setItem('tariq_pending_ref_code', fromUrl);
+        return fromUrl;
+      }
+      const saved = normalizeReferralDigits(
+        window.sessionStorage.getItem('tariq_pending_ref_code') || ''
+      );
+      return saved.length === 5 ? saved : '';
+    } catch {
+      return '';
+    }
+  });
   const toastTimerRef = useRef<number | null>(null);
   const activeUserIdRef = useRef<string | null>(activeUserId);
   const reminderSettingsRef = useRef<ReminderSettings>(reminderSettings);
@@ -243,8 +276,27 @@ export function useChallengeApp() {
       setUsers(remoteUsers);
       localStore.saveUsers(remoteUsers);
 
-      setSubmissions(remoteSubs);
-      localStore.saveSubmissions(remoteSubs);
+      // Automatically evaluate and award any newly eligible +150 referral bonuses (7+ active days)
+      let mergedRemoteSubs = remoteSubs;
+      const pendingBonuses = findPendingAutoReferralBonuses(remoteUsers, remoteSubs);
+      if (pendingBonuses.length > 0) {
+        const awarded: TaskSubmission[] = [];
+        for (const bonusSub of pendingBonuses) {
+          try {
+            await supabaseClient.upsertSubmission(bonusSub);
+            awarded.push(bonusSub);
+          } catch {
+            // Skip if concurrent upsert or transient failure; next sync will reconcile
+          }
+        }
+        if (awarded.length > 0) {
+          const awardedIds = new Set(awarded.map((a) => a.id));
+          mergedRemoteSubs = [...awarded, ...remoteSubs.filter((s) => !awardedIds.has(s.id))];
+        }
+      }
+
+      setSubmissions(mergedRemoteSubs);
+      localStore.saveSubmissions(mergedRemoteSubs);
 
       if (remoteConfig) {
         setAppConfig(remoteConfig);
@@ -399,10 +451,57 @@ export function useChallengeApp() {
     () =>
       activeUser
         ? submissions
-            .filter((s) => s.userId === activeUser.id)
+            .filter((s) => s.userId === activeUser.id && !isReferralLinkSubmission(s))
             .sort((a, b) => b.submittedAt - a.submittedAt)
         : [],
     [activeUser, submissions]
+  );
+
+  const referralCodeByUserId = useMemo(
+    () => buildReferralCodeMaps(users).codeByUserId,
+    [users]
+  );
+
+  const activeUserReferralSummary = useMemo(
+    () => (activeUser ? getUserReferralSummary(activeUser.id, users, submissions) : null),
+    [activeUser, users, submissions]
+  );
+
+  const reconcileReferralBonuses = useCallback(
+    async (
+      currentUsers: YouthUser[],
+      currentSubmissions: TaskSubmission[]
+    ): Promise<{ nextSubmissions: TaskSubmission[]; awarded: TaskSubmission[] }> => {
+      const pendingBonuses = findPendingAutoReferralBonuses(currentUsers, currentSubmissions);
+      if (pendingBonuses.length === 0) {
+        return { nextSubmissions: currentSubmissions, awarded: [] };
+      }
+      const awarded: TaskSubmission[] = [];
+      for (const bonusSub of pendingBonuses) {
+        if (supabaseClient.isConfigured) {
+          try {
+            await supabaseClient.upsertSubmission(bonusSub);
+            awarded.push(bonusSub);
+          } catch {
+            // transient failure — retry on next sync
+          }
+        } else {
+          awarded.push(bonusSub);
+        }
+      }
+      if (awarded.length === 0) {
+        return { nextSubmissions: currentSubmissions, awarded: [] };
+      }
+      const awardedIds = new Set(awarded.map((a) => a.id));
+      const nextSubmissions = [
+        ...awarded,
+        ...currentSubmissions.filter((s) => !awardedIds.has(s.id)),
+      ];
+      setSubmissions(nextSubmissions);
+      localStore.saveSubmissions(nextSubmissions);
+      return { nextSubmissions, awarded };
+    },
+    []
   );
 
   const pendingSubmissions = useMemo(() => {
@@ -466,10 +565,11 @@ export function useChallengeApp() {
   }, []);
 
   const loginOrRegister = useCallback(
-    async (fullName: string, pin: string, phone: string) => {
+    async (fullName: string, pin: string, phone: string, referralCode = '') => {
       const cleanName = fullName.trim();
       const cleanPin = normalizeDigitsToAscii(pin);
       const cleanPhone = normalizeDigitsToAscii(phone);
+      const cleanRefCode = normalizeReferralDigits(referralCode);
       const phoneDigits = cleanPhone.replace(/\D/g, '');
       const newPhoneKey = canonicalPhoneKey(cleanPhone);
 
@@ -484,12 +584,19 @@ export function useChallengeApp() {
 
       setIsSyncing(true);
       let currentUsers = users;
+      let currentSubs = submissions;
       if (supabaseClient.isConfigured) {
         try {
-          const remoteUsers = await supabaseClient.fetchUsers();
+          const [remoteUsers, remoteSubs] = await Promise.all([
+            supabaseClient.fetchUsers(),
+            supabaseClient.fetchSubmissions(),
+          ]);
           currentUsers = remoteUsers;
+          currentSubs = remoteSubs;
           setUsers(remoteUsers);
           localStore.saveUsers(remoteUsers);
+          setSubmissions(remoteSubs);
+          localStore.saveSubmissions(remoteSubs);
         } catch {
           // continue with cached users
         }
@@ -525,14 +632,58 @@ export function useChallengeApp() {
             const nextUsers = currentUsers.map((u) =>
               u.id === existing.id ? updatedExisting : u
             );
+            currentUsers = nextUsers;
             setUsers(nextUsers);
             localStore.saveUsers(nextUsers);
           }
+
+          // If existing user provided a valid referral code and has not linked a referrer yet
+          let linkedReferrerMsg = '';
+          if (cleanRefCode.length === 5) {
+            const alreadyLinked = currentSubs.some(
+              (s) => s.userId === existing.id && parseReferralLink(s) !== null
+            );
+            const referrer = findUserByReferralCode(cleanRefCode, currentUsers);
+            const isMutual =
+              referrer !== null &&
+              currentSubs.some((s) => {
+                const parsed = parseReferralLink(s);
+                return parsed?.inviteeId === referrer.id && parsed?.referrerId === existing.id;
+              });
+            if (!alreadyLinked && referrer && referrer.id !== existing.id && !isMutual) {
+              const joinIso = defaultJoinDateForUser(existing, currentSubs);
+              const linkSub = buildReferralLinkSubmission({
+                invitee: existing,
+                referrer,
+                referrerCode: cleanRefCode,
+                joinDateIso: joinIso,
+              });
+              try {
+                if (supabaseClient.isConfigured) {
+                  await supabaseClient.upsertSubmission(linkSub);
+                }
+                const nextSubs = [linkSub, ...currentSubs.filter((s) => s.id !== linkSub.id)];
+                setSubmissions(nextSubs);
+                localStore.saveSubmissions(nextSubs);
+                await reconcileReferralBonuses(currentUsers, nextSubs);
+                linkedReferrerMsg = ` • تم ربط دعوة ${referrer.fullName} 🎁`;
+              } catch {
+                // non-blocking
+              }
+            }
+          }
+
+          try {
+            window.sessionStorage.removeItem('tariq_pending_ref_code');
+          } catch {
+            // ignore
+          }
+          setInitialReferralCode('');
           setIsSyncing(false);
           localStore.setActiveUserId(existing.id);
           activeUserIdRef.current = existing.id;
           setActiveUserId(existing.id);
-          showToast(`مرحباً بعودتك يا ${existing.fullName}!`);
+          showToast(`مرحباً بعودتك يا ${existing.fullName}!${linkedReferrerMsg}`);
           if (supabaseClient.isConfigured) void syncFromSupabase(true);
         } else {
           setIsSyncing(false);
@@ -562,14 +713,31 @@ export function useChallengeApp() {
           }
         }
 
+        // Validate optional referral code for new registration
+        let resolvedReferrer: YouthUser | null = null;
+        if (cleanRefCode.length > 0) {
+          if (cleanRefCode.length !== 5) {
+            setIsSyncing(false);
+            showToast('كود الدعوة يجب أن يتكون من 5 أرقام فقط (أو اتركه فارغاً)');
+            return;
+          }
+          resolvedReferrer = findUserByReferralCode(cleanRefCode, currentUsers);
+          if (!resolvedReferrer) {
+            setIsSyncing(false);
+            showToast('كود الدعوة غير موجود — تأكد من الرقم من الشخص الذي دعاك أو اتركه فارغاً');
+            return;
+          }
+        }
+
         const pinHash = await PinHasher.hashPin(cleanPin);
+        const now = Date.now();
         const newUser: YouthUser = {
           id: generateUuid(),
           fullName: cleanName,
           phone: cleanPhone,
           pinHash,
           bonusPoints: 0,
-          createdAt: Date.now(),
+          createdAt: now,
         };
         if (supabaseClient.isConfigured) {
           try {
@@ -583,6 +751,38 @@ export function useChallengeApp() {
         const nextUsers = [...currentUsers, newUser];
         setUsers(nextUsers);
         localStore.saveUsers(nextUsers);
+
+        if (resolvedReferrer) {
+          const linkSub = buildReferralLinkSubmission({
+            invitee: newUser,
+            referrer: resolvedReferrer,
+            referrerCode: cleanRefCode,
+            joinDateIso: toIsoString(todayFastDate()),
+            now,
+          });
+          try {
+            if (supabaseClient.isConfigured) {
+              await supabaseClient.upsertSubmission(linkSub);
+            }
+            const nextSubs = [linkSub, ...currentSubs.filter((s) => s.id !== linkSub.id)];
+            setSubmissions(nextSubs);
+            localStore.saveSubmissions(nextSubs);
+          } catch {
+            // User account was created; they can re-link from Profile if offline
+          }
+        }
+
+        try {
+          window.sessionStorage.removeItem('tariq_pending_ref_code');
+          if (window.location.search.includes('ref=')) {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('ref');
+            window.history.replaceState({}, '', url.toString());
+          }
+        } catch {
+          // ignore
+        }
+        setInitialReferralCode('');
         localStore.setActiveUserId(newUser.id);
         activeUserIdRef.current = newUser.id;
         setActiveUserId(newUser.id);
@@ -591,10 +791,149 @@ export function useChallengeApp() {
           lastBonusPoints: 0,
         });
         setIsSyncing(false);
-        showToast(`تم تسجيلك بنجاح يا ${cleanName}! أهلاً بك في تحدي طريق المزود`);
+        showToast(
+          resolvedReferrer
+            ? `تم تسجيلك بنجاح يا ${cleanName}! وتم ربط دعوتك بـ «${resolvedReferrer.fullName}» 🎁`
+            : `تم تسجيلك بنجاح يا ${cleanName}! أهلاً بك في تحدي طريق المزود`
+        );
       }
     },
-    [users, showToast, syncFromSupabase]
+    [users, submissions, showToast, syncFromSupabase, reconcileReferralBonuses]
+  );
+
+  const linkReferralCode = useCallback(
+    async (
+      rawCode: string,
+      joinDateIso: string
+    ): Promise<{ ok: boolean; message: string }> => {
+      if (!activeUser) {
+        return { ok: false, message: 'يرجى تسجيل الدخول أولاً.' };
+      }
+      const cleanCode = normalizeReferralDigits(rawCode);
+      if (cleanCode.length !== 5) {
+        return { ok: false, message: 'يرجى إدخال كود الدعوة المكوّن من 5 أرقام.' };
+      }
+
+      const cleanJoinDate = joinDateIso.trim();
+      const todayIso = toIsoString(todayFastDate());
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanJoinDate)) {
+        return { ok: false, message: 'يرجى اختيار تاريخ الدخول بشكل صحيح.' };
+      }
+      if (cleanJoinDate > todayIso) {
+        return { ok: false, message: 'تاريخ الدخول لا يمكن أن يكون بعد تاريخ اليوم.' };
+      }
+
+      let currentUsers = users;
+      let currentSubs = submissions;
+      if (supabaseClient.isConfigured) {
+        try {
+          const [remoteUsers, remoteSubs] = await Promise.all([
+            supabaseClient.fetchUsers(),
+            supabaseClient.fetchSubmissions(),
+          ]);
+          currentUsers = remoteUsers;
+          currentSubs = remoteSubs;
+          setUsers(remoteUsers);
+          localStore.saveUsers(remoteUsers);
+          setSubmissions(remoteSubs);
+          localStore.saveSubmissions(remoteSubs);
+        } catch {
+          // fall back to cached state
+        }
+      }
+
+      const existingLink = currentSubs.find(
+        (s) => s.userId === activeUser.id && parseReferralLink(s) !== null
+      );
+      if (existingLink) {
+        return {
+          ok: false,
+          message: 'تم ربط حسابك بكود دعوة بالفعل ولا يمكن تغييره إلا من خلال الخادم.',
+        };
+      }
+
+      const referrer = findUserByReferralCode(cleanCode, currentUsers);
+      if (!referrer) {
+        return {
+          ok: false,
+          message: 'كود الدعوة غير موجود — تأكد من الرقم الصحيح من الشخص الذي دعاك.',
+        };
+      }
+      if (referrer.id === activeUser.id) {
+        return { ok: false, message: 'لا يمكنك إدخال كود الدعوة الخاص بك لنفسك.' };
+      }
+
+      const isMutual = currentSubs.some((s) => {
+        const parsed = parseReferralLink(s);
+        return parsed?.inviteeId === referrer.id && parsed?.referrerId === activeUser.id;
+      });
+      if (isMutual) {
+        return {
+          ok: false,
+          message: `لا يمكن الربط المتبادل — «${referrer.fullName}» مسجّل بدعوة منك بالفعل.`,
+        };
+      }
+
+      const linkSub = buildReferralLinkSubmission({
+        invitee: activeUser,
+        referrer,
+        referrerCode: cleanCode,
+        joinDateIso: cleanJoinDate,
+      });
+
+      if (supabaseClient.isConfigured) {
+        try {
+          await supabaseClient.upsertSubmission(linkSub);
+        } catch (err) {
+          return {
+            ok: false,
+            message: `تعذر حفظ ربط الدعوة على الخادم: ${err instanceof Error ? err.message : ''}`,
+          };
+        }
+      }
+
+      const nextSubs = [linkSub, ...currentSubs.filter((s) => s.id !== linkSub.id)];
+      setSubmissions(nextSubs);
+      localStore.saveSubmissions(nextSubs);
+
+      const { awarded } = await reconcileReferralBonuses(currentUsers, nextSubs);
+      const bonusJustAwarded = awarded.some(
+        (b) => b.userId === referrer.id && b.periodKey === `REF_BONUS_${activeUser.id}`
+      );
+      const activeDays = countActiveDaysForInvitee(activeUser.id, cleanJoinDate, nextSubs);
+
+      try {
+        window.sessionStorage.removeItem('tariq_pending_ref_code');
+      } catch {
+        // ignore
+      }
+      setInitialReferralCode('');
+
+      const msg = bonusJustAwarded
+        ? `تم الربط بدعوة «${referrer.fullName}» وإضافة +${REFERRAL_BONUS_POINTS} نقطة بونص له تلقائياً لإكمالك ${activeDays} أيام نشاط! 🎉`
+        : `تم ربط حسابك بدعوة «${referrer.fullName}» بنجاح! أيام نشاطك حالياً ${activeDays}/${REFERRAL_REQUIRED_ACTIVE_DAYS} — عند إكمال 7 أيام تُضاف +${REFERRAL_BONUS_POINTS} نقطة له تلقائياً ✨`;
+      showToast(msg);
+      return { ok: true, message: msg };
+    },
+    [activeUser, users, submissions, showToast, reconcileReferralBonuses]
+  );
+
+  const adminUnlinkReferral = useCallback(
+    async (linkSubmissionId: string) => {
+      if (supabaseClient.isConfigured) {
+        try {
+          await supabaseClient.deleteSubmission(linkSubmissionId);
+        } catch (err) {
+          showToast(`تعذر إلغاء ربط الدعوة: ${err instanceof Error ? err.message : ''}`);
+          return;
+        }
+      }
+      const nextSubs = submissions.filter((s) => s.id !== linkSubmissionId);
+      setSubmissions(nextSubs);
+      localStore.saveSubmissions(nextSubs);
+      showToast('تم إلغاء ربط كود الدعوة بنجاح');
+    },
+    [submissions, showToast]
   );
 
   const logoutYouth = useCallback(() => {
@@ -793,13 +1132,16 @@ export function useChallengeApp() {
       setSubmissions(nextSubs);
       localStore.saveSubmissions(nextSubs);
 
+      // Reconcile automatic +150 referral bonus if this completes the 7th active day
+      void reconcileReferralBonuses(users, nextSubs);
+
       showToast(
         isTrial
           ? `تم إرسال «${task.title}» (وضع تجريبي 🧪 — النتيجة الرسمية تبدأ 30/11/2026)`
           : `تم إرسال «${task.title}» للمراجعة ⏳ (+${task.points} نقطة بعد موافقة الخادم)`
       );
     },
-    [activeUser, submissions, showToast]
+    [activeUser, users, submissions, showToast, reconcileReferralBonuses]
   );
 
   const submitAutoQuizResult = useCallback(
@@ -974,6 +1316,7 @@ export function useChallengeApp() {
       setSubmissions(nextSubs);
       localStore.saveSubmissions(nextSubs);
       clearAutoQuizDraft(activeUser.id, weekNumber);
+      void reconcileReferralBonuses(users, nextSubs);
 
       const remainText =
         remaining > 0
@@ -988,7 +1331,7 @@ export function useChallengeApp() {
       );
       return true;
     },
-    [activeUser, submissions, tasks, showToast]
+    [activeUser, users, submissions, tasks, showToast, reconcileReferralBonuses]
   );
 
   const requestQuizRetry = useCallback(
@@ -2085,6 +2428,9 @@ export function useChallengeApp() {
     pendingSubmissions,
     leaderboard,
     activeUserRankEntry,
+    initialReferralCode,
+    referralCodeByUserId,
+    activeUserReferralSummary,
     appConfig,
     activeAdminReminder,
     reminderSettings,
@@ -2098,6 +2444,8 @@ export function useChallengeApp() {
     completeWelcome,
     refreshNow,
     loginOrRegister,
+    linkReferralCode,
+    adminUnlinkReferral,
     logoutYouth,
     updateOwnProfile,
     submitTask,

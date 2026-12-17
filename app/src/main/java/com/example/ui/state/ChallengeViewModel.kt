@@ -14,10 +14,12 @@ import com.example.data.FastDate
 import com.example.data.LeaderboardEntry
 import com.example.data.OfficialReadingPlan
 import com.example.data.PreferencesManager
+import com.example.data.ReferralEngine
 import com.example.data.ReminderSettings
 import com.example.data.SubmissionStatus
 import com.example.data.SupabaseClient
 import com.example.data.TaskSubmission
+import com.example.data.UserReferralSummary
 import com.example.data.YouthUser
 import com.example.notifications.ReminderScheduler
 import kotlinx.coroutines.delay
@@ -51,6 +53,8 @@ data class AppUiState(
     val pendingSubmissions: List<TaskSubmission> = emptyList(),
     val leaderboard: List<LeaderboardEntry> = emptyList(),
     val activeUserRankEntry: LeaderboardEntry? = null,
+    val referralCodeByUserId: Map<String, String> = emptyMap(),
+    val activeUserReferralSummary: UserReferralSummary? = null,
     val appConfig: AppConfigEntity = AppConfigEntity(),
     val activeAdminReminder: OfficialReadingPlan.AdminReminderBroadcast? = null,
     val reminderSettings: ReminderSettings = ReminderSettings(),
@@ -107,8 +111,14 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
         val leaderboard = repository.computeLeaderboard(data.users, data.submissions)
         val activeRank = activeUser?.let { u -> leaderboard.firstOrNull { it.user.id == u.id } }
         val userSubs = activeUser?.let { u ->
-            data.submissions.filter { it.userId == u.id }
+            data.submissions.filter {
+                it.userId == u.id && !ReferralEngine.isReferralLinkSubmission(it)
+            }
         }.orEmpty()
+        val (referralCodeByUserId, _) = ReferralEngine.buildReferralCodeMaps(data.users)
+        val activeReferralSummary = activeUser?.let { u ->
+            ReferralEngine.getUserReferralSummary(u.id, data.users, data.submissions)
+        }
         val isTrialNow = com.example.data.FastCalendar.isTrialMode()
         val pendingSubs = data.submissions
             .filter {
@@ -156,6 +166,8 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
             pendingSubmissions = pendingSubs,
             leaderboard = leaderboard,
             activeUserRankEntry = activeRank,
+            referralCodeByUserId = referralCodeByUserId,
+            activeUserReferralSummary = activeReferralSummary,
             appConfig = data.config,
             activeAdminReminder = activeAdminReminder,
             reminderSettings = reminders,
@@ -236,13 +248,47 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun loginOrRegister(fullName: String, pin: String, phone: String) {
+    fun loginOrRegister(
+        fullName: String,
+        pin: String,
+        phone: String,
+        referralCode: String = ""
+    ) {
         viewModelScope.launch {
             _isSyncing.value = true
-            val result = repository.loginOrRegisterYouth(fullName, pin, phone)
+            val result = repository.loginOrRegisterYouth(fullName, pin, phone, referralCode)
             _isSyncing.value = false
             result.onSuccess { emitMessage(it) }
                 .onFailure { emitMessage(it.message ?: "تعذر تسجيل الدخول") }
+        }
+    }
+
+    fun linkReferralCode(
+        code: String,
+        joinDateIso: String,
+        onComplete: (Boolean, String) -> Unit
+    ) {
+        val user = uiState.value.activeUser ?: run {
+            onComplete(false, "يرجى تسجيل الدخول أولاً.")
+            return
+        }
+        viewModelScope.launch {
+            val result = repository.linkReferralCode(user.id, code, joinDateIso)
+            result.onSuccess { msg ->
+                emitMessage(msg)
+                onComplete(true, msg)
+            }.onFailure { err ->
+                val msg = err.message ?: "تعذر ربط كود الدعوة"
+                onComplete(false, msg)
+            }
+        }
+    }
+
+    fun adminUnlinkReferral(linkSubmissionId: String) {
+        viewModelScope.launch {
+            val result = repository.adminUnlinkReferral(linkSubmissionId)
+            result.onSuccess { emitMessage(it) }
+                .onFailure { emitMessage(it.message ?: "تعذر إلغاء ربط الدعوة") }
         }
     }
 

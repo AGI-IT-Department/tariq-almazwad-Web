@@ -59,6 +59,11 @@ import { AutoWeeklyQuizModal } from '../components/AutoWeeklyQuizModal';
 import { AdminAnalyticsTab } from '../components/AdminAnalyticsTab';
 import { AdminReminderModal } from '../components/AdminReminderModal';
 import { APP_ASSETS } from '../lib/assets';
+import {
+  REFERRAL_BONUS_POINTS,
+  getUserReferralSummary,
+  isReferralLinkSubmission,
+} from '../lib/referral';
 
 interface AdminDashboardScreenProps {
   isUnlocked: boolean;
@@ -123,6 +128,8 @@ interface AdminDashboardScreenProps {
   ) => Promise<boolean>;
   onExportCsv: (excludeInactiveZeroPoints: boolean) => void;
   onChangeAdminPin: (currentPin: string, newPin: string) => Promise<boolean>;
+  referralCodeByUserId?: Map<string, string>;
+  onAdminUnlinkReferral?: (linkSubmissionId: string) => void;
   onFeedback: (msg: string) => void;
 }
 
@@ -158,6 +165,8 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   onSendAdminReminder,
   onExportCsv,
   onChangeAdminPin,
+  referralCodeByUserId,
+  onAdminUnlinkReferral,
   onFeedback,
 }) => {
   const [selectedTab, setSelectedTab] = useState(0);
@@ -321,8 +330,11 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
         {selectedTab === 1 && (
           <LeaderboardUsersTab
             entries={leaderboard}
+            allUsers={allUsers}
             allTasks={allTasks}
             allSubmissions={allSubmissions}
+            referralCodeByUserId={referralCodeByUserId}
+            onAdminUnlinkReferral={onAdminUnlinkReferral}
             onUpdateSubmissionStatus={onUpdateSubmissionStatus}
             onApproveQuizRetryClick={(sub, weekNumber, requestedReason) =>
               setRetryApprovalTarget({ submission: sub, weekNumber, requestedReason })
@@ -1515,8 +1527,11 @@ function extractBonusDelta(sub: TaskSubmission): number {
 
 const LeaderboardUsersTab: React.FC<{
   entries: LeaderboardEntry[];
+  allUsers: YouthUser[];
   allTasks: ChallengeTask[];
   allSubmissions: TaskSubmission[];
+  referralCodeByUserId?: Map<string, string>;
+  onAdminUnlinkReferral?: (linkSubmissionId: string) => void;
   onUpdateSubmissionStatus: (
     id: string,
     newStatus: 'approved' | 'pending' | 'rejected',
@@ -1548,8 +1563,11 @@ const LeaderboardUsersTab: React.FC<{
   onExportParticipantExcel: (entry: LeaderboardEntry) => void;
 }> = ({
   entries,
+  allUsers,
   allTasks,
   allSubmissions,
+  referralCodeByUserId,
+  onAdminUnlinkReferral,
   onUpdateSubmissionStatus,
   onApproveQuizRetryClick,
   onAddUserClick,
@@ -1604,6 +1622,7 @@ const LeaderboardUsersTab: React.FC<{
     const map = new Map<string, TaskSubmission[]>();
     for (const sub of counted) {
       if (sub.points === 0 && sub.periodKey.startsWith('BONUS_')) continue;
+      if (isReferralLinkSubmission(sub)) continue;
       const list = map.get(sub.userId);
       if (list) list.push(sub);
       else map.set(sub.userId, [sub]);
@@ -1661,10 +1680,12 @@ const LeaderboardUsersTab: React.FC<{
           };
         }
 
+        const userRefCode = referralCodeByUserId?.get(entry.user.id) ?? '';
         const nameOrPhoneMatch =
           normalizeArabicSearch(entry.user.fullName).includes(normalizedQuery) ||
           entry.user.phone.includes(rawQ) ||
-          (digitsQ.length > 0 && normalizeDigits(entry.user.phone).includes(digitsQ));
+          (digitsQ.length > 0 && normalizeDigits(entry.user.phone).includes(digitsQ)) ||
+          (digitsQ.length > 0 && userRefCode.includes(digitsQ));
 
         const dateMatch = matchesRegistrationDate(entry.user.createdAt, parsedDateQuery);
 
@@ -1918,6 +1939,14 @@ const LeaderboardUsersTab: React.FC<{
                       >
                         • اشتراك: {joinedShortDate}
                       </span>
+                      {referralCodeByUserId?.get(entry.user.id) && (
+                        <span
+                          dir="ltr"
+                          className="shrink-0 rounded bg-midnight/8 px-1.5 py-0 font-mono text-[9.5px] font-extrabold text-midnight"
+                        >
+                          #{referralCodeByUserId.get(entry.user.id)}
+                        </span>
+                      )}
                       {matchedTaskSummary && (
                         <span className="truncate text-[10.5px] font-semibold text-status-approved">
                           • ✓ {matchedTaskSummary}
@@ -2047,6 +2076,76 @@ const LeaderboardUsersTab: React.FC<{
                           </button>
                         </div>
                       </div>
+
+                      {/* Compact Referral & Share Info Strip for Admin */}
+                      {(() => {
+                        const refSummary = getUserReferralSummary(
+                          entry.user.id,
+                          allUsers,
+                          allSubmissions
+                        );
+                        return (
+                          <div className="space-y-1.5 rounded-xl border border-gold-warm/45 bg-white px-2.5 py-2 text-[11px]">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-extrabold text-midnight">
+                                🎟️ كود الشير:{' '}
+                                <span dir="ltr" className="font-mono text-burgundy">
+                                  #{refSummary.myCode}
+                                </span>
+                              </span>
+                              <span className="text-[10.5px] font-bold text-ink-muted">
+                                دعا: <strong className="text-midnight">{refSummary.totalInvitedCount}</strong> • مكتمل (7 أيام):{' '}
+                                <strong className="text-status-approved">
+                                  {refSummary.completedInvitesCount} (+{refSummary.totalEarnedReferralBonus} ن)
+                                </strong>
+                              </span>
+                            </div>
+
+                            {refSummary.referredBy && (
+                              <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-status-approvedBg/50 px-2 py-1 text-[10.5px]">
+                                <span className="font-bold text-status-approved">
+                                  جاء بدعوة من: {refSummary.referredBy.referrerName} (#
+                                  {refSummary.referredBy.referrerCode}) • دخول:{' '}
+                                  {refSummary.referredBy.joinDateIso} • نشاط:{' '}
+                                  {refSummary.referredBy.myActiveDaysCount}/7 أيام
+                                </span>
+                                {onAdminUnlinkReferral && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onAdminUnlinkReferral(refSummary.referredBy!.link.submissionId)
+                                    }
+                                    className="rounded border border-status-rejected/45 bg-white px-1.5 py-0.5 text-[10px] font-bold text-status-rejected hover:bg-status-rejectedBg"
+                                  >
+                                    إلغاء الربط
+                                  </button>
+                                )}
+                              </div>
+                            )}
+
+                            {refSummary.invitedFriends.length > 0 && (
+                              <div className="flex flex-wrap gap-1">
+                                {refSummary.invitedFriends.map((f) => (
+                                  <span
+                                    key={f.link.submissionId}
+                                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                      f.bonusAwarded
+                                        ? 'bg-status-approvedBg text-status-approved'
+                                        : 'bg-status-pendingBg text-status-pending'
+                                    }`}
+                                  >
+                                    <span>{f.inviteeName}</span>
+                                    <span>
+                                      ({f.activeDaysCount}/7)
+                                      {f.bonusAwarded ? ` ✅ +${REFERRAL_BONUS_POINTS}` : ''}
+                                    </span>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {/* Bonus & Deduction Audit Log Section */}
                       {(() => {
@@ -2697,7 +2796,8 @@ const ExportAndSetupTab: React.FC<{
     const isTrialNow = FastCalendar.isTrialMode();
     const activeIds = new Set<string>();
     allSubmissions.forEach((s) => {
-      if ((s.periodKey || '').startsWith('BONUS_')) return;
+      const pk = s.periodKey || '';
+      if (pk.startsWith('BONUS_') || pk === 'REF_LINK' || pk.startsWith('REF_BONUS_')) return;
       if (s.status !== 'approved' && s.status !== 'pending') return;
       if (!isTrialNow && !FastCalendar.isOfficialSubmission(s)) return;
       activeIds.add(s.userId);

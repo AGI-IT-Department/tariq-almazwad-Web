@@ -274,7 +274,7 @@ fun AdminReminderDialog(
         val weeklyIds = activeWeeklyTasks.mapTo(HashSet()) { it.id }
 
         allSubmissions.forEach { s ->
-            if (s.status == SubmissionStatus.REJECTED.key || s.periodKey.startsWith("BONUS_")) return@forEach
+            if (s.status == SubmissionStatus.REJECTED.key || com.example.data.ReferralEngine.isSystemOrBonusSubmission(s)) return@forEach
             if (isTrialNow || FastCalendar.isOfficialSubmission(s)) {
                 everSubmittedUsers.add(s.userId)
             }

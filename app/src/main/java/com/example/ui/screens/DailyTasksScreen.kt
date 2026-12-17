@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
@@ -730,6 +731,89 @@ fun DailyTasksScreen(
                                 trackColor = Color.White.copy(alpha = 0.22f),
                                 strokeCap = StrokeCap.Round
                             )
+                        }
+                    }
+                }
+            }
+
+            // Slim Referral Shortcut Banner -> opens MyRankScreen Share & Bonus Hub
+            uiState.activeUserReferralSummary?.let { refSummary ->
+                item(key = "daily_referral_shortcut") {
+                    Surface(
+                        color = WarmGold.copy(alpha = if (isDark) 0.16f else 0.13f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, WarmGold.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(onClick = onOpenMyRank)
+                            .testTag("daily_referral_shortcut_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    color = MidnightTeal,
+                                    shape = RoundedCornerShape(9.dp),
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CardGiftcard,
+                                            contentDescription = "مشاركة كود الدعوة",
+                                            tint = BrightGold,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "شارك التحدي واكسب +150 نقطة تلقائياً",
+                                        fontSize = 12.sp,
+                                        lineHeight = 15.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isDark) BrightGold else MidnightTealDark,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (refSummary.totalInvitedCount > 0) {
+                                            "دعوت ${refSummary.totalInvitedCount} • مكتمل ${refSummary.completedInvitesCount} • اضغط للمشاركة أو ربط كود"
+                                        } else {
+                                            "عن كل صديق فعّال 7 أيام (حتى لو مش متواصلة)"
+                                        },
+                                        fontSize = 10.sp,
+                                        lineHeight = 13.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                color = MidnightTeal,
+                                shape = RoundedCornerShape(9.dp),
+                                border = BorderStroke(0.8.dp, BrightGold.copy(alpha = 0.55f))
+                            ) {
+                                Text(
+                                    text = "#${refSummary.myCode}",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = BrightGold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
                 }

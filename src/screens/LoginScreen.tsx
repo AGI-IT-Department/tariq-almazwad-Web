@@ -16,10 +16,20 @@ import {
 } from 'lucide-react';
 import { APP_ASSETS } from '../lib/assets';
 
+import { findUserByReferralCode, normalizeReferralDigits } from '../lib/referral';
+import type { YouthUser } from '../types';
+
 interface LoginScreenProps {
   isSyncing: boolean;
   isSupabaseLive: boolean;
-  onLoginOrRegister: (fullName: string, pin: string, phone: string) => void;
+  initialReferralCode?: string;
+  allUsers?: YouthUser[];
+  onLoginOrRegister: (
+    fullName: string,
+    pin: string,
+    phone: string,
+    referralCode?: string
+  ) => void;
   onOpenAdmin: () => void;
 }
 
@@ -34,17 +44,26 @@ const STARS = [
 export const LoginScreen: React.FC<LoginScreenProps> = ({
   isSyncing,
   isSupabaseLive,
+  initialReferralCode = '',
+  allUsers = [],
   onLoginOrRegister,
   onOpenAdmin,
 }) => {
   const [fullName, setFullName] = useState('');
   const [pin, setPin] = useState('');
   const [phone, setPhone] = useState('');
+  const [referralCode, setReferralCode] = useState(initialReferralCode);
   const [showPin, setShowPin] = useState(false);
+
+  const cleanRefCode = normalizeReferralDigits(referralCode);
+  const matchedReferrer =
+    cleanRefCode.length === 5 && allUsers.length > 0
+      ? findUserByReferralCode(cleanRefCode, allUsers)
+      : null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onLoginOrRegister(fullName, pin, phone);
+    onLoginOrRegister(fullName, pin, phone, cleanRefCode);
   };
 
   return (
@@ -151,7 +170,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         <div className="space-y-2.5">
           <form
             onSubmit={handleSubmit}
-            className="space-y-2.5 rounded-[20px] border border-gold-warm/35 bg-white p-3.5 shadow-md sm:p-4"
+            className="space-y-2 rounded-[20px] border border-gold-warm/35 bg-white p-3.5 shadow-md sm:p-4"
           >
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-[15px] font-extrabold text-midnight">
@@ -165,7 +184,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             </div>
 
             <div>
-              <label className="mb-1 block text-[11.5px] font-bold text-ink-deep">
+              <label className="mb-0.5 block text-[11.5px] font-bold text-ink-deep">
                 الاسم بالكامل *
               </label>
               <div className="relative">
@@ -177,7 +196,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder="مثال: بيشوي مجدي"
                   required
-                  className="h-10 w-full rounded-xl border border-parchment-outline bg-parchment/30 pr-9 pl-3 text-sm text-ink-deep outline-none transition focus:border-midnight focus:bg-white focus:ring-2 focus:ring-midnight/15"
+                  className="h-9.5 w-full rounded-xl border border-parchment-outline bg-parchment/30 pr-9 pl-3 text-sm text-ink-deep outline-none transition focus:border-midnight focus:bg-white focus:ring-2 focus:ring-midnight/15"
                 />
               </div>
             </div>
@@ -185,7 +204,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             {/* PIN & Phone Side-by-Side to Eliminate Scrolling */}
             <div className="grid grid-cols-[1fr_1.35fr] gap-2">
               <div>
-                <label className="mb-1 block truncate text-[11.5px] font-bold text-ink-deep">
+                <label className="mb-0.5 block truncate text-[11.5px] font-bold text-ink-deep">
                   الرقم السري (4 أرقام) *
                 </label>
                 <div className="relative">
@@ -199,7 +218,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
                     placeholder="••••"
                     required
-                    className="h-10 w-full rounded-xl border border-parchment-outline bg-parchment/30 pr-8 pl-8 text-sm tracking-widest text-ink-deep outline-none transition focus:border-midnight focus:bg-white focus:ring-2 focus:ring-midnight/15"
+                    className="h-9.5 w-full rounded-xl border border-parchment-outline bg-parchment/30 pr-8 pl-8 text-sm tracking-widest text-ink-deep outline-none transition focus:border-midnight focus:bg-white focus:ring-2 focus:ring-midnight/15"
                   />
                   <button
                     type="button"
@@ -213,7 +232,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </div>
 
               <div>
-                <label className="mb-1 block truncate text-[11.5px] font-bold text-ink-deep">
+                <label className="mb-0.5 block truncate text-[11.5px] font-bold text-ink-deep">
                   الموبايل <span className="font-medium text-ink-muted">(للجديد)</span>
                 </label>
                 <div className="relative">
@@ -225,17 +244,51 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="0501234567"
                     data-testid="login_phone_input"
-                    className="h-10 w-full rounded-xl border border-parchment-outline bg-parchment/30 pr-8 pl-2.5 text-right text-sm text-ink-deep outline-none transition focus:border-midnight focus:bg-white focus:ring-2 focus:ring-midnight/15"
+                    className="h-9.5 w-full rounded-xl border border-parchment-outline bg-parchment/30 pr-8 pl-2.5 text-right text-sm text-ink-deep outline-none transition focus:border-midnight focus:bg-white focus:ring-2 focus:ring-midnight/15"
                   />
                 </div>
               </div>
+            </div>
+
+            {/* Compact Optional Referral Code Input (for invited participants) */}
+            <div className="rounded-xl border border-gold-warm/40 bg-gold-warm/8 px-2.5 py-1.5">
+              <div className="flex items-center gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                  <Gift className="h-3.5 w-3.5 shrink-0 text-gold-warm" />
+                  <span className="truncate text-[11px] font-bold text-midnight">
+                    كود الدعوة <span className="font-medium text-ink-muted">(اختياري لو جئت عن طريق صديق)</span>
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  dir="ltr"
+                  maxLength={5}
+                  data-testid="login_referral_code_input"
+                  value={referralCode}
+                  onChange={(e) => setReferralCode(normalizeReferralDigits(e.target.value).slice(0, 5))}
+                  placeholder="5 أرقام"
+                  className="h-8 w-24 shrink-0 rounded-lg border border-gold-warm/50 bg-white px-2 text-center text-xs font-extrabold tracking-widest text-midnight outline-none focus:border-midnight"
+                />
+              </div>
+              {cleanRefCode.length === 5 && allUsers.length > 0 && (
+                <p
+                  className={`mt-1 text-[10.5px] font-bold ${
+                    matchedReferrer ? 'text-status-approved' : 'text-status-pending'
+                  }`}
+                >
+                  {matchedReferrer
+                    ? `✅ بدعوة من: ${matchedReferrer.fullName} (يُضاف له +150 نقطة بعد 7 أيام نشاط)`
+                    : '⚠️ رقم كود الدعوة غير مسجل — تأكد من الرقم أو اتركه فارغاً'}
+                </p>
+              )}
             </div>
 
             <button
               type="submit"
               disabled={isSyncing}
               data-testid="login_submit_button"
-              className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-midnight-dark to-midnight text-sm font-bold text-white shadow-sm transition hover:opacity-95 active:scale-[0.99] disabled:opacity-65"
+              className="flex h-10.5 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-midnight-dark to-midnight text-sm font-bold text-white shadow-sm transition hover:opacity-95 active:scale-[0.99] disabled:opacity-65"
             >
               {isSyncing ? (
                 <Loader2 className="h-5 w-5 animate-spin text-gold-bright" />

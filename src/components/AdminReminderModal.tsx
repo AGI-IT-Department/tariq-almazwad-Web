@@ -218,7 +218,15 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
     const activeWeeklyIds = new Set(activeWeeklyTasks.map((t) => t.id));
 
     allSubmissions.forEach((s) => {
-      if (s.status === 'rejected' || (s.periodKey || '').startsWith('BONUS_')) return;
+      const pk = s.periodKey || '';
+      if (
+        s.status === 'rejected' ||
+        pk.startsWith('BONUS_') ||
+        pk === 'REF_LINK' ||
+        pk.startsWith('REF_BONUS_')
+      ) {
+        return;
+      }
       if (isTrialNow || FastCalendar.isOfficialSubmission(s)) {
         everSubmittedUserIds.add(s.userId);
       }

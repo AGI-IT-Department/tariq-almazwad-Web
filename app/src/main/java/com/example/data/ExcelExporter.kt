@@ -415,7 +415,7 @@ object ExcelExporter {
         val activeUserIds = HashSet<String>()
 
         input.submissions.forEach { s ->
-            if (s.periodKey.startsWith("BONUS_")) return@forEach
+            if (ReferralEngine.isSystemOrBonusSubmission(s)) return@forEach
             val st = SubmissionStatus.fromKey(s.status)
             if (st != SubmissionStatus.APPROVED && st != SubmissionStatus.PENDING) return@forEach
             if (!isTrialNow && !FastCalendar.isOfficialSubmission(s)) return@forEach
@@ -473,7 +473,7 @@ object ExcelExporter {
 
         val taskById = input.tasks.associateBy { it.id }
 
-        val nonBonusSubmissions = input.submissions.filter { !it.periodKey.startsWith("BONUS_") }
+        val nonBonusSubmissions = input.submissions.filter { !ReferralEngine.isSystemOrBonusSubmission(it) }
         val approvedNonBonus = nonBonusSubmissions.filter { SubmissionStatus.fromKey(it.status) == SubmissionStatus.APPROVED }
         val pendingNonBonus = nonBonusSubmissions.filter { SubmissionStatus.fromKey(it.status) == SubmissionStatus.PENDING }
         val validSubmissions = nonBonusSubmissions.filter {
@@ -1799,7 +1799,7 @@ $sheetRels
             .filter { it.periodKey.startsWith("BONUS_") }
             .sortedByDescending { it.submittedAt }
         val taskSubs = allUserSubs
-            .filter { !it.periodKey.startsWith("BONUS_") }
+            .filter { !it.periodKey.startsWith("BONUS_") && !ReferralEngine.isReferralLinkSubmission(it) }
             .sortedWith(
                 compareBy<TaskSubmission> { taskOrderById[it.taskId] ?: 999 }
                     .thenBy { it.taskTitle }
