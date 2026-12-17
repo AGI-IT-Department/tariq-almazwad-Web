@@ -68,8 +68,13 @@ import { APP_ASSETS } from '../lib/assets';
 import {
   REFERRAL_BONUS_POINTS,
   getUserReferralSummary,
+  isReferralBonusSubmission,
   isReferralLinkSubmission,
+  isSystemOrBonusSubmission,
 } from '../lib/referral';
+
+const REFERRAL_BONUS_FILTER_ID = '__REFERRAL_BONUS_150__';
+const REFERRAL_BONUS_FILTER_LABEL = `🎁 بونص دعوة +${REFERRAL_BONUS_POINTS}`;
 
 interface AdminDashboardScreenProps {
   isUnlocked: boolean;
@@ -1656,10 +1661,25 @@ const LeaderboardUsersTab: React.FC<{
 
   const normalizedQuery = useMemo(() => normalizeArabicSearch(query), [query]);
   const parsedDateQuery = useMemo(() => parseRegistrationDateQuery(query), [query]);
+  const isReferralBonusFilter = selectedTaskId === REFERRAL_BONUS_FILTER_ID;
   const selectedTask = useMemo(
-    () => (selectedTaskId ? activeTasks.find((t) => t.id === selectedTaskId) ?? null : null),
-    [activeTasks, selectedTaskId]
+    () =>
+      selectedTaskId && !isReferralBonusFilter
+        ? activeTasks.find((t) => t.id === selectedTaskId) ?? null
+        : null,
+    [activeTasks, selectedTaskId, isReferralBonusFilter]
   );
+
+  const referralBonusUsersCount = useMemo(() => {
+    let count = 0;
+    for (const entry of entries) {
+      const userSubs = submissionsByUser.get(entry.user.id) ?? [];
+      if (userSubs.some((s) => s.status === 'approved' && isReferralBonusSubmission(s))) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [entries, submissionsByUser]);
 
   const filteredWithMatches = useMemo(() => {
     const rawQ = query.trim();
@@ -1668,12 +1688,17 @@ const LeaderboardUsersTab: React.FC<{
       .map((entry) => {
         const userSubs = submissionsByUser.get(entry.user.id) ?? [];
         const validTaskSubs = userSubs.filter(
-          (s) => s.status !== 'rejected' && !s.periodKey.startsWith('BONUS_')
+          (s) => s.status !== 'rejected' && !isSystemOrBonusSubmission(s)
         );
 
-        // If a specific task chip is selected, user MUST have done that task
+        // If a specific filter chip is selected, user MUST satisfy that filter
         let chipMatchedSubs: TaskSubmission[] = [];
-        if (selectedTaskId) {
+        if (isReferralBonusFilter) {
+          chipMatchedSubs = userSubs.filter(
+            (s) => s.status === 'approved' && isReferralBonusSubmission(s)
+          );
+          if (chipMatchedSubs.length === 0) return null;
+        } else if (selectedTaskId) {
           chipMatchedSubs = validTaskSubs.filter((s) => s.taskId === selectedTaskId);
           if (chipMatchedSubs.length === 0) return null;
         }
@@ -1696,10 +1721,14 @@ const LeaderboardUsersTab: React.FC<{
         const dateMatch = matchesRegistrationDate(entry.user.createdAt, parsedDateQuery);
 
         const queryTaskSubs = (selectedTaskId ? chipMatchedSubs : validTaskSubs).filter((s) => {
-          const liveTitle = taskTitleById.get(s.taskId) ?? '';
+          const isRefBonus = isReferralBonusSubmission(s);
+          const liveTitle = isRefBonus
+            ? REFERRAL_BONUS_FILTER_LABEL
+            : taskTitleById.get(s.taskId) ?? '';
           return (
             normalizeArabicSearch(s.taskTitle).includes(normalizedQuery) ||
-            normalizeArabicSearch(liveTitle).includes(normalizedQuery)
+            normalizeArabicSearch(liveTitle).includes(normalizedQuery) ||
+            (isRefBonus && normalizeArabicSearch(s.note ?? '').includes(normalizedQuery))
           );
         });
 
@@ -1723,7 +1752,9 @@ const LeaderboardUsersTab: React.FC<{
   }, [
     entries,
     submissionsByUser,
+    referralCodeByUserId,
     selectedTaskId,
+    isReferralBonusFilter,
     normalizedQuery,
     parsedDateQuery,
     query,
@@ -1842,7 +1873,7 @@ const LeaderboardUsersTab: React.FC<{
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           data-testid="admin_search_users_input"
-          placeholder="بحث بالاسم أو الموبايل أو المهمة أو تاريخ الاشتراك..."
+          placeholder="بحث بالاسم أو الموبايل أو كود الشير أو المهمة أو التاريخ..."
           className="h-11 w-full rounded-xl border border-parchment-outline bg-white pr-10 pl-9 text-sm outline-none focus:border-midnight"
         />
         {query && (
@@ -1858,7 +1889,7 @@ const LeaderboardUsersTab: React.FC<{
       </div>
 
       {/* Quick-Pick Task Filter Chips */}
-      {activeTasks.length > 0 && (
+      {(activeTasks.length > 0 || referralBonusUsersCount > 0) && (
         <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
           <button
             type="button"
@@ -1870,6 +1901,20 @@ const LeaderboardUsersTab: React.FC<{
             }`}
           >
             الكل ({entries.length})
+          </button>
+          <button
+            type="button"
+            data-testid="task_filter_chip_referral_bonus_150"
+            onClick={() =>
+              setSelectedTaskId(isReferralBonusFilter ? null : REFERRAL_BONUS_FILTER_ID)
+            }
+            className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+              isReferralBonusFilter
+                ? 'border-emerald-700 bg-emerald-600 text-white shadow-2xs'
+                : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+            }`}
+          >
+            {REFERRAL_BONUS_FILTER_LABEL} ({referralBonusUsersCount})
           </button>
           {activeTasks.map((task) => {
             const active = selectedTaskId === task.id;
@@ -1896,11 +1941,13 @@ const LeaderboardUsersTab: React.FC<{
       {hasActiveFilter && (
         <div className="flex items-center justify-between gap-2 rounded-xl border border-gold-warm/50 bg-gold-warm/10 px-3 py-2 text-xs">
           <span className="font-bold text-midnight">
-            {selectedTask
-              ? `أتمّوا «${shortAdminTaskChipLabel(selectedTask.title)}»: ${filteredWithMatches.length} من ${entries.length} مشارك`
-              : parsedDateQuery
-                ? `المشتركون في «${query.trim()}»: ${filteredWithMatches.length} من ${entries.length} مشارك`
-                : `نتائج البحث: ${filteredWithMatches.length} من ${entries.length} مشارك`}
+            {isReferralBonusFilter
+              ? `حاصلون على «${REFERRAL_BONUS_FILTER_LABEL}»: ${filteredWithMatches.length} من ${entries.length} مشارك`
+              : selectedTask
+                ? `أتمّوا «${shortAdminTaskChipLabel(selectedTask.title)}»: ${filteredWithMatches.length} من ${entries.length} مشارك`
+                : parsedDateQuery
+                  ? `المشتركون في «${query.trim()}»: ${filteredWithMatches.length} من ${entries.length} مشارك`
+                  : `نتائج البحث: ${filteredWithMatches.length} من ${entries.length} مشارك`}
           </span>
           <button
             type="button"
@@ -1948,7 +1995,9 @@ const LeaderboardUsersTab: React.FC<{
               if (matchedTaskSubs.length === 0) return null;
               const countsByTitle = new Map<string, number>();
               matchedTaskSubs.forEach((s) => {
-                const title = shortAdminTaskChipLabel(taskTitleById.get(s.taskId) ?? s.taskTitle);
+                const title = isReferralBonusSubmission(s)
+                  ? REFERRAL_BONUS_FILTER_LABEL
+                  : shortAdminTaskChipLabel(taskTitleById.get(s.taskId) ?? s.taskTitle);
                 countsByTitle.set(title, (countsByTitle.get(title) ?? 0) + 1);
               });
               return Array.from(countsByTitle.entries())
@@ -1972,14 +2021,20 @@ const LeaderboardUsersTab: React.FC<{
                     } else {
                       setExpandedUserId(entry.user.id);
                       const rawSubs = submissionsByUser.get(entry.user.id) ?? [];
-                      const activeIds = selectedTaskId
-                        ? new Set([selectedTaskId])
-                        : matchedTaskSubs.length > 0
-                          ? new Set(matchedTaskSubs.map((s) => s.taskId))
-                          : null;
-                      const scopedSubs = activeIds
-                        ? rawSubs.filter((s) => activeIds.has(s.taskId))
-                        : rawSubs;
+                      const scopedSubs = isReferralBonusFilter
+                        ? rawSubs.filter((s) => isReferralBonusSubmission(s))
+                        : selectedTaskId
+                          ? rawSubs.filter(
+                              (s) => s.taskId === selectedTaskId && !isSystemOrBonusSubmission(s)
+                            )
+                          : matchedTaskSubs.length > 0
+                            ? (() => {
+                                const ids = new Set(matchedTaskSubs.map((s) => s.taskId));
+                                return rawSubs.filter(
+                                  (s) => ids.has(s.taskId) && !isSystemOrBonusSubmission(s)
+                                );
+                              })()
+                            : rawSubs;
                       const hasApproved = scopedSubs.some((s) => s.status === 'approved');
                       setStatusFilter(hasApproved ? 'approved' : 'all');
                     }
@@ -2061,20 +2116,28 @@ const LeaderboardUsersTab: React.FC<{
                 {/* Expandable Details & Actions */}
                 {isExpanded && (() => {
                   const rawUserSubs = submissionsByUser.get(entry.user.id) ?? [];
-                  const activeTaskFilterIds = selectedTaskId
-                    ? new Set([selectedTaskId])
-                    : matchedTaskSubs.length > 0
-                      ? new Set(matchedTaskSubs.map((s) => s.taskId))
-                      : null;
-                  const activeTaskFilterLabel = selectedTask
-                    ? shortAdminTaskChipLabel(selectedTask.title)
-                    : activeTaskFilterIds && matchedTaskSummary
-                      ? matchedTaskSummary
-                      : null;
+                  const activeTaskFilterIds = isReferralBonusFilter
+                    ? null
+                    : selectedTaskId
+                      ? new Set([selectedTaskId])
+                      : matchedTaskSubs.length > 0
+                        ? new Set(matchedTaskSubs.map((s) => s.taskId))
+                        : null;
+                  const activeTaskFilterLabel = isReferralBonusFilter
+                    ? REFERRAL_BONUS_FILTER_LABEL
+                    : selectedTask
+                      ? shortAdminTaskChipLabel(selectedTask.title)
+                      : activeTaskFilterIds && matchedTaskSummary
+                        ? matchedTaskSummary
+                        : null;
                   const userSubs = sortSubmissionsGroupedByTask(
-                    activeTaskFilterIds
-                      ? rawUserSubs.filter((s) => activeTaskFilterIds.has(s.taskId))
-                      : rawUserSubs
+                    isReferralBonusFilter
+                      ? rawUserSubs.filter((s) => isReferralBonusSubmission(s))
+                      : activeTaskFilterIds
+                        ? rawUserSubs.filter(
+                            (s) => activeTaskFilterIds.has(s.taskId) && !isSystemOrBonusSubmission(s)
+                          )
+                        : rawUserSubs
                   );
                   const approvedSubs = userSubs.filter((s) => s.status === 'approved');
                   const pendingSubs = userSubs.filter((s) => s.status === 'pending');

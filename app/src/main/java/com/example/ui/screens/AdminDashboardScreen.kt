@@ -76,6 +76,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TriStateCheckbox
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -2425,13 +2426,28 @@ private fun AdminLeaderboardAndUsersTab(
             .mapValues { (_, list) -> list.map { sub -> sub to extractBonusDelta(sub) } }
     }
 
+    val referralBonusFilterId = "__REFERRAL_BONUS_150__"
+    val referralBonusFilterLabel = "🎁 بونص دعوة +150"
     val normalizedQuery = remember(query) { normalizeArabicSearch(query) }
     val parsedDateQuery = remember(query) { parseRegistrationDateQuery(query) }
-    val selectedTask = remember(activeTasks, selectedTaskId) {
-        selectedTaskId?.let { id -> activeTasks.firstOrNull { it.id == id } }
+    val isReferralBonusFilter = selectedTaskId == referralBonusFilterId
+    val selectedTask = remember(activeTasks, selectedTaskId, isReferralBonusFilter) {
+        if (selectedTaskId != null && !isReferralBonusFilter) {
+            activeTasks.firstOrNull { it.id == selectedTaskId }
+        } else {
+            null
+        }
+    }
+    val referralBonusUsersCount = remember(entries, submissionsByUser) {
+        entries.count { entry ->
+            submissionsByUser[entry.user.id].orEmpty().any {
+                it.status == SubmissionStatus.APPROVED.key &&
+                    ReferralEngine.isReferralBonusSubmission(it)
+            }
+        }
     }
 
-    val filteredWithMatches = remember(entries, submissionsByUser, referralCodeByUserId, selectedTaskId, normalizedQuery, parsedDateQuery, query, taskTitleById) {
+    val filteredWithMatches = remember(entries, submissionsByUser, referralCodeByUserId, selectedTaskId, isReferralBonusFilter, normalizedQuery, parsedDateQuery, query, taskTitleById) {
         val rawQ = query.trim()
         val digitsQ = normalizeSearchDigits(rawQ)
         entries.mapNotNull { entry ->
@@ -2440,10 +2456,13 @@ private fun AdminLeaderboardAndUsersTab(
                 it.status != SubmissionStatus.REJECTED.key && !ReferralEngine.isSystemOrBonusSubmission(it)
             }
 
-            val chipMatchedSubs = if (selectedTaskId != null) {
-                validTaskSubs.filter { it.taskId == selectedTaskId }
-            } else {
-                emptyList()
+            val chipMatchedSubs = when {
+                isReferralBonusFilter -> userSubs.filter {
+                    it.status == SubmissionStatus.APPROVED.key &&
+                        ReferralEngine.isReferralBonusSubmission(it)
+                }
+                selectedTaskId != null -> validTaskSubs.filter { it.taskId == selectedTaskId }
+                else -> emptyList()
             }
             if (selectedTaskId != null && chipMatchedSubs.isEmpty()) return@mapNotNull null
 
@@ -2468,9 +2487,11 @@ private fun AdminLeaderboardAndUsersTab(
 
             val queryPool = if (selectedTaskId != null) chipMatchedSubs else validTaskSubs
             val queryTaskSubs = queryPool.filter { s ->
-                val liveTitle = taskTitleById[s.taskId].orEmpty()
+                val isRefBonus = ReferralEngine.isReferralBonusSubmission(s)
+                val liveTitle = if (isRefBonus) referralBonusFilterLabel else taskTitleById[s.taskId].orEmpty()
                 normalizeArabicSearch(s.taskTitle).contains(normalizedQuery) ||
-                    normalizeArabicSearch(liveTitle).contains(normalizedQuery)
+                    normalizeArabicSearch(liveTitle).contains(normalizedQuery) ||
+                    (isRefBonus && normalizeArabicSearch(s.note).contains(normalizedQuery))
             }
 
             if (!nameOrPhoneOrCodeMatch && !dateMatch && queryTaskSubs.isEmpty()) return@mapNotNull null
@@ -2719,13 +2740,14 @@ private fun AdminLeaderboardAndUsersTab(
             )
         }
 
-        if (activeTasks.isNotEmpty()) {
+        if (activeTasks.isNotEmpty() || referralBonusUsersCount > 0) {
             item(key = "admin_task_filter_chips") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     val allSelected = selectedTaskId == null
                     Surface(
@@ -2746,6 +2768,33 @@ private fun AdminLeaderboardAndUsersTab(
                             color = if (allSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable {
+                                selectedTaskId = if (isReferralBonusFilter) null else referralBonusFilterId
+                            }
+                            .testTag("task_filter_chip_referral_bonus_150")
+                    ) {
+                        Surface(
+                            color = if (isReferralBonusFilter) ApprovedEmerald else ApprovedEmeraldBg,
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isReferralBonusFilter) ApprovedEmerald else ApprovedEmerald.copy(alpha = 0.5f)
+                            )
+                        ) {
+                            Text(
+                                text = "$referralBonusFilterLabel ($referralBonusUsersCount)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isReferralBonusFilter) Color.White else ApprovedEmerald,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                     activeTasks.forEach { task ->
                         val active = selectedTaskId == task.id
@@ -2791,6 +2840,8 @@ private fun AdminLeaderboardAndUsersTab(
                     ) {
                         Text(
                             text = when {
+                                isReferralBonusFilter ->
+                                    "حاصلون على «$referralBonusFilterLabel»: ${filteredWithMatches.size} من ${entries.size} مشارك"
                                 selectedTask != null ->
                                     "أتمّوا «${shortAdminTaskChipLabel(selectedTask.title)}»: ${filteredWithMatches.size} من ${entries.size} مشارك"
                                 parsedDateQuery != null ->
@@ -2854,7 +2905,11 @@ private fun AdminLeaderboardAndUsersTab(
                     else {
                         val counts = LinkedHashMap<String, Int>()
                         matchedTaskSubs.forEach { s ->
-                            val title = shortAdminTaskChipLabel(taskTitleById[s.taskId] ?: s.taskTitle)
+                            val title = if (ReferralEngine.isReferralBonusSubmission(s)) {
+                                referralBonusFilterLabel
+                            } else {
+                                shortAdminTaskChipLabel(taskTitleById[s.taskId] ?: s.taskTitle)
+                            }
                             counts[title] = (counts[title] ?: 0) + 1
                         }
                         counts.entries.joinToString(" • ") { (t, c) -> if (c > 1) "$t (${c}×)" else t }
@@ -2887,15 +2942,22 @@ private fun AdminLeaderboardAndUsersTab(
                             } else {
                                 expandedUserId = entry.user.id
                                 val rawSubs = submissionsByUser[entry.user.id].orEmpty()
-                                val activeIds = when {
-                                    selectedTaskId != null -> setOf(selectedTaskId!!)
-                                    matchedTaskSubs.isNotEmpty() -> matchedTaskSubs.map { it.taskId }.toSet()
-                                    else -> null
-                                }
-                                val scopedSubs = if (activeIds != null) {
-                                    rawSubs.filter { it.taskId in activeIds }
-                                } else {
-                                    rawSubs
+                                val scopedSubs = when {
+                                    isReferralBonusFilter ->
+                                        rawSubs.filter { ReferralEngine.isReferralBonusSubmission(it) }
+                                    selectedTaskId != null ->
+                                        rawSubs.filter {
+                                            it.taskId == selectedTaskId &&
+                                                !ReferralEngine.isSystemOrBonusSubmission(it)
+                                        }
+                                    matchedTaskSubs.isNotEmpty() -> {
+                                        val ids = matchedTaskSubs.map { it.taskId }.toSet()
+                                        rawSubs.filter {
+                                            it.taskId in ids &&
+                                                !ReferralEngine.isSystemOrBonusSubmission(it)
+                                        }
+                                    }
+                                    else -> rawSubs
                                 }
                                 statusFilter = if (scopedSubs.any { it.status == SubmissionStatus.APPROVED.key }) {
                                     "approved"
@@ -3600,20 +3662,27 @@ private fun AdminLeaderboardAndUsersTab(
                                 // Participant Submissions Breakdown & Single-Row Status Controls
                                 val rawUserSubs = submissionsByUser[entry.user.id].orEmpty()
                                 val activeTaskFilterIds = when {
+                                    isReferralBonusFilter -> null
                                     selectedTaskId != null -> setOf(selectedTaskId!!)
                                     matchedTaskSubs.isNotEmpty() -> matchedTaskSubs.map { it.taskId }.toSet()
                                     else -> null
                                 }
                                 val activeTaskFilterLabel = when {
+                                    isReferralBonusFilter -> referralBonusFilterLabel
                                     selectedTask != null -> shortAdminTaskChipLabel(selectedTask.title)
                                     activeTaskFilterIds != null && matchedTaskSummary != null -> matchedTaskSummary
                                     else -> null
                                 }
                                 val userSubs = sortSubsGroupedByTask(
-                                    if (activeTaskFilterIds != null) {
-                                        rawUserSubs.filter { it.taskId in activeTaskFilterIds }
-                                    } else {
-                                        rawUserSubs
+                                    when {
+                                        isReferralBonusFilter ->
+                                            rawUserSubs.filter { ReferralEngine.isReferralBonusSubmission(it) }
+                                        activeTaskFilterIds != null ->
+                                            rawUserSubs.filter {
+                                                it.taskId in activeTaskFilterIds &&
+                                                    !ReferralEngine.isSystemOrBonusSubmission(it)
+                                            }
+                                        else -> rawUserSubs
                                     }
                                 )
                                 val approvedSubs = userSubs.filter { it.status == SubmissionStatus.APPROVED.key }
