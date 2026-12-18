@@ -144,7 +144,8 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
                 val (missingDaily, missingWeekly) = OfficialReadingPlan.getUserMissingTaskTitles(
                     userId = u.id,
                     allTasks = data.tasks,
-                    allSubmissions = data.submissions
+                    allSubmissions = data.submissions,
+                    selectedTaskIds = ar.selectedTaskIds
                 )
                 val resolvedMessage = OfficialReadingPlan.resolvePersonalizedReminderMessage(
                     baseMessage = ar.message,
@@ -709,6 +710,7 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
         title: String,
         message: String,
         includeMissingTasks: Boolean = false,
+        selectedTaskIds: List<String> = emptyList(),
         onComplete: (Boolean) -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -717,7 +719,8 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
                 targetUserIds = targetUserIds,
                 title = title,
                 message = message,
-                includeMissingTasks = includeMissingTasks
+                includeMissingTasks = includeMissingTasks,
+                selectedTaskIds = selectedTaskIds
             )
             result.onSuccess {
                 emitMessage(it)

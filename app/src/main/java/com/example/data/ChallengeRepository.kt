@@ -287,7 +287,8 @@ class ChallengeRepository(
         val (missingDaily, missingWeekly) = OfficialReadingPlan.getUserMissingTaskTitles(
             userId = activeUid,
             allTasks = tasks,
-            allSubmissions = subs
+            allSubmissions = subs,
+            selectedTaskIds = reminder.selectedTaskIds
         )
         val resolvedMsg = OfficialReadingPlan.resolvePersonalizedReminderMessage(
             baseMessage = reminder.message,
@@ -305,9 +306,11 @@ class ChallengeRepository(
         targetUserIds: List<String>,
         title: String,
         message: String,
-        includeMissingTasks: Boolean = false
+        includeMissingTasks: Boolean = false,
+        selectedTaskIds: List<String> = emptyList()
     ): Result<String> {
         val cleanTargets = targetUserIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val cleanTaskIds = selectedTaskIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         val cleanMsg = message.trim()
         val cleanTitle = title.trim().ifEmpty { "تذكير لطيف من خدام تحدي طريق المزود ✨" }
         if (cleanTargets.isEmpty()) {
@@ -324,7 +327,8 @@ class ChallengeRepository(
             message = cleanMsg,
             targetUserIds = cleanTargets,
             sentAt = System.currentTimeMillis(),
-            includeMissingTasks = includeMissingTasks
+            includeMissingTasks = includeMissingTasks,
+            selectedTaskIds = cleanTaskIds
         )
         val nextConfig = OfficialReadingPlan.withAdminReminder(currentConfig, broadcast)
         if (supabase.isConfigured) {

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   BellRing,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -33,7 +34,8 @@ interface AdminReminderModalProps {
     targetUserIds: string[],
     title: string,
     message: string,
-    includeMissingTasks?: boolean
+    includeMissingTasks?: boolean,
+    selectedTaskIds?: string[]
   ) => Promise<boolean>;
   onClose: () => void;
 }
@@ -145,6 +147,35 @@ const MISSING_BY_NAME_MESSAGES: Record<AdminReminderScope, string> = {
     'سلام ونعمة يا {الاسم} ✨ وحشتنا تكملتك في «تحدي طريق المزود»!\nباقي لك دلوقتي:\n{المهام_الناقصة}\nكمّل الباقي وسجّله على التطبيق — كل خطوة تقربك للمزود 💛',
 };
 
+function compactReminderTaskLabel(task: ChallengeTask): string {
+  switch (task.id) {
+    case 'task_daily_bible':
+      return 'الإنجيل اليومي';
+    case 'task_agpeya':
+      return 'صلاة الأجبية';
+    case 'task_jesus_prayer':
+      return 'صلاة يسوع';
+    case 'task_fasting_metanoias':
+      return task.title.includes('الميطانيات') || task.title.includes('المطانيات')
+        ? 'الصوم والميطانيات'
+        : 'الصوم الانقطاعي';
+    case 'task_metanoias':
+      return 'المطانيات';
+    case 'task_liturgy':
+      return 'القداس والتناول';
+    case 'task_kiahk_tasbeha':
+      return 'تسبحة كيهك';
+    case 'task_meeting':
+      return 'الاجتماع';
+    case 'task_book_reading':
+      return 'كتاب تجسد الكلمة';
+    case 'task_weekly_quiz':
+      return 'المسابقة الأسبوعية';
+    default:
+      return task.title;
+  }
+}
+
 export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
   allUsers,
   allTasks,
@@ -155,6 +186,9 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
 }) => {
   const [scope, setScope] = useState<AdminReminderScope>('daily');
   const [filterMode, setFilterMode] = useState<MissingFilterMode>('partial_missing');
+  // null means all active tasks of that frequency are selected
+  const [selectedDailyIds, setSelectedDailyIds] = useState<string[] | null>(null);
+  const [selectedWeeklyIds, setSelectedWeeklyIds] = useState<string[] | null>(null);
   const [title, setTitle] = useState<string>(PARTIAL_DEFAULT_TITLES.daily);
   const [message, setMessage] = useState<string>(PARTIAL_DEFAULT_MESSAGES.daily);
   const [hasCustomMessage, setHasCustomMessage] = useState(false);
@@ -188,6 +222,7 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
           (t) =>
             t.isActive &&
             t.frequency === 'daily' &&
+            FastCalendar.isTaskVisibleOnDate(t, today) &&
             !FastCalendar.isTaskLiturgicallySuspended(t, today)
         )
         .sort((a, b) => a.sortOrder - b.sortOrder),
@@ -200,6 +235,7 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
           (t) =>
             t.isActive &&
             t.frequency === 'weekly' &&
+            FastCalendar.isTaskVisibleOnDate(t, today) &&
             !(
               !isTrialNow &&
               currentWeek === 1 &&
@@ -207,15 +243,37 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
             )
         )
         .sort((a, b) => a.sortOrder - b.sortOrder),
-    [allTasks, isTrialNow, currentWeek]
+    [allTasks, today, isTrialNow, currentWeek]
   );
+
+  const effectiveSelectedDailyIds = useMemo(() => {
+    const validIds = new Set(activeDailyTasks.map((t) => t.id));
+    if (selectedDailyIds === null) return activeDailyTasks.map((t) => t.id);
+    return selectedDailyIds.filter((id) => validIds.has(id));
+  }, [activeDailyTasks, selectedDailyIds]);
+
+  const effectiveSelectedWeeklyIds = useMemo(() => {
+    const validIds = new Set(activeWeeklyTasks.map((t) => t.id));
+    if (selectedWeeklyIds === null) return activeWeeklyTasks.map((t) => t.id);
+    return selectedWeeklyIds.filter((id) => validIds.has(id));
+  }, [activeWeeklyTasks, selectedWeeklyIds]);
+
+  const selectedDailyTasks = useMemo(() => {
+    const idSet = new Set(effectiveSelectedDailyIds);
+    return activeDailyTasks.filter((t) => idSet.has(t.id));
+  }, [activeDailyTasks, effectiveSelectedDailyIds]);
+
+  const selectedWeeklyTasks = useMemo(() => {
+    const idSet = new Set(effectiveSelectedWeeklyIds);
+    return activeWeeklyTasks.filter((t) => idSet.has(t.id));
+  }, [activeWeeklyTasks, effectiveSelectedWeeklyIds]);
 
   const youthMissingMap = useMemo<MissingYouthInfo[]>(() => {
     const dailySubmittedByUser = new Map<string, Set<string>>();
     const weeklySubmittedByUser = new Map<string, Set<string>>();
     const everSubmittedUserIds = new Set<string>();
-    const activeDailyIds = new Set(activeDailyTasks.map((t) => t.id));
-    const activeWeeklyIds = new Set(activeWeeklyTasks.map((t) => t.id));
+    const selectedDailyIdSet = new Set(selectedDailyTasks.map((t) => t.id));
+    const selectedWeeklyIdSet = new Set(selectedWeeklyTasks.map((t) => t.id));
 
     allSubmissions.forEach((s) => {
       const pk = s.periodKey || '';
@@ -230,11 +288,11 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
       if (isTrialNow || FastCalendar.isOfficialSubmission(s)) {
         everSubmittedUserIds.add(s.userId);
       }
-      if (activeDailyIds.has(s.taskId) && s.periodKey === dailyPeriodKey) {
+      if (selectedDailyIdSet.has(s.taskId) && s.periodKey === dailyPeriodKey) {
         const set = dailySubmittedByUser.get(s.userId) ?? new Set<string>();
         set.add(s.taskId);
         dailySubmittedByUser.set(s.userId, set);
-      } else if (activeWeeklyIds.has(s.taskId) && s.periodKey === weeklyPeriodKey) {
+      } else if (selectedWeeklyIdSet.has(s.taskId) && s.periodKey === weeklyPeriodKey) {
         const set = weeklySubmittedByUser.get(s.userId) ?? new Set<string>();
         set.add(s.taskId);
         weeklySubmittedByUser.set(s.userId, set);
@@ -245,10 +303,10 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
       .map((user) => {
         const doneDailySet = dailySubmittedByUser.get(user.id) ?? new Set<string>();
         const doneWeeklySet = weeklySubmittedByUser.get(user.id) ?? new Set<string>();
-        const missingDailyTitles = activeDailyTasks
+        const missingDailyTitles = selectedDailyTasks
           .filter((t) => !doneDailySet.has(t.id))
           .map((t) => t.title);
-        const missingWeeklyTitles = activeWeeklyTasks
+        const missingWeeklyTitles = selectedWeeklyTasks
           .filter((t) => !doneWeeklySet.has(t.id))
           .map((t) => t.title);
         const hasEverParticipated = everSubmittedUserIds.has(user.id) || user.bonusPoints > 0;
@@ -257,15 +315,15 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
           normalizedPhone: normalizeWhatsAppPhone(user.phone),
           hasEverParticipated,
           missingDailyCount: missingDailyTitles.length,
-          totalDailyCount: activeDailyTasks.length,
+          totalDailyCount: selectedDailyTasks.length,
           missingDailyTitles,
           missingWeeklyCount: missingWeeklyTitles.length,
-          totalWeeklyCount: activeWeeklyTasks.length,
+          totalWeeklyCount: selectedWeeklyTasks.length,
           missingWeeklyTitles,
         };
       })
       .sort((a, b) => a.user.fullName.localeCompare(b.user.fullName, 'ar'));
-  }, [allUsers, activeDailyTasks, activeWeeklyTasks, allSubmissions, dailyPeriodKey, weeklyPeriodKey, isTrialNow]);
+  }, [allUsers, selectedDailyTasks, selectedWeeklyTasks, allSubmissions, dailyPeriodKey, weeklyPeriodKey, isTrialNow]);
 
   const computeTargetsForScope = (
     targetScope: AdminReminderScope,
@@ -338,16 +396,105 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
     [activeTargets]
   );
 
-  const handleScopeChange = (nextScope: AdminReminderScope) => {
-    setScope(nextScope);
+  const selectedCountForScope =
+    scope === 'daily'
+      ? selectedDailyTasks.length
+      : scope === 'weekly'
+        ? selectedWeeklyTasks.length
+        : selectedDailyTasks.length + selectedWeeklyTasks.length;
+
+  const effectiveSelectedTaskIdsForBroadcast = useMemo<string[] | undefined>(() => {
+    if (scope === 'daily') {
+      return selectedDailyTasks.length < activeDailyTasks.length
+        ? selectedDailyTasks.map((t) => t.id)
+        : undefined;
+    }
+    if (scope === 'weekly') {
+      return selectedWeeklyTasks.length < activeWeeklyTasks.length
+        ? selectedWeeklyTasks.map((t) => t.id)
+        : undefined;
+    }
+    const isSubset =
+      selectedDailyTasks.length < activeDailyTasks.length ||
+      selectedWeeklyTasks.length < activeWeeklyTasks.length;
+    return isSubset
+      ? [...selectedDailyTasks.map((t) => t.id), ...selectedWeeklyTasks.map((t) => t.id)]
+      : undefined;
+  }, [scope, selectedDailyTasks, activeDailyTasks, selectedWeeklyTasks, activeWeeklyTasks]);
+
+  const applyDefaultCopyIfNeeded = (nextScope: AdminReminderScope, nextMode: MissingFilterMode) => {
     if (missingPresetActive) {
       setTitle(MISSING_BY_NAME_TITLES[nextScope]);
       setMessage(MISSING_BY_NAME_MESSAGES[nextScope]);
     } else if (!hasCustomMessage) {
-      const defaults = getDefaultCopyForFilter(nextScope, filterMode);
+      const defaults = getDefaultCopyForFilter(nextScope, nextMode);
       setTitle(defaults.title);
       setMessage(defaults.message);
     }
+  };
+
+  const syncScopeAndSingleTaskMode = (
+    nextScope: AdminReminderScope,
+    nextDailyCount: number,
+    nextWeeklyCount: number
+  ) => {
+    const activeCount =
+      nextScope === 'daily'
+        ? nextDailyCount
+        : nextScope === 'weekly'
+          ? nextWeeklyCount
+          : nextDailyCount + nextWeeklyCount;
+    const nextMode: MissingFilterMode =
+      activeCount === 1 && filterMode === 'partial_missing' ? 'zero_sent' : filterMode;
+    setScope(nextScope);
+    if (nextMode !== filterMode) {
+      setFilterMode(nextMode);
+    }
+    applyDefaultCopyIfNeeded(nextScope, nextMode);
+  };
+
+  const handleScopeChange = (nextScope: AdminReminderScope) => {
+    syncScopeAndSingleTaskMode(
+      nextScope,
+      selectedDailyTasks.length,
+      selectedWeeklyTasks.length
+    );
+  };
+
+  const toggleDailyTask = (taskId: string) => {
+    const exists = effectiveSelectedDailyIds.includes(taskId);
+    const nextIds = exists
+      ? effectiveSelectedDailyIds.filter((id) => id !== taskId)
+      : [...effectiveSelectedDailyIds, taskId];
+    setSelectedDailyIds(nextIds.length === activeDailyTasks.length ? null : nextIds);
+    const nextScope: AdminReminderScope = scope === 'weekly' ? 'daily' : scope;
+    syncScopeAndSingleTaskMode(nextScope, nextIds.length, selectedWeeklyTasks.length);
+  };
+
+  const toggleAllDailyTasks = () => {
+    const allSelected = selectedDailyTasks.length === activeDailyTasks.length;
+    const nextIds = allSelected ? [] : activeDailyTasks.map((t) => t.id);
+    setSelectedDailyIds(allSelected ? [] : null);
+    const nextScope: AdminReminderScope = scope === 'weekly' ? 'daily' : scope;
+    syncScopeAndSingleTaskMode(nextScope, nextIds.length, selectedWeeklyTasks.length);
+  };
+
+  const toggleWeeklyTask = (taskId: string) => {
+    const exists = effectiveSelectedWeeklyIds.includes(taskId);
+    const nextIds = exists
+      ? effectiveSelectedWeeklyIds.filter((id) => id !== taskId)
+      : [...effectiveSelectedWeeklyIds, taskId];
+    setSelectedWeeklyIds(nextIds.length === activeWeeklyTasks.length ? null : nextIds);
+    const nextScope: AdminReminderScope = scope === 'daily' ? 'weekly' : scope;
+    syncScopeAndSingleTaskMode(nextScope, selectedDailyTasks.length, nextIds.length);
+  };
+
+  const toggleAllWeeklyTasks = () => {
+    const allSelected = selectedWeeklyTasks.length === activeWeeklyTasks.length;
+    const nextIds = allSelected ? [] : activeWeeklyTasks.map((t) => t.id);
+    setSelectedWeeklyIds(allSelected ? [] : null);
+    const nextScope: AdminReminderScope = scope === 'daily' ? 'weekly' : scope;
+    syncScopeAndSingleTaskMode(nextScope, selectedDailyTasks.length, nextIds.length);
   };
 
   const handleFilterModeChange = (nextMode: MissingFilterMode) => {
@@ -402,7 +549,8 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
         activeTargets.map((t) => t.user.id),
         title,
         message,
-        includeMissingTasks
+        includeMissingTasks,
+        effectiveSelectedTaskIdsForBroadcast
       );
       setSending(false);
       if (!ok) return;
@@ -704,41 +852,257 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
             </div>
           )}
 
-          {/* Step 1: Choose Scope */}
-          <div className="space-y-1.5">
+          {/* Step 1: Choose Scope + Per-Task Selection inside Daily & Weekly Cards */}
+          <div className="space-y-2">
             <label className="text-xs font-bold text-midnight">1. اختر المهام المراد التذكير بها:</label>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(
-                [
-                  ['daily', 'اليومية', dailyTargets.length],
-                  ['weekly', 'الأسبوعية', weeklyTargets.length],
-                  ['both', 'اليومية + الأسبوعية', bothTargets.length],
-                ] as Array<[AdminReminderScope, string, number]>
-              ).map(([sc, label, count]) => {
-                const active = scope === sc;
+
+            <div className="grid grid-cols-2 gap-2">
+              {/* Daily Card with inline small-font task checklist */}
+              {(() => {
+                const active = scope === 'daily';
+                const allSelected = selectedDailyTasks.length === activeDailyTasks.length;
                 return (
-                  <button
-                    key={sc}
-                    type="button"
-                    onClick={() => handleScopeChange(sc)}
-                    className={`flex flex-col items-center justify-center rounded-xl border px-2 py-2.5 text-center transition ${
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    data-testid="admin_reminder_scope_daily"
+                    onClick={() => handleScopeChange('daily')}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleScopeChange('daily');
+                      }
+                    }}
+                    className={`flex cursor-pointer flex-col rounded-xl border p-2 text-right transition ${
                       active
                         ? 'border-midnight bg-midnight text-white shadow-xs'
-                        : 'border-parchment-outline bg-white text-ink-deep hover:bg-parchment/60'
+                        : 'border-parchment-outline bg-white text-ink-deep hover:bg-parchment/50'
                     }`}
                   >
-                    <span className="text-[11px] font-bold leading-tight">{label}</span>
-                    <span
-                      className={`mt-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
-                        active ? 'bg-gold-warm text-midnight-dark' : 'bg-parchment text-midnight'
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] font-extrabold leading-tight">اليومية</span>
+                      <span
+                        className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-extrabold ${
+                          active ? 'bg-gold-warm text-midnight-dark' : 'bg-parchment text-midnight'
+                        }`}
+                      >
+                        {dailyTargets.length} شاب
+                      </span>
+                    </div>
+
+                    <div
+                      className={`mt-1.5 flex items-center justify-between border-t pt-1 ${
+                        active ? 'border-white/15' : 'border-parchment-border'
                       }`}
                     >
-                      {count} شاب
-                    </span>
-                  </button>
+                      <span
+                        className={`text-[9px] font-semibold ${
+                          active ? 'text-white/75' : 'text-ink-muted'
+                        }`}
+                      >
+                        المحدد: {selectedDailyTasks.length}/{activeDailyTasks.length}
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="admin_reminder_toggle_all_daily"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleAllDailyTasks();
+                        }}
+                        className={`rounded px-1 py-0.5 text-[9px] font-bold transition ${
+                          active
+                            ? 'text-gold-bright hover:bg-white/10'
+                            : 'text-midnight hover:bg-parchment'
+                        }`}
+                      >
+                        {allSelected ? 'إلغاء الكل' : 'الكل'}
+                      </button>
+                    </div>
+
+                    <div className="mt-1 space-y-0.5">
+                      {activeDailyTasks.map((task) => {
+                        const checked = effectiveSelectedDailyIds.includes(task.id);
+                        return (
+                          <button
+                            key={task.id}
+                            type="button"
+                            data-testid={`admin_reminder_task_${task.id}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleDailyTask(task.id);
+                            }}
+                            className={`flex w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-right transition ${
+                              active
+                                ? checked
+                                  ? 'bg-white/10 text-white'
+                                  : 'text-white/55 hover:bg-white/5'
+                                : checked
+                                  ? 'bg-parchment/75 text-midnight'
+                                  : 'text-ink-muted/70 hover:bg-parchment/40'
+                            }`}
+                          >
+                            <span
+                              className={`flex h-3 w-3 shrink-0 items-center justify-center rounded-[3px] border ${
+                                checked
+                                  ? active
+                                    ? 'border-gold-warm bg-gold-warm text-midnight-dark'
+                                    : 'border-midnight bg-midnight text-white'
+                                  : active
+                                    ? 'border-white/40 bg-transparent'
+                                    : 'border-parchment-outline bg-white'
+                              }`}
+                            >
+                              {checked && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate text-[10px] font-semibold leading-snug">
+                              {compactReminderTaskLabel(task)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 );
-              })}
+              })()}
+
+              {/* Weekly Card with inline small-font task checklist */}
+              {(() => {
+                const active = scope === 'weekly';
+                const allSelected = selectedWeeklyTasks.length === activeWeeklyTasks.length;
+                return (
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    data-testid="admin_reminder_scope_weekly"
+                    onClick={() => handleScopeChange('weekly')}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleScopeChange('weekly');
+                      }
+                    }}
+                    className={`flex cursor-pointer flex-col rounded-xl border p-2 text-right transition ${
+                      active
+                        ? 'border-midnight bg-midnight text-white shadow-xs'
+                        : 'border-parchment-outline bg-white text-ink-deep hover:bg-parchment/50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] font-extrabold leading-tight">الأسبوعية</span>
+                      <span
+                        className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-extrabold ${
+                          active ? 'bg-gold-warm text-midnight-dark' : 'bg-parchment text-midnight'
+                        }`}
+                      >
+                        {weeklyTargets.length} شاب
+                      </span>
+                    </div>
+
+                    <div
+                      className={`mt-1.5 flex items-center justify-between border-t pt-1 ${
+                        active ? 'border-white/15' : 'border-parchment-border'
+                      }`}
+                    >
+                      <span
+                        className={`text-[9px] font-semibold ${
+                          active ? 'text-white/75' : 'text-ink-muted'
+                        }`}
+                      >
+                        المحدد: {selectedWeeklyTasks.length}/{activeWeeklyTasks.length}
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="admin_reminder_toggle_all_weekly"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleAllWeeklyTasks();
+                        }}
+                        className={`rounded px-1 py-0.5 text-[9px] font-bold transition ${
+                          active
+                            ? 'text-gold-bright hover:bg-white/10'
+                            : 'text-midnight hover:bg-parchment'
+                        }`}
+                      >
+                        {allSelected ? 'إلغاء الكل' : 'الكل'}
+                      </button>
+                    </div>
+
+                    <div className="mt-1 space-y-0.5">
+                      {activeWeeklyTasks.map((task) => {
+                        const checked = effectiveSelectedWeeklyIds.includes(task.id);
+                        return (
+                          <button
+                            key={task.id}
+                            type="button"
+                            data-testid={`admin_reminder_task_${task.id}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleWeeklyTask(task.id);
+                            }}
+                            className={`flex w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-right transition ${
+                              active
+                                ? checked
+                                  ? 'bg-white/10 text-white'
+                                  : 'text-white/55 hover:bg-white/5'
+                                : checked
+                                  ? 'bg-parchment/75 text-midnight'
+                                  : 'text-ink-muted/70 hover:bg-parchment/40'
+                            }`}
+                          >
+                            <span
+                              className={`flex h-3 w-3 shrink-0 items-center justify-center rounded-[3px] border ${
+                                checked
+                                  ? active
+                                    ? 'border-gold-warm bg-gold-warm text-midnight-dark'
+                                    : 'border-midnight bg-midnight text-white'
+                                  : active
+                                    ? 'border-white/40 bg-transparent'
+                                    : 'border-parchment-outline bg-white'
+                              }`}
+                            >
+                              {checked && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate text-[10px] font-semibold leading-snug">
+                              {compactReminderTaskLabel(task)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
+
+            {/* Both Card (full-width slim selector combining checked Daily + Weekly tasks) */}
+            <button
+              type="button"
+              data-testid="admin_reminder_scope_both"
+              onClick={() => handleScopeChange('both')}
+              className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-right transition ${
+                scope === 'both'
+                  ? 'border-midnight bg-midnight text-white shadow-xs'
+                  : 'border-parchment-outline bg-white text-ink-deep hover:bg-parchment/60'
+              }`}
+            >
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="text-[11px] font-extrabold leading-tight">اليومية + الأسبوعية</span>
+                <span
+                  className={`truncate text-[9.5px] font-semibold ${
+                    scope === 'both' ? 'text-white/75' : 'text-ink-muted'
+                  }`}
+                >
+                  ({selectedDailyTasks.length} يومية + {selectedWeeklyTasks.length} أسبوعية)
+                </span>
+              </div>
+              <span
+                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                  scope === 'both' ? 'bg-gold-warm text-midnight-dark' : 'bg-parchment text-midnight'
+                }`}
+              >
+                {bothTargets.length} شاب
+              </span>
+            </button>
           </div>
 
           {/* Sub-filter: 3 Mutually Exclusive Outreach Buckets */}
@@ -997,9 +1361,11 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
               <div className="flex items-center gap-2">
                 <Users className="h-4 w-4 text-midnight" />
                 <span className="text-xs font-bold text-midnight">
-                  {activeTargets.length === 0
-                    ? 'رائع! جميع الشباب أتموا هذه المهام 🎉'
-                    : `المستهدفون بالتذكير (${activeTargets.length} شاب)`}
+                  {selectedCountForScope === 0
+                    ? 'اختر مهمة واحدة على الأقل من الكارت أعلاه'
+                    : activeTargets.length === 0
+                      ? 'رائع! جميع الشباب أتموا هذه المهام 🎉'
+                      : `المستهدفون بالتذكير (${activeTargets.length} شاب)`}
                 </span>
               </div>
               {activeTargets.length > 0 &&
@@ -1070,9 +1436,19 @@ export const AdminReminderModal: React.FC<AdminReminderModalProps> = ({
 
           {/* Primary Send Button */}
           {activeTargets.length === 0 ? (
-            <div className="flex items-center justify-center gap-2 rounded-xl bg-status-approved/15 py-3 text-xs font-bold text-status-approved">
+            <div
+              className={`flex items-center justify-center gap-2 rounded-xl py-3 text-xs font-bold ${
+                selectedCountForScope === 0
+                  ? 'bg-parchment text-midnight'
+                  : 'bg-status-approved/15 text-status-approved'
+              }`}
+            >
               <CheckCircle2 className="h-4 w-4" />
-              <span>الجميع ملتزم حالياً — لا يوجد متأخرون في هذا القسم!</span>
+              <span>
+                {selectedCountForScope === 0
+                  ? 'اختر مهمة واحدة على الأقل من الكارت أعلاه لعرض المتأخرين'
+                  : 'الجميع ملتزم حالياً — لا يوجد متأخرون في هذا القسم!'}
+              </span>
             </div>
           ) : (
             <button

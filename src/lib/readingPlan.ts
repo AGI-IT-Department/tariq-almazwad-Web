@@ -303,6 +303,11 @@ export function encodeQuestionWithMeta(
     if (adminReminder.includeMissingTasks) {
       arObj.mt = true;
     }
+    if (Array.isArray(adminReminder.selectedTaskIds) && adminReminder.selectedTaskIds.length > 0) {
+      arObj.tids = Array.from(
+        new Set(adminReminder.selectedTaskIds.map((x) => x.trim()).filter(Boolean))
+      );
+    }
     payload.ar = arObj;
   }
   return `${base}${META_START}${JSON.stringify(payload)}${META_END}`;
@@ -323,6 +328,9 @@ function parseAdminReminder(raw: unknown): AdminReminderBroadcast | null {
     : [];
   const sentAt = Number(o.at ?? 0);
   const includeMissingTasks = o.mt === true || o.mt === 1;
+  const selectedTaskIds = Array.isArray(o.tids)
+    ? Array.from(new Set(o.tids.map((x) => String(x ?? '').trim()).filter(Boolean)))
+    : [];
   return {
     id,
     scope,
@@ -331,6 +339,7 @@ function parseAdminReminder(raw: unknown): AdminReminderBroadcast | null {
     targetUserIds,
     sentAt: Number.isFinite(sentAt) && sentAt > 0 ? sentAt : Date.now(),
     includeMissingTasks,
+    ...(selectedTaskIds.length > 0 ? { selectedTaskIds } : {}),
   };
 }
 
@@ -338,20 +347,33 @@ export function getUserMissingTaskTitles(
   userId: string,
   allTasks: ChallengeTask[],
   allSubmissions: TaskSubmission[],
-  date: FastDate = todayFastDate()
+  date: FastDate = todayFastDate(),
+  selectedTaskIds?: string[]
 ): { daily: string[]; weekly: string[] } {
   const dailyKey = FastCalendar.periodKeyForTask('daily', date);
   const weeklyKey = FastCalendar.periodKeyForTask('weekly', date);
+  const restrictSet =
+    Array.isArray(selectedTaskIds) && selectedTaskIds.length > 0
+      ? new Set(selectedTaskIds)
+      : null;
   const activeDaily = allTasks
     .filter(
       (t) =>
         t.isActive &&
         t.frequency === 'daily' &&
-        !FastCalendar.isTaskLiturgicallySuspended(t, date)
+        FastCalendar.isTaskVisibleOnDate(t, date) &&
+        !FastCalendar.isTaskLiturgicallySuspended(t, date) &&
+        (!restrictSet || restrictSet.has(t.id))
     )
     .sort((a, b) => a.sortOrder - b.sortOrder);
   const activeWeekly = allTasks
-    .filter((t) => t.isActive && t.frequency === 'weekly')
+    .filter(
+      (t) =>
+        t.isActive &&
+        t.frequency === 'weekly' &&
+        FastCalendar.isTaskVisibleOnDate(t, date) &&
+        (!restrictSet || restrictSet.has(t.id))
+    )
     .sort((a, b) => a.sortOrder - b.sortOrder);
 
   const doneDaily = new Set<string>();

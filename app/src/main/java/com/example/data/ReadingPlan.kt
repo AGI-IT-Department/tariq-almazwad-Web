@@ -264,7 +264,8 @@ object OfficialReadingPlan {
         val message: String,
         val targetUserIds: List<String>,
         val sentAt: Long,
-        val includeMissingTasks: Boolean = false
+        val includeMissingTasks: Boolean = false,
+        val selectedTaskIds: List<String> = emptyList()
     )
 
     fun encodeQuestionWithMeta(
@@ -296,6 +297,13 @@ object OfficialReadingPlan {
                     put("at", adminReminder.sentAt)
                     if (adminReminder.includeMissingTasks) {
                         put("mt", true)
+                    }
+                    val cleanTaskIds = adminReminder.selectedTaskIds
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .distinct()
+                    if (cleanTaskIds.isNotEmpty()) {
+                        put("tids", JSONArray(cleanTaskIds))
                     }
                 }
                 put("ar", arObj)
@@ -331,6 +339,15 @@ object OfficialReadingPlan {
         val sentAt = obj.optLong("at", System.currentTimeMillis()).takeIf { it > 0L }
             ?: System.currentTimeMillis()
         val includeMissing = obj.optBoolean("mt", false) || obj.optInt("mt", 0) == 1
+        val tidsArr = obj.optJSONArray("tids")
+        val selectedTaskIds = buildList {
+            if (tidsArr != null) {
+                for (i in 0 until tidsArr.length()) {
+                    val tid = tidsArr.optString(i, "").trim()
+                    if (tid.isNotEmpty()) add(tid)
+                }
+            }
+        }.distinct()
         return AdminReminderBroadcast(
             id = id,
             scope = scope,
@@ -338,7 +355,8 @@ object OfficialReadingPlan {
             message = msg,
             targetUserIds = users,
             sentAt = sentAt,
-            includeMissingTasks = includeMissing
+            includeMissingTasks = includeMissing,
+            selectedTaskIds = selectedTaskIds
         )
     }
 
@@ -346,19 +364,28 @@ object OfficialReadingPlan {
         userId: String,
         allTasks: List<ChallengeTask>,
         allSubmissions: List<TaskSubmission>,
-        date: FastDate = FastDate.today()
+        date: FastDate = FastDate.today(),
+        selectedTaskIds: List<String> = emptyList()
     ): Pair<List<String>, List<String>> {
         val dailyKey = FastCalendar.periodKeyForTask(TaskFrequency.DAILY, date)
         val weeklyKey = FastCalendar.periodKeyForTask(TaskFrequency.WEEKLY, date)
+        val restrictSet = selectedTaskIds.takeIf { it.isNotEmpty() }?.toHashSet()
         val activeDaily = allTasks
             .filter {
                 it.isActive &&
                     TaskFrequency.fromKey(it.frequency) == TaskFrequency.DAILY &&
-                    !FastCalendar.isTaskLiturgicallySuspended(it, date)
+                    FastCalendar.isTaskVisibleOnDate(it, date) &&
+                    !FastCalendar.isTaskLiturgicallySuspended(it, date) &&
+                    (restrictSet == null || it.id in restrictSet)
             }
             .sortedBy { it.sortOrder }
         val activeWeekly = allTasks
-            .filter { it.isActive && TaskFrequency.fromKey(it.frequency) == TaskFrequency.WEEKLY }
+            .filter {
+                it.isActive &&
+                    TaskFrequency.fromKey(it.frequency) == TaskFrequency.WEEKLY &&
+                    FastCalendar.isTaskVisibleOnDate(it, date) &&
+                    (restrictSet == null || it.id in restrictSet)
+            }
             .sortedBy { it.sortOrder }
 
         val doneDaily = HashSet<String>()

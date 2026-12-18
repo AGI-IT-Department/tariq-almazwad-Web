@@ -135,7 +135,8 @@ interface AdminDashboardScreenProps {
     targetUserIds: string[],
     title: string,
     message: string,
-    includeMissingTasks?: boolean
+    includeMissingTasks?: boolean,
+    selectedTaskIds?: string[]
   ) => Promise<boolean>;
   onExportCsv: (excludeInactiveZeroPoints: boolean) => void;
   onChangeAdminPin: (currentPin: string, newPin: string) => Promise<boolean>;

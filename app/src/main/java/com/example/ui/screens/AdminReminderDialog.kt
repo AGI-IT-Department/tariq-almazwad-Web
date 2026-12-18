@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
@@ -191,6 +193,27 @@ private val MISSING_BY_NAME_MESSAGES = mapOf(
         "سلام ونعمة يا {الاسم} ✨ وحشتنا تكملتك في «تحدي طريق المزود»!\nباقي لك دلوقتي:\n{المهام_الناقصة}\nكمّل الباقي وسجّله على التطبيق — كل خطوة تقربك للمزود 💛"
 )
 
+private fun compactReminderTaskLabel(task: ChallengeTask): String {
+    return when (task.id) {
+        "task_daily_bible" -> "الإنجيل اليومي"
+        "task_agpeya" -> "صلاة الأجبية"
+        "task_jesus_prayer" -> "صلاة يسوع"
+        "task_fasting_metanoias" ->
+            if (task.title.contains("الميطانيات") || task.title.contains("المطانيات")) {
+                "الصوم والميطانيات"
+            } else {
+                "الصوم الانقطاعي"
+            }
+        "task_metanoias" -> "المطانيات"
+        "task_liturgy" -> "القداس والتناول"
+        "task_kiahk_tasbeha" -> "تسبحة كيهك"
+        "task_meeting" -> "الاجتماع"
+        "task_book_reading" -> "كتاب تجسد الكلمة"
+        "task_weekly_quiz" -> "المسابقة الأسبوعية"
+        else -> task.title
+    }
+}
+
 @Composable
 fun AdminReminderDialog(
     allUsers: List<YouthUser>,
@@ -203,6 +226,7 @@ fun AdminReminderDialog(
         title: String,
         message: String,
         includeMissingTasks: Boolean,
+        selectedTaskIds: List<String>,
         onComplete: (Boolean) -> Unit
     ) -> Unit,
     onDismiss: () -> Unit
@@ -213,6 +237,9 @@ fun AdminReminderDialog(
 
     var scope by remember { mutableStateOf(AdminReminderScope.DAILY) }
     var filterMode by remember { mutableStateOf(MissingFilterMode.PARTIAL_MISSING) }
+    // null means all active tasks of that frequency are selected
+    var selectedDailyIds by remember { mutableStateOf<Set<String>?>(null) }
+    var selectedWeeklyIds by remember { mutableStateOf<Set<String>?>(null) }
     var title by remember { mutableStateOf(PARTIAL_REMINDER_TITLES[AdminReminderScope.DAILY].orEmpty()) }
     var message by remember { mutableStateOf(PARTIAL_REMINDER_MESSAGES[AdminReminderScope.DAILY].orEmpty()) }
     var hasCustomMessage by remember { mutableStateOf(false) }
@@ -244,24 +271,41 @@ fun AdminReminderDialog(
             .filter {
                 it.isActive &&
                     TaskFrequency.fromKey(it.frequency) == TaskFrequency.DAILY &&
+                    FastCalendar.isTaskVisibleOnDate(it, today) &&
                     !FastCalendar.isTaskLiturgicallySuspended(it, today)
             }
             .sortedBy { it.sortOrder }
     }
-    val activeWeeklyTasks = remember(allTasks, isTrialNow, currentWeek) {
+    val activeWeeklyTasks = remember(allTasks, today, isTrialNow, currentWeek) {
         allTasks
             .filter {
                 it.isActive &&
                     TaskFrequency.fromKey(it.frequency) == TaskFrequency.WEEKLY &&
+                    FastCalendar.isTaskVisibleOnDate(it, today) &&
                     !(!isTrialNow && currentWeek == 1 && (it.id == "task_kiahk_tasbeha" || it.title.contains("كيهك")))
             }
             .sortedBy { it.sortOrder }
     }
 
+    val effectiveSelectedDailyIds = remember(activeDailyTasks, selectedDailyIds) {
+        val valid = activeDailyTasks.mapTo(HashSet()) { it.id }
+        selectedDailyIds?.filterTo(LinkedHashSet()) { it in valid } ?: valid
+    }
+    val effectiveSelectedWeeklyIds = remember(activeWeeklyTasks, selectedWeeklyIds) {
+        val valid = activeWeeklyTasks.mapTo(HashSet()) { it.id }
+        selectedWeeklyIds?.filterTo(LinkedHashSet()) { it in valid } ?: valid
+    }
+    val selectedDailyTasks = remember(activeDailyTasks, effectiveSelectedDailyIds) {
+        activeDailyTasks.filter { it.id in effectiveSelectedDailyIds }
+    }
+    val selectedWeeklyTasks = remember(activeWeeklyTasks, effectiveSelectedWeeklyIds) {
+        activeWeeklyTasks.filter { it.id in effectiveSelectedWeeklyIds }
+    }
+
     val youthMissingList = remember(
         allUsers,
-        activeDailyTasks,
-        activeWeeklyTasks,
+        selectedDailyTasks,
+        selectedWeeklyTasks,
         allSubmissions,
         dailyPeriodKey,
         weeklyPeriodKey,
@@ -270,8 +314,8 @@ fun AdminReminderDialog(
         val dailyDoneByUser = HashMap<String, HashSet<String>>()
         val weeklyDoneByUser = HashMap<String, HashSet<String>>()
         val everSubmittedUsers = HashSet<String>()
-        val dailyIds = activeDailyTasks.mapTo(HashSet()) { it.id }
-        val weeklyIds = activeWeeklyTasks.mapTo(HashSet()) { it.id }
+        val dailyIds = selectedDailyTasks.mapTo(HashSet()) { it.id }
+        val weeklyIds = selectedWeeklyTasks.mapTo(HashSet()) { it.id }
 
         allSubmissions.forEach { s ->
             if (s.status == SubmissionStatus.REJECTED.key || com.example.data.ReferralEngine.isSystemOrBonusSubmission(s)) return@forEach
@@ -288,18 +332,18 @@ fun AdminReminderDialog(
         allUsers.map { user ->
             val doneDailySet = dailyDoneByUser[user.id].orEmpty()
             val doneWeeklySet = weeklyDoneByUser[user.id].orEmpty()
-            val missingDailyTitles = activeDailyTasks.filter { it.id !in doneDailySet }.map { it.title }
-            val missingWeeklyTitles = activeWeeklyTasks.filter { it.id !in doneWeeklySet }.map { it.title }
+            val missingDailyTitles = selectedDailyTasks.filter { it.id !in doneDailySet }.map { it.title }
+            val missingWeeklyTitles = selectedWeeklyTasks.filter { it.id !in doneWeeklySet }.map { it.title }
             val hasEverParticipated = user.id in everSubmittedUsers || user.bonusPoints > 0
             MissingYouthInfo(
                 user = user,
                 normalizedPhone = normalizeWhatsAppPhone(user.phone),
                 hasEverParticipated = hasEverParticipated,
                 missingDailyCount = missingDailyTitles.size,
-                totalDailyCount = activeDailyTasks.size,
+                totalDailyCount = selectedDailyTasks.size,
                 missingDailyTitles = missingDailyTitles,
                 missingWeeklyCount = missingWeeklyTitles.size,
-                totalWeeklyCount = activeWeeklyTasks.size,
+                totalWeeklyCount = selectedWeeklyTasks.size,
                 missingWeeklyTitles = missingWeeklyTitles
             )
         }.sortedBy { it.user.fullName }
@@ -356,6 +400,109 @@ fun AdminReminderDialog(
     val effectiveSendInApp = sendInApp
     val effectiveSendWhatsApp = sendWhatsApp && targetsWithPhone.isNotEmpty()
     val hasSelectedChannel = effectiveSendInApp || effectiveSendWhatsApp
+
+    val selectedCountForScope = when (scope) {
+        AdminReminderScope.DAILY -> selectedDailyTasks.size
+        AdminReminderScope.WEEKLY -> selectedWeeklyTasks.size
+        AdminReminderScope.BOTH -> selectedDailyTasks.size + selectedWeeklyTasks.size
+    }
+
+    val effectiveSelectedTaskIdsForBroadcast = remember(
+        scope,
+        selectedDailyTasks,
+        activeDailyTasks,
+        selectedWeeklyTasks,
+        activeWeeklyTasks
+    ) {
+        when (scope) {
+            AdminReminderScope.DAILY ->
+                if (selectedDailyTasks.size < activeDailyTasks.size) selectedDailyTasks.map { it.id } else emptyList()
+            AdminReminderScope.WEEKLY ->
+                if (selectedWeeklyTasks.size < activeWeeklyTasks.size) selectedWeeklyTasks.map { it.id } else emptyList()
+            AdminReminderScope.BOTH -> {
+                val isSubset =
+                    selectedDailyTasks.size < activeDailyTasks.size ||
+                        selectedWeeklyTasks.size < activeWeeklyTasks.size
+                if (isSubset) {
+                    selectedDailyTasks.map { it.id } + selectedWeeklyTasks.map { it.id }
+                } else {
+                    emptyList()
+                }
+            }
+        }
+    }
+
+    fun applyDefaultCopyIfNeeded(nextScope: AdminReminderScope, nextMode: MissingFilterMode) {
+        if (missingPresetActive) {
+            title = MISSING_BY_NAME_TITLES[nextScope].orEmpty()
+            message = MISSING_BY_NAME_MESSAGES[nextScope].orEmpty()
+        } else if (!hasCustomMessage) {
+            val (defTitle, defMsg) = defaultReminderCopy(nextScope, nextMode)
+            title = defTitle
+            message = defMsg
+        }
+    }
+
+    fun syncScopeAndSingleTaskMode(
+        nextScope: AdminReminderScope,
+        nextDailyCount: Int,
+        nextWeeklyCount: Int
+    ) {
+        val activeCount = when (nextScope) {
+            AdminReminderScope.DAILY -> nextDailyCount
+            AdminReminderScope.WEEKLY -> nextWeeklyCount
+            AdminReminderScope.BOTH -> nextDailyCount + nextWeeklyCount
+        }
+        val nextMode =
+            if (activeCount == 1 && filterMode == MissingFilterMode.PARTIAL_MISSING) {
+                MissingFilterMode.ZERO_SENT
+            } else {
+                filterMode
+            }
+        scope = nextScope
+        if (nextMode != filterMode) {
+            filterMode = nextMode
+        }
+        applyDefaultCopyIfNeeded(nextScope, nextMode)
+    }
+
+    fun toggleDailyTask(taskId: String) {
+        val nextSet = if (taskId in effectiveSelectedDailyIds) {
+            effectiveSelectedDailyIds - taskId
+        } else {
+            effectiveSelectedDailyIds + taskId
+        }
+        selectedDailyIds = if (nextSet.size == activeDailyTasks.size) null else nextSet
+        val nextScope = if (scope == AdminReminderScope.WEEKLY) AdminReminderScope.DAILY else scope
+        syncScopeAndSingleTaskMode(nextScope, nextSet.size, selectedWeeklyTasks.size)
+    }
+
+    fun toggleAllDailyTasks() {
+        val allSelected = selectedDailyTasks.size == activeDailyTasks.size
+        val nextCount = if (allSelected) 0 else activeDailyTasks.size
+        selectedDailyIds = if (allSelected) emptySet() else null
+        val nextScope = if (scope == AdminReminderScope.WEEKLY) AdminReminderScope.DAILY else scope
+        syncScopeAndSingleTaskMode(nextScope, nextCount, selectedWeeklyTasks.size)
+    }
+
+    fun toggleWeeklyTask(taskId: String) {
+        val nextSet = if (taskId in effectiveSelectedWeeklyIds) {
+            effectiveSelectedWeeklyIds - taskId
+        } else {
+            effectiveSelectedWeeklyIds + taskId
+        }
+        selectedWeeklyIds = if (nextSet.size == activeWeeklyTasks.size) null else nextSet
+        val nextScope = if (scope == AdminReminderScope.DAILY) AdminReminderScope.WEEKLY else scope
+        syncScopeAndSingleTaskMode(nextScope, selectedDailyTasks.size, nextSet.size)
+    }
+
+    fun toggleAllWeeklyTasks() {
+        val allSelected = selectedWeeklyTasks.size == activeWeeklyTasks.size
+        val nextCount = if (allSelected) 0 else activeWeeklyTasks.size
+        selectedWeeklyIds = if (allSelected) emptySet() else null
+        val nextScope = if (scope == AdminReminderScope.DAILY) AdminReminderScope.WEEKLY else scope
+        syncScopeAndSingleTaskMode(nextScope, selectedDailyTasks.size, nextCount)
+    }
 
     fun applyMissingByNamePreset(targetScope: AdminReminderScope = scope) {
         title = MISSING_BY_NAME_TITLES[targetScope].orEmpty()
@@ -960,7 +1107,7 @@ fun AdminReminderDialog(
                     }
                 }
 
-                // 1) Scope Selector
+                // 1) Scope Selector + Inline Compact Per-Task Checklist Cards
                 Text(
                     text = "1. اختر المهام المراد التذكير بها:",
                     style = MaterialTheme.typography.labelLarge,
@@ -969,63 +1116,117 @@ fun AdminReminderDialog(
                 )
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf(
-                        Triple(AdminReminderScope.DAILY, "اليومية", dailyTargets.size),
-                        Triple(AdminReminderScope.WEEKLY, "الأسبوعية", weeklyTargets.size),
-                        Triple(AdminReminderScope.BOTH, "الاثنين معاً", bothTargets.size)
-                    ).forEach { (sc, label, count) ->
-                        val selected = scope == sc
-                        Surface(
-                            color = if (selected) MidnightTeal else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(
-                                width = if (selected) 1.2.dp else 0.8.dp,
-                                color = if (selected) WarmGold else MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    scope = sc
-                                    if (missingPresetActive) {
-                                        title = MISSING_BY_NAME_TITLES[sc].orEmpty()
-                                        message = MISSING_BY_NAME_MESSAGES[sc].orEmpty()
-                                    } else if (!hasCustomMessage) {
-                                        val (defTitle, defMsg) = defaultReminderCopy(sc, filterMode)
-                                        title = defTitle
-                                        message = defMsg
-                                    }
-                                }
-                                .testTag("admin_reminder_scope_${sc.key}")
+                    ScopeTaskChecklistCard(
+                        title = "اليومية",
+                        targetCount = dailyTargets.size,
+                        tasks = activeDailyTasks,
+                        selectedTaskIds = effectiveSelectedDailyIds,
+                        isScopeActive = scope == AdminReminderScope.DAILY,
+                        accentTextColor = accentTextColor,
+                        scopeTestTag = "admin_reminder_scope_daily",
+                        toggleAllTestTag = "admin_reminder_toggle_all_daily",
+                        onSelectScope = {
+                            syncScopeAndSingleTaskMode(
+                                AdminReminderScope.DAILY,
+                                selectedDailyTasks.size,
+                                selectedWeeklyTasks.size
+                            )
+                        },
+                        onToggleAll = { toggleAllDailyTasks() },
+                        onToggleTask = { toggleDailyTask(it) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+
+                    ScopeTaskChecklistCard(
+                        title = "الأسبوعية",
+                        targetCount = weeklyTargets.size,
+                        tasks = activeWeeklyTasks,
+                        selectedTaskIds = effectiveSelectedWeeklyIds,
+                        isScopeActive = scope == AdminReminderScope.WEEKLY,
+                        accentTextColor = accentTextColor,
+                        scopeTestTag = "admin_reminder_scope_weekly",
+                        toggleAllTestTag = "admin_reminder_toggle_all_weekly",
+                        onSelectScope = {
+                            syncScopeAndSingleTaskMode(
+                                AdminReminderScope.WEEKLY,
+                                selectedDailyTasks.size,
+                                selectedWeeklyTasks.size
+                            )
+                        },
+                        onToggleAll = { toggleAllWeeklyTasks() },
+                        onToggleTask = { toggleWeeklyTask(it) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+                }
+
+                // Slim full-width "Daily + Weekly" card combining checked tasks from both cards
+                val bothSelected = scope == AdminReminderScope.BOTH
+                Surface(
+                    color = if (bothSelected) MidnightTeal else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(
+                        width = if (bothSelected) 1.2.dp else 0.8.dp,
+                        color = if (bothSelected) WarmGold else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            syncScopeAndSingleTaskMode(
+                                AdminReminderScope.BOTH,
+                                selectedDailyTasks.size,
+                                selectedWeeklyTasks.size
+                            )
+                        }
+                        .testTag("admin_reminder_scope_both")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 9.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1
-                                )
-                                Surface(
-                                    color = if (selected) WarmGold else MaterialTheme.colorScheme.surface,
-                                    shape = RoundedCornerShape(50)
-                                ) {
-                                    Text(
-                                        text = "$count شاب",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = if (selected) MidnightTealDark else accentTextColor,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
+                            Text(
+                                text = "اليومية + الأسبوعية",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (bothSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "(${selectedDailyTasks.size} يومية + ${selectedWeeklyTasks.size} أسبوعية)",
+                                fontSize = 10.sp,
+                                color = if (bothSelected) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            color = if (bothSelected) WarmGold else MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = "${bothTargets.size} شاب",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (bothSelected) MidnightTealDark else accentTextColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
                         }
                     }
                 }
@@ -1522,10 +1723,13 @@ fun AdminReminderDialog(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = if (activeTargets.isEmpty()) {
-                                        "رائع! جميع الشباب أتموا هذه المهام 🎉"
-                                    } else {
-                                        "المستهدفون بالتذكير (${activeTargets.size} شاب)"
+                                    text = when {
+                                        selectedCountForScope == 0 ->
+                                            "اختر مهمة واحدة على الأقل من الكارت أعلاه"
+                                        activeTargets.isEmpty() ->
+                                            "رائع! جميع الشباب أتموا هذه المهام 🎉"
+                                        else ->
+                                            "المستهدفون بالتذكير (${activeTargets.size} شاب)"
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
@@ -1625,7 +1829,11 @@ fun AdminReminderDialog(
                 // Send Button
                 if (activeTargets.isEmpty()) {
                     Surface(
-                        color = ApprovedEmerald.copy(alpha = 0.14f),
+                        color = if (selectedCountForScope == 0) {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                        } else {
+                            ApprovedEmerald.copy(alpha = 0.14f)
+                        },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1639,15 +1847,19 @@ fun AdminReminderDialog(
                             Icon(
                                 imageVector = Icons.Filled.CheckCircle,
                                 contentDescription = null,
-                                tint = ApprovedEmerald,
+                                tint = if (selectedCountForScope == 0) accentTextColor else ApprovedEmerald,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "الجميع ملتزم حالياً — لا يوجد متأخرون!",
+                                text = if (selectedCountForScope == 0) {
+                                    "اختر مهمة واحدة على الأقل من الكارت أعلاه"
+                                } else {
+                                    "الجميع ملتزم حالياً — لا يوجد متأخرون!"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = ApprovedEmerald
+                                color = if (selectedCountForScope == 0) accentTextColor else ApprovedEmerald
                             )
                         }
                     }
@@ -1686,7 +1898,8 @@ fun AdminReminderDialog(
                                 activeTargets.map { it.user.id },
                                 title,
                                 message,
-                                includeMissingTasks
+                                includeMissingTasks,
+                                effectiveSelectedTaskIdsForBroadcast
                             ) { ok ->
                                 sending = false
                                 if (ok) {
@@ -1740,6 +1953,171 @@ fun AdminReminderDialog(
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScopeTaskChecklistCard(
+    title: String,
+    targetCount: Int,
+    tasks: List<ChallengeTask>,
+    selectedTaskIds: Set<String>,
+    isScopeActive: Boolean,
+    accentTextColor: Color,
+    scopeTestTag: String,
+    toggleAllTestTag: String,
+    onSelectScope: () -> Unit,
+    onToggleAll: () -> Unit,
+    onToggleTask: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val allSelected = tasks.isNotEmpty() && tasks.all { it.id in selectedTaskIds }
+    val selectedCount = tasks.count { it.id in selectedTaskIds }
+
+    Surface(
+        color = if (isScopeActive) MidnightTeal else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(
+            width = if (isScopeActive) 1.2.dp else 0.8.dp,
+            color = if (isScopeActive) WarmGold else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onSelectScope() }
+            .testTag(scopeTestTag)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (isScopeActive) Color.White else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
+                Surface(
+                    color = if (isScopeActive) WarmGold else MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text(
+                        text = "$targetCount شاب",
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isScopeActive) MidnightTealDark else accentTextColor,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
+            }
+
+            HorizontalDivider(
+                color = if (isScopeActive) Color.White.copy(alpha = 0.16f)
+                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "المحدد: $selectedCount/${tasks.size}",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isScopeActive) Color.White.copy(alpha = 0.78f)
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = if (allSelected) "إلغاء الكل" else "الكل",
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isScopeActive) BrightGold else accentTextColor,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { onToggleAll() }
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                        .testTag(toggleAllTestTag)
+                )
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                tasks.forEach { task ->
+                    val checked = task.id in selectedTaskIds
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                when {
+                                    isScopeActive && checked -> Color.White.copy(alpha = 0.12f)
+                                    !isScopeActive && checked -> MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                                    else -> Color.Transparent
+                                }
+                            )
+                            .clickable { onToggleTask(task.id) }
+                            .padding(horizontal = 4.dp, vertical = 3.dp)
+                            .testTag("admin_reminder_task_${task.id}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Surface(
+                            color = when {
+                                checked && isScopeActive -> WarmGold
+                                checked -> MidnightTeal
+                                else -> Color.Transparent
+                            },
+                            shape = RoundedCornerShape(3.dp),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = when {
+                                    checked && isScopeActive -> WarmGold
+                                    checked -> MidnightTeal
+                                    isScopeActive -> Color.White.copy(alpha = 0.45f)
+                                    else -> MaterialTheme.colorScheme.outline
+                                }
+                            ),
+                            modifier = Modifier.size(13.dp)
+                        ) {
+                            if (checked) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = null,
+                                        tint = if (isScopeActive) MidnightTealDark else Color.White,
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = compactReminderTaskLabel(task),
+                            fontSize = 10.sp,
+                            fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium,
+                            color = when {
+                                isScopeActive && checked -> Color.White
+                                isScopeActive -> Color.White.copy(alpha = 0.58f)
+                                checked -> accentTextColor
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }

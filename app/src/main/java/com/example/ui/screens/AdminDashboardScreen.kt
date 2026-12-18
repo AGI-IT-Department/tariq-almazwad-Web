@@ -182,6 +182,7 @@ fun AdminDashboardScreen(
         String,
         String,
         Boolean,
+        List<String>,
         (Boolean) -> Unit
     ) -> Unit,
     onExportCsv: (Boolean) -> Unit,

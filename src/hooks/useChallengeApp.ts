@@ -387,7 +387,13 @@ export function useChallengeApp() {
         ) {
           localStore.markAdminReminderNotified(uid, ar.id);
           const matchedUser = remoteUsers.find((u) => u.id === uid);
-          const missing = getUserMissingTaskTitles(uid, latestTasks, remoteSubs);
+          const missing = getUserMissingTaskTitles(
+            uid,
+            latestTasks,
+            remoteSubs,
+            undefined,
+            ar.selectedTaskIds
+          );
           const resolvedMsg = resolvePersonalizedReminderMessage({
             baseMessage: ar.message,
             userFullName: matchedUser?.fullName ?? '',
@@ -597,7 +603,13 @@ export function useChallengeApp() {
     if (Date.now() - ar.sentAt > maxAgeMs) return null;
     if (!ar.targetUserIds.includes(activeUser.id)) return null;
     if (localStore.getDismissedAdminReminderId(activeUser.id) === ar.id) return null;
-    const missing = getUserMissingTaskTitles(activeUser.id, tasks, submissions);
+    const missing = getUserMissingTaskTitles(
+      activeUser.id,
+      tasks,
+      submissions,
+      undefined,
+      ar.selectedTaskIds
+    );
     const resolvedMessage = resolvePersonalizedReminderMessage({
       baseMessage: ar.message,
       userFullName: activeUser.fullName,
@@ -2267,9 +2279,13 @@ export function useChallengeApp() {
       targetUserIds: string[],
       title: string,
       message: string,
-      includeMissingTasks = false
+      includeMissingTasks = false,
+      selectedTaskIds?: string[]
     ): Promise<boolean> => {
       const cleanTargets = Array.from(new Set(targetUserIds.map((id) => id.trim()).filter(Boolean)));
+      const cleanSelectedTaskIds = Array.isArray(selectedTaskIds)
+        ? Array.from(new Set(selectedTaskIds.map((id) => id.trim()).filter(Boolean)))
+        : [];
       const cleanMsg = message.trim();
       const cleanTitle = title.trim() || 'تذكير لطيف من خدام تحدي طريق المزود ✨';
       if (cleanTargets.length === 0) {
@@ -2288,6 +2304,7 @@ export function useChallengeApp() {
         targetUserIds: cleanTargets,
         sentAt: Date.now(),
         includeMissingTasks,
+        ...(cleanSelectedTaskIds.length > 0 ? { selectedTaskIds: cleanSelectedTaskIds } : {}),
       };
       const nextConfig: AppConfig = {
         ...appConfig,

@@ -58,6 +58,7 @@ export interface AdminReminderBroadcast {
   targetUserIds: string[];
   sentAt: number;
   includeMissingTasks?: boolean;
+  selectedTaskIds?: string[];
 }
 
 export interface AppConfig {
