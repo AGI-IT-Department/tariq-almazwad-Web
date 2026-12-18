@@ -177,8 +177,11 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
   const enabledQuizWeeks = useMemo(() => getEnabledQuizWeeks(appConfig), [appConfig]);
 
   const activeTasks = useMemo(
-    () => allTasks.filter((t) => t.isActive).sort((a, b) => a.sortOrder - b.sortOrder),
-    [allTasks]
+    () =>
+      allTasks
+        .filter((t) => FastCalendar.isTaskVisibleOnDate(t, today))
+        .sort((a, b) => a.sortOrder - b.sortOrder),
+    [allTasks, today]
   );
 
   const bibleTask = useMemo(
@@ -276,11 +279,19 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
 
   // Strictly ordered task sections: Daily -> Weekly -> Once (no category filters needed)
   const visibleSections = useMemo(() => {
+    const weekNumber = FastCalendar.weekIndexForDate(today);
+    const weekWindowAr = FastCalendar.currentWeekDateWindowAr(today);
     return FREQUENCY_SECTIONS.map((section) => ({
       ...section,
+      subtitleAr:
+        section.frequency === 'weekly'
+          ? `الأسبوع ${weekNumber} • ${weekWindowAr}`
+          : section.frequency === 'once'
+            ? FastCalendar.CHALLENGE_DATE_RANGE_SHORT_AR
+            : section.subtitleAr,
       tasks: activeTasks.filter((t) => t.frequency === section.frequency),
     })).filter((section) => section.tasks.length > 0);
-  }, [activeTasks]);
+  }, [activeTasks, today]);
 
   // Compact SVG Ring geometry (56px)
   const ringRadius = 23;
@@ -297,8 +308,15 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
     if (task.id === 'task_bible_reading') {
       return `تمت قراءة ${todayOfficialBible.fullLabelAr}`;
     }
-    if (task.id === 'task_fasting_metanoias' || task.title.includes('ميطان') || task.title.includes('مطان')) {
+    if (FastCalendar.isMetanoiasOnlyTask(task)) {
+      const target = getMetaniasWeeklyTarget(activeWeek.weekNumber);
+      return `تمت المطانيات (${formatMetaniasCountAr(target)} على الأقل — ${activeWeek.titleAr})`;
+    }
+    if (FastCalendar.isAbstinenceFastingTask(task)) {
       const fastingTime = formatFastingEndTimeAr(activeWeek.weekNumber);
+      if (FastCalendar.isFastingMetanoiasSplitActive(today)) {
+        return `تم الصوم الانقطاعي حتى ${fastingTime} على الأقل — ${activeWeek.titleAr}`;
+      }
       const target = getMetaniasWeeklyTarget(activeWeek.weekNumber);
       return `تم الصوم الانقطاعي حتى ${fastingTime} والميطانيات (${formatMetaniasCountAr(target)} على الأقل — ${activeWeek.titleAr})`;
     }
@@ -754,7 +772,7 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
           const sectionMissingCount = section.tasks.filter((t) => missingTaskIds.has(t.id)).length;
           return (
           <div key={section.frequency} className="space-y-1.5">
-            <div className="flex items-center justify-between px-1">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 px-1">
               <div className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-gold-warm" />
                 <h4 className="text-[13px] font-extrabold text-midnight">{section.titleAr}</h4>
@@ -767,7 +785,12 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                   </span>
                 )}
               </div>
-              <span className="text-[10px] font-medium text-ink-muted">{section.subtitleAr}</span>
+              <span
+                data-testid={`section_window_${section.frequency}`}
+                className="text-[10.5px] font-semibold text-midnight/75"
+              >
+                {section.subtitleAr}
+              </span>
             </div>
 
             <div className="space-y-1.5">
@@ -786,7 +809,14 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                 const isExpanded = expandedTaskId === task.id;
 
                 const isBibleTask = task.id === 'task_bible_reading';
-                const isMetaniasTask = FastCalendar.isFastingMetanoiasTask(task);
+                const isMetanoiasOnlyTask = FastCalendar.isMetanoiasOnlyTask(task);
+                const isAbstinenceFastingTask = FastCalendar.isAbstinenceFastingTask(task);
+                const isMetaniasPanelTask = isAbstinenceFastingTask || isMetanoiasOnlyTask;
+                const metaniasPanelMode: 'both' | 'fasting' | 'metanias' = isMetanoiasOnlyTask
+                  ? 'metanias'
+                  : FastCalendar.isFastingMetanoiasSplitActive(today)
+                    ? 'fasting'
+                    : 'both';
                 const isJesusPrayerTask =
                   task.id === 'task_jesus_prayer' || task.title.includes('صلاة يسوع');
                 const isIncarnationTask = task.id === 'task_incarnation_book';
@@ -878,6 +908,17 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                         >
                           {task.title}
                         </h4>
+                        {FastCalendar.taskDateWindowBadgeAr(task.frequency, today) && (
+                          <p
+                            data-testid={`task_date_window_${task.id}`}
+                            className="mt-0.5 flex items-center gap-1 text-[10px] font-semibold text-midnight/70"
+                          >
+                            <Calendar className="h-2.5 w-2.5 shrink-0 text-gold-warm" />
+                            <span className="truncate">
+                              {FastCalendar.taskDateWindowBadgeAr(task.frequency, today)}
+                            </span>
+                          </p>
+                        )}
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1.5">
@@ -937,14 +978,32 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                           </div>
                         )}
 
-                        {task.description.trim() && (
-                          <p className="text-xs leading-relaxed text-ink-muted">
-                            {task.description}
-                          </p>
+                        {(task.description.trim() ||
+                          FastCalendar.taskScheduleNoteAr(task.frequency, today)) && (
+                          <div className="space-y-1">
+                            {task.description.trim() && (
+                              <p className="text-xs leading-relaxed text-ink-muted">
+                                {task.description}
+                              </p>
+                            )}
+                            {FastCalendar.taskScheduleNoteAr(task.frequency, today) && (
+                              <p
+                                data-testid={`task_schedule_note_${task.id}`}
+                                className="flex items-start gap-1.5 rounded-lg border border-gold-warm/35 bg-gold-warm/10 px-2.5 py-1 text-[11px] font-bold leading-snug text-midnight"
+                              >
+                                <Calendar className="mt-0.5 h-3 w-3 shrink-0 text-gold-warm" />
+                                <span>
+                                  {FastCalendar.taskScheduleNoteAr(task.frequency, today)}
+                                </span>
+                              </p>
+                            )}
+                          </div>
                         )}
 
-                        {/* INLINE: Progressive Weekly Metanias Goal (5 -> 10 -> 15 -> 20 -> 25) */}
-                        {isMetaniasTask && <MetaniasWeeklyPanel activeWeek={activeWeek} />}
+                        {/* INLINE: Progressive Weekly Fasting / Metanias Goal */}
+                        {isMetaniasPanelTask && (
+                          <MetaniasWeeklyPanel activeWeek={activeWeek} mode={metaniasPanelMode} />
+                        )}
 
                         {/* INLINE: Progressive Weekly Jesus Prayer Goal (50 -> 75 -> 100 -> 125 -> 150) + Tap Counter + 10 Daily Petitions */}
                         {isJesusPrayerTask && (

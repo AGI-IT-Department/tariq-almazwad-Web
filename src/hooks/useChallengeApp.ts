@@ -10,6 +10,9 @@ import {
   type YouthTab,
   type YouthUser,
   ADDON_WEEKLY_TASKS,
+  SPLIT_FASTING_TASK_DESCRIPTION,
+  SPLIT_FASTING_TASK_TITLE,
+  SPLIT_METANOIAS_TASK,
   mergeMissingAddonTasks,
 } from '../types';
 import { FastCalendar, todayFastDate, toIsoString } from '../lib/fastCalendar';
@@ -270,17 +273,38 @@ export function useChallengeApp() {
         if (legacyQuiz && legacyQuiz.isActive) {
           await supabaseClient.upsertTask({ ...legacyQuiz, isActive: false }).catch(() => {});
         }
+        const splitActive = FastCalendar.isFastingMetanoiasSplitActive();
         const cleanedRemoteTasks = remoteTasks.filter(
           (t) => t.id !== 'task_incarnation_reading' && t.id !== 'task_weekly_quiz'
         );
         const remoteIds = new Set(cleanedRemoteTasks.map((t) => t.id));
         const missingAddons = ADDON_WEEKLY_TASKS.filter((t) => !remoteIds.has(t.id));
-        if (missingAddons.length > 0) {
+        const pendingUpserts: ChallengeTask[] = [...missingAddons];
+        if (splitActive) {
+          if (!remoteIds.has(SPLIT_METANOIAS_TASK.id)) {
+            pendingUpserts.push(SPLIT_METANOIAS_TASK);
+          }
+          const combinedFasting = cleanedRemoteTasks.find(
+            (t) =>
+              t.id === 'task_fasting_metanoias' &&
+              (t.title.includes('ميطان') || t.title.includes('مطان'))
+          );
+          if (combinedFasting) {
+            pendingUpserts.push({
+              ...combinedFasting,
+              title: SPLIT_FASTING_TASK_TITLE,
+              description: SPLIT_FASTING_TASK_DESCRIPTION,
+              points: 100,
+              iconKey: 'clock',
+            });
+          }
+        }
+        if (pendingUpserts.length > 0) {
           await Promise.all(
-            missingAddons.map((addon) => supabaseClient.upsertTask(addon).catch(() => {}))
+            pendingUpserts.map((item) => supabaseClient.upsertTask(item).catch(() => {}))
           );
         }
-        const mergedTasks = mergeMissingAddonTasks(cleanedRemoteTasks);
+        const mergedTasks = mergeMissingAddonTasks(cleanedRemoteTasks, splitActive);
         latestTasks = mergedTasks;
         setTasks(mergedTasks);
         localStore.saveTasks(mergedTasks);

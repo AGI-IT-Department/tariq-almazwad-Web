@@ -68,14 +68,53 @@ class ChallengeRepository(
     suspend fun initializeAndSync(): Result<Unit> {
         taskDao.deleteById(DUPLICATE_TASK_ID)
         taskDao.deleteById(LEGACY_WEEKLY_QUIZ_ID)
+        val splitActive = FastCalendar.isFastingMetanoiasSplitActive()
         if (taskDao.countTasks() == 0) {
-            taskDao.upsertAll(DefaultChallengeTasks.allWithAddons)
+            val seeded = if (splitActive) {
+                DefaultChallengeTasks.allWithAddons.map { t ->
+                    if (t.id == "task_fasting_metanoias") {
+                        t.copy(
+                            title = DefaultChallengeTasks.SPLIT_FASTING_TASK_TITLE,
+                            description = DefaultChallengeTasks.SPLIT_FASTING_TASK_DESCRIPTION,
+                            points = 100,
+                            iconKey = "clock"
+                        )
+                    } else t
+                } + DefaultChallengeTasks.splitMetanoiasTask
+            } else {
+                DefaultChallengeTasks.allWithAddons
+            }
+            taskDao.upsertAll(seeded)
         } else {
             val localTasks = taskDao.observeAllTasks().first()
             val localIds = localTasks.map { it.id }.toSet()
-            val missingLocal = DefaultChallengeTasks.addonWeeklyTasks.filter { it.id !in localIds }
+            val missingLocal = buildList {
+                addAll(DefaultChallengeTasks.addonWeeklyTasks.filter { it.id !in localIds })
+                if (splitActive && DefaultChallengeTasks.splitMetanoiasTask.id !in localIds) {
+                    add(DefaultChallengeTasks.splitMetanoiasTask)
+                }
+                if (splitActive) {
+                    val combinedFasting = localTasks.firstOrNull {
+                        it.id == "task_fasting_metanoias" &&
+                            (it.title.contains("ميطان") || it.title.contains("مطان"))
+                    }
+                    if (combinedFasting != null) {
+                        add(
+                            combinedFasting.copy(
+                                title = DefaultChallengeTasks.SPLIT_FASTING_TASK_TITLE,
+                                description = DefaultChallengeTasks.SPLIT_FASTING_TASK_DESCRIPTION,
+                                points = 100,
+                                iconKey = "clock"
+                            )
+                        )
+                    }
+                }
+            }
             if (missingLocal.isNotEmpty()) {
                 taskDao.upsertAll(missingLocal)
+            }
+            if (!splitActive && DefaultChallengeTasks.splitMetanoiasTask.id in localIds) {
+                taskDao.deleteById(DefaultChallengeTasks.splitMetanoiasTask.id)
             }
         }
         if (configDao.getConfig() == null) {
@@ -91,6 +130,7 @@ class ChallengeRepository(
     suspend fun syncFromSupabase(): Result<Unit> {
         if (!supabase.isConfigured) return Result.success(Unit)
         return runCatching {
+            val splitActive = FastCalendar.isFastingMetanoiasSplitActive()
             val rawRemoteTasks = supabase.fetchTasks().getOrThrow()
             if (rawRemoteTasks.any { it.id == DUPLICATE_TASK_ID }) {
                 supabase.deleteTask(DUPLICATE_TASK_ID)
@@ -103,17 +143,40 @@ class ChallengeRepository(
             taskDao.deleteById(DUPLICATE_TASK_ID)
             taskDao.deleteById(LEGACY_WEEKLY_QUIZ_ID)
             val remoteTasks = rawRemoteTasks.filterNot {
-                it.id == DUPLICATE_TASK_ID || it.id == LEGACY_WEEKLY_QUIZ_ID
+                it.id == DUPLICATE_TASK_ID ||
+                    it.id == LEGACY_WEEKLY_QUIZ_ID ||
+                    (!splitActive && it.id == DefaultChallengeTasks.splitMetanoiasTask.id)
             }
             if (remoteTasks.isNotEmpty()) {
                 taskDao.upsertAll(remoteTasks)
                 val remoteIds = remoteTasks.map { it.id }.toSet()
-                val missingAddons = DefaultChallengeTasks.addonWeeklyTasks.filter { it.id !in remoteIds }
-                if (missingAddons.isNotEmpty()) {
-                    missingAddons.forEach { addon ->
-                        supabase.upsertTask(addon)
+                val pendingUpserts = buildList {
+                    addAll(DefaultChallengeTasks.addonWeeklyTasks.filter { it.id !in remoteIds })
+                    if (splitActive && DefaultChallengeTasks.splitMetanoiasTask.id !in remoteIds) {
+                        add(DefaultChallengeTasks.splitMetanoiasTask)
                     }
-                    taskDao.upsertAll(missingAddons)
+                    if (splitActive) {
+                        val combinedFasting = remoteTasks.firstOrNull {
+                            it.id == "task_fasting_metanoias" &&
+                                (it.title.contains("ميطان") || it.title.contains("مطان"))
+                        }
+                        if (combinedFasting != null) {
+                            add(
+                                combinedFasting.copy(
+                                    title = DefaultChallengeTasks.SPLIT_FASTING_TASK_TITLE,
+                                    description = DefaultChallengeTasks.SPLIT_FASTING_TASK_DESCRIPTION,
+                                    points = 100,
+                                    iconKey = "clock"
+                                )
+                            )
+                        }
+                    }
+                }
+                if (pendingUpserts.isNotEmpty()) {
+                    pendingUpserts.forEach { item ->
+                        supabase.upsertTask(item)
+                    }
+                    taskDao.upsertAll(pendingUpserts)
                 }
             }
             val rawRemoteUsers = supabase.fetchUsers().getOrThrow()

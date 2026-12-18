@@ -199,8 +199,10 @@ fun DailyTasksScreen(
         OfficialReadingPlan.getEnabledQuizWeeks(uiState.appConfig)
     }
 
-    val activeTasks = remember(uiState.allTasks) {
-        uiState.allTasks.filter { it.isActive }.sortedBy { it.sortOrder }
+    val activeTasks = remember(uiState.allTasks, today) {
+        uiState.allTasks
+            .filter { FastCalendar.isTaskVisibleOnDate(it, today) }
+            .sortedBy { it.sortOrder }
     }
 
     val bibleTask = remember(activeTasks) { activeTasks.firstOrNull { it.id == "task_bible_reading" } }
@@ -224,10 +226,18 @@ fun DailyTasksScreen(
 
     fun defaultNoteForTask(task: ChallengeTask): String = when {
         task.id == "task_bible_reading" -> "تمت قراءة ${todayOfficialBible.fullLabelAr}"
-        task.id == "task_fasting_metanoias" || task.title.contains("ميطان") || task.title.contains("مطان") -> {
-            val fastingTime = SpiritualGuides.formatFastingEndTimeAr(activeWeek.weekNumber)
+        FastCalendar.isMetanoiasOnlyTask(task) -> {
             val target = SpiritualGuides.getMetaniasWeeklyTarget(activeWeek.weekNumber)
-            "تم الصوم الانقطاعي حتى $fastingTime والميطانيات (${SpiritualGuides.formatMetaniasCountAr(target)} على الأقل — ${activeWeek.titleAr})"
+            "تمت المطانيات (${SpiritualGuides.formatMetaniasCountAr(target)} على الأقل — ${activeWeek.titleAr})"
+        }
+        FastCalendar.isAbstinenceFastingTask(task) -> {
+            val fastingTime = SpiritualGuides.formatFastingEndTimeAr(activeWeek.weekNumber)
+            if (FastCalendar.isFastingMetanoiasSplitActive(today)) {
+                "تم الصوم الانقطاعي حتى $fastingTime على الأقل — ${activeWeek.titleAr}"
+            } else {
+                val target = SpiritualGuides.getMetaniasWeeklyTarget(activeWeek.weekNumber)
+                "تم الصوم الانقطاعي حتى $fastingTime والميطانيات (${SpiritualGuides.formatMetaniasCountAr(target)} على الأقل — ${activeWeek.titleAr})"
+            }
         }
         task.id == "task_jesus_prayer" || task.title.contains("صلاة يسوع") -> {
             val target = SpiritualGuides.getJesusPrayerWeeklyTarget(activeWeek.weekNumber)
@@ -388,7 +398,9 @@ fun DailyTasksScreen(
     )
 
     // Strictly ordered sections: Daily -> Weekly -> Once (no category filter chips)
-    val visibleSections = remember(activeTasks) {
+    val visibleSections = remember(activeTasks, today) {
+        val weekNum = FastCalendar.weekIndexForDate(today)
+        val weekWindowAr = FastCalendar.currentWeekDateWindowAr(today)
         listOf(
             TaskGroupSection(
                 frequency = TaskFrequency.DAILY,
@@ -399,13 +411,13 @@ fun DailyTasksScreen(
             TaskGroupSection(
                 frequency = TaskFrequency.WEEKLY,
                 titleAr = "المهام الأسبوعية",
-                subtitleAr = "حسب منهج كل أسبوع",
+                subtitleAr = "الأسبوع $weekNum • $weekWindowAr",
                 tasks = activeTasks.filter { TaskFrequency.fromKey(it.frequency) == TaskFrequency.WEEKLY }
             ),
             TaskGroupSection(
                 frequency = TaskFrequency.ONCE,
                 titleAr = "مهام مرة في التحدي",
-                subtitleAr = "مرة واحدة خلال الصوم",
+                subtitleAr = FastCalendar.CHALLENGE_DATE_RANGE_SHORT_AR,
                 tasks = activeTasks.filter { TaskFrequency.fromKey(it.frequency) == TaskFrequency.ONCE }
             )
         ).filter { it.tasks.isNotEmpty() }
@@ -1153,8 +1165,14 @@ fun DailyTasksScreen(
                         }
                         Text(
                             text = section.subtitleAr,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isDark) BrightGold.copy(alpha = 0.85f) else MidnightTeal.copy(alpha = 0.78f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(start = 6.dp)
+                                .testTag("section_window_${section.frequency.key}")
                         )
                     }
                 }
@@ -1263,7 +1281,14 @@ private fun InteractiveTaskCard(
     val isLocked = isAfterEnd || isLiturgicallySuspended || status == SubmissionStatus.PENDING || status == SubmissionStatus.APPROVED
 
     val isBibleTask = task.id == "task_bible_reading"
-    val isMetaniasTask = FastCalendar.isFastingMetanoiasTask(task)
+    val isMetanoiasOnlyTask = FastCalendar.isMetanoiasOnlyTask(task)
+    val isAbstinenceFastingTask = FastCalendar.isAbstinenceFastingTask(task)
+    val isMetaniasPanelTask = isAbstinenceFastingTask || isMetanoiasOnlyTask
+    val metaniasPanelMode = when {
+        isMetanoiasOnlyTask -> "metanias"
+        FastCalendar.isFastingMetanoiasSplitActive(today) -> "fasting"
+        else -> "both"
+    }
     val isJesusPrayerTask =
         task.id == "task_jesus_prayer" || task.title.contains("صلاة يسوع")
     val isIncarnationTask = task.id == "task_incarnation_book"
@@ -1393,19 +1418,48 @@ private fun InteractiveTaskCard(
                     )
                 }
 
-                Text(
-                    text = task.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = when {
-                        isLiturgicallySuspended -> MaterialTheme.colorScheme.onSurfaceVariant
-                        isMissingHighlighted -> if (isDark) Color(0xFFFFE4E6) else Color(0xFF881337)
-                        else -> MaterialTheme.colorScheme.onSurface
-                    },
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                val taskFreq = TaskFrequency.fromKey(task.frequency)
+                val dateWindowBadge = FastCalendar.taskDateWindowBadgeAr(taskFreq, today)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = task.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = when {
+                            isLiturgicallySuspended -> MaterialTheme.colorScheme.onSurfaceVariant
+                            isMissingHighlighted -> if (isDark) Color(0xFFFFE4E6) else Color(0xFF881337)
+                            else -> MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (dateWindowBadge != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.testTag("task_date_window_${task.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CalendarToday,
+                                contentDescription = null,
+                                tint = WarmGold,
+                                modifier = Modifier.size(10.dp)
+                            )
+                            Text(
+                                text = dateWindowBadge,
+                                fontSize = 10.sp,
+                                lineHeight = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isDark) BrightGold.copy(alpha = 0.82f) else MidnightTeal.copy(alpha = 0.72f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
 
                 if (isLiturgicallySuspended) {
                     Surface(
@@ -1550,17 +1604,57 @@ private fun InteractiveTaskCard(
                             }
                         }
 
-                        if (task.description.isNotBlank()) {
-                            Text(
-                                text = task.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        val scheduleNote = FastCalendar.taskScheduleNoteAr(
+                            TaskFrequency.fromKey(task.frequency),
+                            today
+                        )
+                        if (task.description.isNotBlank() || scheduleNote != null) {
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                if (task.description.isNotBlank()) {
+                                    Text(
+                                        text = task.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (scheduleNote != null) {
+                                    Surface(
+                                        color = WarmGold.copy(alpha = if (isDark) 0.16f else 0.12f),
+                                        shape = RoundedCornerShape(9.dp),
+                                        border = BorderStroke(0.8.dp, WarmGold.copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("task_schedule_note_${task.id}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.Top,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CalendarToday,
+                                                contentDescription = null,
+                                                tint = WarmGold,
+                                                modifier = Modifier
+                                                    .padding(top = 2.dp)
+                                                    .size(12.dp)
+                                            )
+                                            Text(
+                                                text = scheduleNote,
+                                                fontSize = 11.sp,
+                                                lineHeight = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isDark) BrightGold else MidnightTeal
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
 
-                        // INLINE: Progressive Weekly Metanias Goal (5 -> 10 -> 15 -> 20 -> 25)
-                        if (isMetaniasTask) {
-                            MetaniasWeeklyPanel(activeWeek = activeWeek)
+                        // INLINE: Progressive Weekly Fasting / Metanias Goal
+                        if (isMetaniasPanelTask) {
+                            MetaniasWeeklyPanel(activeWeek = activeWeek, mode = metaniasPanelMode)
                         }
 
                         // INLINE: Progressive Weekly Jesus Prayer Goal (50 -> 75 -> 100 -> 125 -> 150) + Tap Counter + 10 Daily Petitions

@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
@@ -109,6 +110,7 @@ fun taskIconForKey(key: String): ImageVector = when (key) {
     "groups" -> Icons.Filled.Groups
     "prayer" -> Icons.Filled.SelfImprovement
     "heart" -> Icons.Filled.Favorite
+    "clock" -> Icons.Filled.AccessTime
     "flame" -> Icons.Filled.LocalFireDepartment
     else -> Icons.Filled.Star
 }

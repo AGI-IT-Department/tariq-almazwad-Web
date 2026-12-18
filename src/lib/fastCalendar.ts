@@ -130,6 +130,49 @@ export const FastCalendar = {
     return 'FAST_2026';
   },
 
+  CHALLENGE_DATE_RANGE_SHORT_AR: '30 نوفمبر 2026 – 5 يناير 2027',
+
+  currentWeekDateWindowAr(date: FastDate = todayFastDate()): string {
+    const week = this.weekIndexForDate(date);
+    switch (week) {
+      case 1:
+        return 'الإثنين 30 نوفمبر – الأحد 6 ديسمبر';
+      case 2:
+        return 'الإثنين 7 ديسمبر – الأحد 13 ديسمبر';
+      case 3:
+        return 'الإثنين 14 ديسمبر – الأحد 20 ديسمبر';
+      case 4:
+        return 'الإثنين 21 ديسمبر – الأحد 27 ديسمبر';
+      default:
+        return 'الإثنين 28 ديسمبر – الثلاثاء 5 يناير';
+    }
+  },
+
+  taskDateWindowBadgeAr(frequency: TaskFrequency, date: FastDate = todayFastDate()): string | null {
+    if (frequency === 'weekly') {
+      return this.currentWeekDateWindowAr(date);
+    }
+    if (frequency === 'once') {
+      return this.CHALLENGE_DATE_RANGE_SHORT_AR;
+    }
+    return null;
+  },
+
+  taskScheduleNoteAr(frequency: TaskFrequency, date: FastDate = todayFastDate()): string | null {
+    if (frequency === 'weekly') {
+      const week = this.weekIndexForDate(date);
+      const range = this.currentWeekDateWindowAr(date);
+      if (week >= this.TOTAL_WEEKS) {
+        return `تُحسب للأسبوع الختامي فقط (${range}).`;
+      }
+      return `تُحسب للأسبوع ${week} فقط (${range}) وتتجدد الأسبوع القادم.`;
+    }
+    if (frequency === 'once') {
+      return 'تُحسب مرة واحدة خلال فترة التحدي فقط (الإثنين 30 نوفمبر 2026 – الثلاثاء 5 يناير 2027).';
+    }
+    return null;
+  },
+
   periodLabelForTask(frequency: TaskFrequency, date: FastDate = todayFastDate()): string {
     let base = '';
     if (frequency === 'daily') {
@@ -137,9 +180,9 @@ export const FastCalendar = {
     } else if (frequency === 'weekly') {
       base = this.isTrialMode(date)
         ? 'أسبوع تجريبي'
-        : `الأسبوع ${this.weekIndexForDate(date)} من الصوم`;
+        : `الأسبوع ${this.weekIndexForDate(date)} (${this.currentWeekDateWindowAr(date)})`;
     } else {
-      base = 'مرة خلال صوم الميلاد';
+      base = `مرة خلال التحدي (${this.CHALLENGE_DATE_RANGE_SHORT_AR})`;
     }
     return this.isTrialMode(date) ? `${base} (تجريبي)` : base;
   },
@@ -227,13 +270,37 @@ export const FastCalendar = {
     return dow === 6 || dow === 0;
   },
 
-  isFastingMetanoiasTask(task: { id: string; title: string }): boolean {
+  FASTING_METANIAS_SPLIT_DATE: { year: 2026, month: 12, day: 19 } as FastDate,
+
+  isFastingMetanoiasSplitActive(date: FastDate = todayFastDate()): boolean {
+    return compareFastDate(date, this.FASTING_METANIAS_SPLIT_DATE) >= 0;
+  },
+
+  isAbstinenceFastingTask(task: { id: string; title: string }): boolean {
+    return task.id === 'task_fasting_metanoias' || task.title.includes('الصوم الانقطاعي');
+  },
+
+  isMetanoiasOnlyTask(task: { id: string; title: string }): boolean {
     return (
-      task.id === 'task_fasting_metanoias' ||
-      task.title.includes('ميطان') ||
-      task.title.includes('مطان') ||
-      task.title.includes('الصوم الانقطاعي')
+      task.id === 'task_metanoias' ||
+      ((task.title.includes('ميطان') || task.title.includes('مطان')) &&
+        !task.title.includes('الصوم الانقطاعي'))
     );
+  },
+
+  isFastingMetanoiasTask(task: { id: string; title: string }): boolean {
+    return this.isAbstinenceFastingTask(task) || this.isMetanoiasOnlyTask(task);
+  },
+
+  isTaskVisibleOnDate(
+    task: { id: string; isActive: boolean },
+    date: FastDate = todayFastDate()
+  ): boolean {
+    if (!task.isActive) return false;
+    if (task.id === 'task_metanoias' && !this.isFastingMetanoiasSplitActive(date)) {
+      return false;
+    }
+    return true;
   },
 
   isTaskLiturgicallySuspended(

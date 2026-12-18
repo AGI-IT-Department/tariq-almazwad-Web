@@ -7,8 +7,10 @@ import {
   ALL_DEFAULT_CHALLENGE_TASKS,
   DEFAULT_APP_CONFIG,
   DEFAULT_REMINDER_SETTINGS,
+  applyFastingMetanoiasSplit,
   mergeMissingAddonTasks,
 } from '../types';
+import { FastCalendar } from './fastCalendar';
 import { PinHasher } from './securityAndExport';
 
 const KEYS = {
@@ -63,10 +65,13 @@ export const localStore = {
   },
 
   getTasks(): ChallengeTask[] {
+    const splitActive = FastCalendar.isFastingMetanoiasSplitActive();
     const stored = readJson<ChallengeTask[]>(KEYS.TASKS, []).filter(
       (t) => t.id !== 'task_incarnation_reading' && t.id !== 'task_weekly_quiz'
     );
-    return stored.length > 0 ? mergeMissingAddonTasks(stored) : ALL_DEFAULT_CHALLENGE_TASKS;
+    return stored.length > 0
+      ? mergeMissingAddonTasks(stored, splitActive)
+      : applyFastingMetanoiasSplit(ALL_DEFAULT_CHALLENGE_TASKS, splitActive);
   },
   saveTasks(tasks: ChallengeTask[]): void {
     writeJson(

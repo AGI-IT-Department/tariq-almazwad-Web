@@ -161,11 +161,50 @@ object FastCalendar {
         }
     }
 
+    const val CHALLENGE_DATE_RANGE_SHORT_AR: String = "30 نوفمبر 2026 – 5 يناير 2027"
+
+    fun currentWeekDateWindowAr(date: FastDate = FastDate.today()): String {
+        return when (weekIndexForDate(date)) {
+            1 -> "الإثنين 30 نوفمبر – الأحد 6 ديسمبر"
+            2 -> "الإثنين 7 ديسمبر – الأحد 13 ديسمبر"
+            3 -> "الإثنين 14 ديسمبر – الأحد 20 ديسمبر"
+            4 -> "الإثنين 21 ديسمبر – الأحد 27 ديسمبر"
+            else -> "الإثنين 28 ديسمبر – الثلاثاء 5 يناير"
+        }
+    }
+
+    fun taskDateWindowBadgeAr(frequency: TaskFrequency, date: FastDate = FastDate.today()): String? =
+        when (frequency) {
+            TaskFrequency.WEEKLY -> currentWeekDateWindowAr(date)
+            TaskFrequency.ONCE -> CHALLENGE_DATE_RANGE_SHORT_AR
+            TaskFrequency.DAILY -> null
+        }
+
+    fun taskScheduleNoteAr(frequency: TaskFrequency, date: FastDate = FastDate.today()): String? =
+        when (frequency) {
+            TaskFrequency.WEEKLY -> {
+                val week = weekIndexForDate(date)
+                val range = currentWeekDateWindowAr(date)
+                if (week >= TOTAL_WEEKS) {
+                    "تُحسب للأسبوع الختامي فقط ($range)."
+                } else {
+                    "تُحسب للأسبوع $week فقط ($range) وتتجدد الأسبوع القادم."
+                }
+            }
+            TaskFrequency.ONCE ->
+                "تُحسب مرة واحدة خلال فترة التحدي فقط (الإثنين 30 نوفمبر 2026 – الثلاثاء 5 يناير 2027)."
+            TaskFrequency.DAILY -> null
+        }
+
     fun periodLabelForTask(frequency: TaskFrequency, date: FastDate = FastDate.today()): String {
         val base = when (frequency) {
             TaskFrequency.DAILY -> "يوم ${date.toShortArabicLabel()}"
-            TaskFrequency.WEEKLY -> if (isTrialMode(date)) "أسبوع تجريبي" else "الأسبوع ${weekIndexForDate(date)} من الصوم"
-            TaskFrequency.ONCE -> "مرة خلال صوم الميلاد"
+            TaskFrequency.WEEKLY -> if (isTrialMode(date)) {
+                "أسبوع تجريبي"
+            } else {
+                "الأسبوع ${weekIndexForDate(date)} (${currentWeekDateWindowAr(date)})"
+            }
+            TaskFrequency.ONCE -> "مرة خلال التحدي ($CHALLENGE_DATE_RANGE_SHORT_AR)"
         }
         return if (isTrialMode(date)) "$base (تجريبي)" else base
     }
@@ -276,11 +315,30 @@ object FastCalendar {
         return dow == Calendar.SATURDAY || dow == Calendar.SUNDAY
     }
 
+    val FASTING_METANIAS_SPLIT_DATE = FastDate(2026, 12, 19)
+
+    fun isFastingMetanoiasSplitActive(date: FastDate = FastDate.today()): Boolean =
+        date >= FASTING_METANIAS_SPLIT_DATE
+
+    fun isAbstinenceFastingTask(task: ChallengeTask): Boolean =
+        task.id == "task_fasting_metanoias" || task.title.contains("الصوم الانقطاعي")
+
+    fun isMetanoiasOnlyTask(task: ChallengeTask): Boolean =
+        task.id == "task_metanoias" ||
+            ((task.title.contains("ميطان") || task.title.contains("مطان")) &&
+                !task.title.contains("الصوم الانقطاعي"))
+
     fun isFastingMetanoiasTask(task: ChallengeTask): Boolean =
-        task.id == "task_fasting_metanoias" ||
-            task.title.contains("ميطان") ||
-            task.title.contains("مطان") ||
-            task.title.contains("الصوم الانقطاعي")
+        isAbstinenceFastingTask(task) || isMetanoiasOnlyTask(task)
+
+    fun isTaskVisibleOnDate(
+        task: ChallengeTask,
+        date: FastDate = FastDate.today()
+    ): Boolean {
+        if (!task.isActive) return false
+        if (task.id == "task_metanoias" && !isFastingMetanoiasSplitActive(date)) return false
+        return true
+    }
 
     fun isTaskLiturgicallySuspended(
         task: ChallengeTask,
@@ -477,6 +535,21 @@ object DefaultChallengeTasks {
             isActive = true,
             sortOrder = 11
         )
+    )
+
+    const val SPLIT_FASTING_TASK_TITLE: String = "الصوم الانقطاعي"
+    const val SPLIT_FASTING_TASK_DESCRIPTION: String =
+        "الالتزام بالصوم الانقطاعي اليومي حسب المنهج الأسبوعي وإرشاد أب الاعتراف"
+
+    val splitMetanoiasTask: ChallengeTask = ChallengeTask(
+        id = "task_metanoias",
+        title = "المطانيات",
+        description = "الالتزام بالمطانيات اليومية حسب المنهج الأسبوعي وإرشاد أب الاعتراف",
+        points = 100,
+        frequency = TaskFrequency.DAILY.key,
+        iconKey = "flame",
+        isActive = true,
+        sortOrder = 10
     )
 
     val allWithAddons: List<ChallengeTask> = all + addonWeeklyTasks

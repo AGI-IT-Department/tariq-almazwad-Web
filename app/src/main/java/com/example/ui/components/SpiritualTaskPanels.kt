@@ -125,6 +125,7 @@ private fun jesusPrayerToneColor(iconKey: String, isDark: Boolean): Color {
 @Composable
 fun MetaniasWeeklyPanel(
     activeWeek: WeeklySyllabusItem,
+    mode: String = "both",
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -133,6 +134,8 @@ fun MetaniasWeeklyPanel(
     val accentBurgundy = if (isDark) Color(0xFFF3A7B4) else NativityBurgundy
     val fastingTarget = SpiritualGuides.getFastingWeeklyTarget(activeWeek.weekNumber)
     val metaniasTarget = SpiritualGuides.getMetaniasWeeklyTarget(activeWeek.weekNumber)
+    val showFasting = mode == "both" || mode == "fasting"
+    val showMetanias = mode == "both" || mode == "metanias"
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -145,159 +148,165 @@ fun MetaniasWeeklyPanel(
             verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             // 1. Abstinence Fasting Weekly Progression
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            if (showFasting) {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.AccessTime,
-                            contentDescription = null,
-                            tint = accentGold,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "الصوم الانقطاعي (${activeWeek.titleAr}): على الأقل حتى ${fastingTarget.fullTimeAr}",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = accentTeal
-                        )
-                    }
-                    Surface(
-                        color = accentTeal.copy(alpha = 0.13f),
-                        shape = RoundedCornerShape(50)
-                    ) {
-                        Text(
-                            text = "+1 ساعة كل أسبوع",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = accentTeal,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    SpiritualGuides.FASTING_WEEKLY_PLAN.forEach { step ->
-                        val isCurrent = step.weekNumber == activeWeek.weekNumber
-                        Surface(
-                            color = if (isCurrent) MidnightTeal else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (isCurrent) BrightGold.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant
-                            ),
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(vertical = 5.dp, horizontal = 2.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                            Icon(
+                                imageVector = Icons.Filled.AccessTime,
+                                contentDescription = null,
+                                tint = accentGold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "الصوم الانقطاعي (${activeWeek.titleAr}): على الأقل حتى ${fastingTarget.fullTimeAr}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = accentTeal
+                            )
+                        }
+                        Surface(
+                            color = accentTeal.copy(alpha = 0.13f),
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = "+1 ساعة كل أسبوع",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = accentTeal,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        SpiritualGuides.FASTING_WEEKLY_PLAN.forEach { step ->
+                            val isCurrent = step.weekNumber == activeWeek.weekNumber
+                            Surface(
+                                color = if (isCurrent) MidnightTeal else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isCurrent) BrightGold.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Text(
-                                    text = step.shortLabelAr,
-                                    fontSize = 10.sp,
-                                    lineHeight = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isCurrent) BrightGold else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = step.shortTimeAr,
-                                    fontSize = 11.sp,
-                                    lineHeight = 15.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (isCurrent) Color.White else MaterialTheme.colorScheme.onSurface
-                                )
+                                Column(
+                                    modifier = Modifier.padding(vertical = 5.dp, horizontal = 2.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = step.shortLabelAr,
+                                        fontSize = 10.sp,
+                                        lineHeight = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isCurrent) BrightGold else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = step.shortTimeAr,
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isCurrent) Color.White else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-            )
+            if (showFasting && showMetanias) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                )
+            }
 
             // 2. Metanias Weekly Progression
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            if (showMetanias) {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.LocalFireDepartment,
-                            contentDescription = null,
-                            tint = accentBurgundy,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "الميطانيات (${activeWeek.titleAr}): على الأقل ${SpiritualGuides.formatMetaniasCountAr(metaniasTarget)} يومياً",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = accentTeal
-                        )
-                    }
-                    Surface(
-                        color = accentBurgundy.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(50)
-                    ) {
-                        Text(
-                            text = "+5 كل أسبوع",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = accentBurgundy,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    SpiritualGuides.METANIAS_WEEKLY_PLAN.forEach { step ->
-                        val isCurrent = step.weekNumber == activeWeek.weekNumber
-                        Surface(
-                            color = if (isCurrent) NativityBurgundy else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (isCurrent) BrightGold.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant
-                            ),
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(vertical = 5.dp, horizontal = 2.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                            Icon(
+                                imageVector = Icons.Filled.LocalFireDepartment,
+                                contentDescription = null,
+                                tint = accentBurgundy,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "المطانيات (${activeWeek.titleAr}): على الأقل ${SpiritualGuides.formatMetaniasCountAr(metaniasTarget)} يومياً",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = accentTeal
+                            )
+                        }
+                        Surface(
+                            color = accentBurgundy.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = "+5 كل أسبوع",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = accentBurgundy,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        SpiritualGuides.METANIAS_WEEKLY_PLAN.forEach { step ->
+                            val isCurrent = step.weekNumber == activeWeek.weekNumber
+                            Surface(
+                                color = if (isCurrent) NativityBurgundy else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isCurrent) BrightGold.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Text(
-                                    text = step.shortLabelAr,
-                                    fontSize = 10.sp,
-                                    lineHeight = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isCurrent) BrightGold else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "${step.targetCount}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (isCurrent) Color.White else MaterialTheme.colorScheme.onSurface
-                                )
+                                Column(
+                                    modifier = Modifier.padding(vertical = 5.dp, horizontal = 2.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = step.shortLabelAr,
+                                        fontSize = 10.sp,
+                                        lineHeight = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isCurrent) BrightGold else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "${step.targetCount}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isCurrent) Color.White else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
                     }
@@ -305,7 +314,14 @@ fun MetaniasWeeklyPanel(
             }
 
             Text(
-                text = "التدرّج الأسبوعي: نبدأ في الأسبوع الأول بصوم انقطاعي على الأقل حتى 9 صباحاً (+1 ساعة كل أسبوع حتى 1 ظهراً) مع 5 مطانيات يومياً (+5 كل أسبوع حتى 25 مطانية) — وتُوقف المهمة تلقائياً يومَي السبت والأحد بحسب طقس الكنيسة القبطية الأرثوذكسية وتُفعَّل من الاثنين للجمعة.",
+                text = when (mode) {
+                    "fasting" ->
+                        "التدرّج الأسبوعي: نبدأ في الأسبوع الأول بصوم انقطاعي على الأقل حتى 9 صباحاً (+1 ساعة كل أسبوع حتى 1 ظهراً) — وتُوقف المهمة تلقائياً يومَي السبت والأحد بحسب طقس الكنيسة القبطية الأرثوذكسية وتُفعَّل من الاثنين للجمعة."
+                    "metanias" ->
+                        "التدرّج الأسبوعي: نبدأ في الأسبوع الأول بـ 5 مطانيات يومياً (+5 كل أسبوع حتى 25 مطانية) — وتُوقف المهمة تلقائياً يومَي السبت والأحد بحسب طقس الكنيسة القبطية الأرثوذكسية وتُفعَّل من الاثنين للجمعة."
+                    else ->
+                        "التدرّج الأسبوعي: نبدأ في الأسبوع الأول بصوم انقطاعي على الأقل حتى 9 صباحاً (+1 ساعة كل أسبوع حتى 1 ظهراً) مع 5 مطانيات يومياً (+5 كل أسبوع حتى 25 مطانية) — وتُوقف المهمة تلقائياً يومَي السبت والأحد بحسب طقس الكنيسة القبطية الأرثوذكسية وتُفعَّل من الاثنين للجمعة."
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

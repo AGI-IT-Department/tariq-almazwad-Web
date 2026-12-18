@@ -280,16 +280,63 @@ export const ADDON_WEEKLY_TASKS: ChallengeTask[] = [
   },
 ];
 
+export const SPLIT_FASTING_TASK_TITLE = 'الصوم الانقطاعي';
+export const SPLIT_FASTING_TASK_DESCRIPTION =
+  'الالتزام بالصوم الانقطاعي اليومي حسب المنهج الأسبوعي وإرشاد أب الاعتراف';
+
+export const SPLIT_METANOIAS_TASK: ChallengeTask = {
+  id: 'task_metanoias',
+  title: 'المطانيات',
+  description: 'الالتزام بالمطانيات اليومية حسب المنهج الأسبوعي وإرشاد أب الاعتراف',
+  points: 100,
+  frequency: 'daily',
+  iconKey: 'flame',
+  isActive: true,
+  sortOrder: 10,
+};
+
 export const ALL_DEFAULT_CHALLENGE_TASKS: ChallengeTask[] = [
   ...DEFAULT_CHALLENGE_TASKS,
   ...ADDON_WEEKLY_TASKS,
 ];
 
-export function mergeMissingAddonTasks(existing: ChallengeTask[]): ChallengeTask[] {
+export function applyFastingMetanoiasSplit(
+  tasks: ChallengeTask[],
+  splitActive: boolean
+): ChallengeTask[] {
+  if (!splitActive) {
+    return tasks.filter((t) => t.id !== SPLIT_METANOIAS_TASK.id);
+  }
+  const updated = tasks.map((t) => {
+    if (
+      t.id === 'task_fasting_metanoias' &&
+      (t.title.includes('ميطان') || t.title.includes('مطان'))
+    ) {
+      return {
+        ...t,
+        title: SPLIT_FASTING_TASK_TITLE,
+        description: SPLIT_FASTING_TASK_DESCRIPTION,
+        points: 100,
+        iconKey: 'clock',
+      };
+    }
+    return t;
+  });
+  if (!updated.some((t) => t.id === SPLIT_METANOIAS_TASK.id)) {
+    updated.push(SPLIT_METANOIAS_TASK);
+  }
+  return updated.sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+export function mergeMissingAddonTasks(
+  existing: ChallengeTask[],
+  splitActive = false
+): ChallengeTask[] {
   const existingIds = new Set(existing.map((t) => t.id));
   const missing = ADDON_WEEKLY_TASKS.filter((t) => !existingIds.has(t.id));
-  if (missing.length === 0) return existing;
-  return [...existing, ...missing].sort((a, b) => a.sortOrder - b.sortOrder);
+  const merged =
+    missing.length === 0 ? existing : [...existing, ...missing].sort((a, b) => a.sortOrder - b.sortOrder);
+  return applyFastingMetanoiasSplit(merged, splitActive);
 }
 
 export function normalizeFrequency(key: string): TaskFrequency {

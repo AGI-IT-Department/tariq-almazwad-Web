@@ -1512,7 +1512,11 @@ function shortAdminTaskChipLabel(title: string): string {
   if (title.includes('قراءة الإنجيل')) return 'الإنجيل اليومي';
   if (title.includes('الأجبية')) return 'صلاة الأجبية';
   if (title.includes('صلاة يسوع')) return 'صلاة يسوع';
-  if (title.includes('الصوم الانقطاعي')) return 'الصوم والميطانيات';
+  if (title.includes('الصوم الانقطاعي') && (title.includes('ميطان') || title.includes('مطان'))) {
+    return 'الصوم والميطانيات';
+  }
+  if (title.includes('الصوم الانقطاعي')) return 'الصوم الانقطاعي';
+  if (title.includes('ميطان') || title.includes('مطان')) return 'المطانيات';
   if (title.includes('القداس')) return 'القداس والتناول';
   if (title.includes('كيهك')) return 'تسبحة كيهك';
   if (title.includes('الاجتماع')) return 'الاجتماع';

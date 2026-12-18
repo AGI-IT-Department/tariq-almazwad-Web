@@ -4,6 +4,7 @@ import {
   BookOpen,
   CheckCircle2,
   Church,
+  Clock,
   Flame,
   Heart,
   HelpCircle,
@@ -41,6 +42,8 @@ export const TaskIcon: React.FC<{ iconKey: string; className?: string }> = ({
       return <Sparkles className={className} />;
     case 'heart':
       return <Heart className={className} />;
+    case 'clock':
+      return <Clock className={className} />;
     case 'flame':
       return <Flame className={className} />;
     default:
