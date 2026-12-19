@@ -268,12 +268,65 @@ object OfficialReadingPlan {
         val selectedTaskIds: List<String> = emptyList()
     )
 
+    enum class DeletionReason(val key: String) {
+        AUTO_INACTIVITY("auto"),
+        ADMIN_MANUAL("manual");
+
+        companion object {
+            fun fromKey(raw: String?): DeletionReason = when (raw?.trim()?.lowercase()) {
+                "auto", "auto_inactivity" -> AUTO_INACTIVITY
+                else -> ADMIN_MANUAL
+            }
+        }
+    }
+
+    data class DeletedUserRecord(
+        val id: String,
+        val userId: String,
+        val fullName: String,
+        val phone: String,
+        val referralCode: String,
+        val createdAt: Long,
+        val deletedAt: Long,
+        val reason: DeletionReason,
+        val reasonText: String,
+        val inactiveDays: Int,
+        val totalApprovedPoints: Int,
+        val approvedTasksCount: Int,
+        val pendingTasksCount: Int,
+        val bonusPoints: Int,
+        val lastActivityDate: String
+    )
+
+    fun mergeDeletedUserRecords(
+        existing: List<DeletedUserRecord>,
+        additions: List<DeletedUserRecord>
+    ): List<DeletedUserRecord> {
+        val combined = (additions + existing)
+            .filter { it.userId.isNotBlank() && it.fullName.isNotBlank() }
+            .sortedByDescending { it.deletedAt }
+        val result = mutableListOf<DeletedUserRecord>()
+        val seenIds = HashSet<String>()
+        for (item in combined) {
+            if (item.id.isNotBlank() && item.id in seenIds) continue
+            val isNearDup = result.any {
+                it.userId == item.userId && kotlin.math.abs(it.deletedAt - item.deletedAt) < 120_000L
+            }
+            if (isNearDup) continue
+            if (item.id.isNotBlank()) seenIds.add(item.id)
+            result.add(item)
+            if (result.size >= 500) break
+        }
+        return result
+    }
+
     fun encodeQuestionWithMeta(
         cleanQuestion: String,
         activeWeek: Int,
         questionsJson: String,
         enabledQuizWeeks: List<Int>? = null,
-        adminReminder: AdminReminderBroadcast? = null
+        adminReminder: AdminReminderBroadcast? = null,
+        deletedUsers: List<DeletedUserRecord>? = null
     ): String {
         val base = stripMetaFromQuestion(cleanQuestion).trim()
         val questions = parseQuizQuestionsJson(questionsJson)
@@ -308,6 +361,34 @@ object OfficialReadingPlan {
                 }
                 put("ar", arObj)
             }
+            if (!deletedUsers.isNullOrEmpty()) {
+                val merged = mergeDeletedUserRecords(deletedUsers, emptyList())
+                if (merged.isNotEmpty()) {
+                    val duArr = JSONArray()
+                    merged.forEach { d ->
+                        duArr.put(
+                            JSONObject().apply {
+                                put("id", d.id)
+                                put("uid", d.userId)
+                                put("n", d.fullName)
+                                put("p", d.phone)
+                                put("rc", d.referralCode)
+                                put("ca", d.createdAt)
+                                put("da", d.deletedAt)
+                                put("r", d.reason.key)
+                                put("rt", d.reasonText)
+                                put("idys", d.inactiveDays.coerceAtLeast(0))
+                                put("pts", d.totalApprovedPoints)
+                                put("ac", d.approvedTasksCount.coerceAtLeast(0))
+                                put("pc", d.pendingTasksCount.coerceAtLeast(0))
+                                put("bp", d.bonusPoints)
+                                put("la", d.lastActivityDate)
+                            }
+                        )
+                    }
+                    put("du", duArr)
+                }
+            }
         }
         return "$base$META_START$payload$META_END"
     }
@@ -317,7 +398,8 @@ object OfficialReadingPlan {
         val activeWeek: Int?,
         val questionsJson: String?,
         val enabledQuizWeeks: List<Int>?,
-        val adminReminder: AdminReminderBroadcast? = null
+        val adminReminder: AdminReminderBroadcast? = null,
+        val deletedUsers: List<DeletedUserRecord> = emptyList()
     )
 
     private fun parseAdminReminder(obj: JSONObject?): AdminReminderBroadcast? {
@@ -466,8 +548,49 @@ object OfficialReadingPlan {
                 null
             }
             val ar = parseAdminReminder(obj.optJSONObject("ar"))
-            ExtractedQuizMeta(clean, w, qJson, ewList, ar)
-        }.getOrDefault(ExtractedQuizMeta(clean, null, null, null, null))
+            val du = parseDeletedUsers(obj.optJSONArray("du"))
+            ExtractedQuizMeta(clean, w, qJson, ewList, ar, du)
+        }.getOrDefault(ExtractedQuizMeta(clean, null, null, null, null, emptyList()))
+    }
+
+    private fun parseDeletedUsers(arr: JSONArray?): List<DeletedUserRecord> {
+        if (arr == null) return emptyList()
+        val list = mutableListOf<DeletedUserRecord>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val uid = o.optString("uid", "").trim()
+            val name = o.optString("n", "").trim()
+            if (uid.isEmpty() || name.isEmpty()) continue
+            val deletedAt = o.optLong("da", 0L).let { if (it > 0L) it else System.currentTimeMillis() }
+            val id = o.optString("id", "").trim().ifEmpty { "del_${uid}_$deletedAt" }
+            val reason = DeletionReason.fromKey(o.optString("r", "manual"))
+            val inactiveDays = o.optInt("idys", 0).coerceAtLeast(0)
+            val defaultReason = if (reason == DeletionReason.AUTO_INACTIVITY) {
+                "حذف تلقائي (مرور $inactiveDays يوم بدون تفاعل)"
+            } else {
+                "حذف يدوي من لوحة الأدمن"
+            }
+            list.add(
+                DeletedUserRecord(
+                    id = id,
+                    userId = uid,
+                    fullName = name,
+                    phone = o.optString("p", "").trim(),
+                    referralCode = o.optString("rc", "").trim(),
+                    createdAt = o.optLong("ca", 0L),
+                    deletedAt = deletedAt,
+                    reason = reason,
+                    reasonText = o.optString("rt", "").trim().ifEmpty { defaultReason },
+                    inactiveDays = inactiveDays,
+                    totalApprovedPoints = o.optInt("pts", 0),
+                    approvedTasksCount = o.optInt("ac", 0).coerceAtLeast(0),
+                    pendingTasksCount = o.optInt("pc", 0).coerceAtLeast(0),
+                    bonusPoints = o.optInt("bp", 0),
+                    lastActivityDate = o.optString("la", "").trim()
+                )
+            )
+        }
+        return mergeDeletedUserRecords(list, emptyList())
     }
 
     fun getEnabledQuizWeeks(config: AppConfigEntity): List<Int> {
@@ -479,18 +602,42 @@ object OfficialReadingPlan {
         return extractMetaFromQuestion(config.weeklyQuizQuestion).adminReminder
     }
 
+    fun getDeletedUsers(config: AppConfigEntity): List<DeletedUserRecord> {
+        return extractMetaFromQuestion(config.weeklyQuizQuestion).deletedUsers
+    }
+
+    fun withDeletedUsers(
+        config: AppConfigEntity,
+        deletedUsers: List<DeletedUserRecord>
+    ): AppConfigEntity {
+        val cleanQ = stripMetaFromQuestion(config.weeklyQuizQuestion)
+        val enabledWeeks = getEnabledQuizWeeks(config)
+        val existingReminder = getAdminReminder(config)
+        val encoded = encodeQuestionWithMeta(
+            cleanQuestion = cleanQ,
+            activeWeek = config.activeWeek,
+            questionsJson = config.weeklyQuizQuestionsJson,
+            enabledQuizWeeks = enabledWeeks,
+            adminReminder = existingReminder,
+            deletedUsers = deletedUsers
+        )
+        return config.copy(weeklyQuizQuestion = encoded)
+    }
+
     fun withAdminReminder(
         config: AppConfigEntity,
         reminder: AdminReminderBroadcast?
     ): AppConfigEntity {
         val cleanQ = stripMetaFromQuestion(config.weeklyQuizQuestion)
         val enabledWeeks = getEnabledQuizWeeks(config)
+        val existingDeleted = getDeletedUsers(config)
         val encoded = encodeQuestionWithMeta(
             cleanQuestion = cleanQ,
             activeWeek = config.activeWeek,
             questionsJson = config.weeklyQuizQuestionsJson,
             enabledQuizWeeks = enabledWeeks,
-            adminReminder = reminder
+            adminReminder = reminder,
+            deletedUsers = existingDeleted
         )
         return config.copy(weeklyQuizQuestion = encoded)
     }
@@ -507,12 +654,14 @@ object OfficialReadingPlan {
         val nextActiveWeek = if (enabled) safeWeek else (nextWeeks.lastOrNull() ?: config.activeWeek)
         val cleanQ = stripMetaFromQuestion(config.weeklyQuizQuestion)
         val existingReminder = getAdminReminder(config)
+        val existingDeleted = getDeletedUsers(config)
         val encoded = encodeQuestionWithMeta(
             cleanQuestion = cleanQ,
             activeWeek = nextActiveWeek,
             questionsJson = config.weeklyQuizQuestionsJson,
             enabledQuizWeeks = nextWeeks,
-            adminReminder = existingReminder
+            adminReminder = existingReminder,
+            deletedUsers = existingDeleted
         )
         return config.copy(
             activeWeek = nextActiveWeek,

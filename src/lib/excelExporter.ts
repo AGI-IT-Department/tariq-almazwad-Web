@@ -1,6 +1,7 @@
 import {
   type AppConfig,
   type ChallengeTask,
+  type DeletedUserRecord,
   type FastDate,
   type LeaderboardEntry,
   type TaskFrequency,
@@ -2448,6 +2449,143 @@ export const ExcelExporter = {
     return input.excludeInactiveZeroPoints
       ? 'تم تنزيل تقرير المتفاعلين فقط (مع عزل أصحاب 0 نقطة) بنجاح ✅'
       : 'تم تنزيل تقرير التقييم المختصر للإدارة (6 صفحات + رسم بياني يومي) بنجاح ✅';
+  },
+
+  buildDeletedUsersXlsxBytes(records: DeletedUserRecord[]): Uint8Array {
+    const sorted = [...records].sort((a, b) => b.deletedAt - a.deletedAt);
+    const rows: string[] = [];
+    const headers = [
+      '#',
+      'الاسم الكامل',
+      'رقم الموبايل',
+      'كود الشير',
+      'نوع الحذف',
+      'تاريخ الحذف',
+      'وقت الحذف',
+      'تاريخ الاشتراك',
+      'أيام عدم التفاعل',
+      'آخر نشاط',
+      'النقاط وقت الحذف',
+      'المهام المعتمدة',
+      'البونص',
+      'سبب الحذف بالتفصيل',
+    ];
+    rows.push(
+      `<row r="1" ht="26" customHeight="1">${headers
+        .map((h, i) => strCell(`${colLetter(i)}1`, 1, h))
+        .join('')}</row>`
+    );
+
+    let autoCount = 0;
+    let manualCount = 0;
+
+    if (sorted.length === 0) {
+      rows.push(
+        `<row r="2" ht="24" customHeight="1">` +
+          strCell('A2', 7, '-') +
+          strCell('B2', 7, 'لا يوجد مشتركين محذوفين حتى الآن') +
+          headers
+            .slice(2)
+            .map((_, idx) => strCell(`${colLetter(idx + 2)}2`, 7, '-'))
+            .join('') +
+          `</row>`
+      );
+    } else {
+      sorted.forEach((rec, idx) => {
+        const rowNum = idx + 2;
+        const isOdd = idx % 2 === 0;
+        const textCenter = isOdd ? 2 : 4;
+        const textRight = isOdd ? 14 : 15;
+        const numStyle = isOdd ? 3 : 5;
+        const isAuto = rec.reason === 'auto_inactivity';
+        if (isAuto) autoCount += 1;
+        else manualCount += 1;
+        const reasonBadge = isAuto ? 'حذف تلقائي (عدم تفاعل)' : 'حذف يدوي (الأدمن)';
+        const reasonStyle = isAuto ? 9 : 8;
+        const createdLabel = rec.createdAt > 0 ? formatEpochDateAr(rec.createdAt) : '-';
+        const lastActLabel = rec.lastActivityDate ? rec.lastActivityDate : 'لم يسجل أي مهمة';
+        const codeLabel = rec.referralCode ? `#${rec.referralCode}` : '-';
+
+        rows.push(
+          `<row r="${rowNum}" ht="23" customHeight="1">` +
+            numCell(`A${rowNum}`, numStyle, idx + 1) +
+            strCell(`B${rowNum}`, textRight, sanitizeUserText(rec.fullName)) +
+            strCell(`C${rowNum}`, textCenter, sanitizeUserText(rec.phone || '-')) +
+            strCell(`D${rowNum}`, textCenter, codeLabel) +
+            strCell(`E${rowNum}`, reasonStyle, reasonBadge) +
+            strCell(`F${rowNum}`, textCenter, formatEpochDateAr(rec.deletedAt)) +
+            strCell(`G${rowNum}`, textCenter, formatEpochTimeAr(rec.deletedAt)) +
+            strCell(`H${rowNum}`, textCenter, createdLabel) +
+            numCell(`I${rowNum}`, numStyle, Math.max(0, rec.inactiveDays || 0)) +
+            strCell(`J${rowNum}`, textCenter, lastActLabel) +
+            numCell(`K${rowNum}`, numStyle, rec.totalApprovedPoints || 0) +
+            numCell(`L${rowNum}`, numStyle, rec.approvedTasksCount || 0) +
+            numCell(`M${rowNum}`, numStyle, rec.bonusPoints || 0) +
+            strCell(`N${rowNum}`, textRight, sanitizeUserText(rec.reasonText)) +
+            `</row>`
+        );
+      });
+
+      const summaryRow = sorted.length + 2;
+      rows.push(
+        `<row r="${summaryRow}" ht="25" customHeight="1">` +
+          strCell(`A${summaryRow}`, 13, '') +
+          strCell(`B${summaryRow}`, 13, `الإجمالي: ${sorted.length} مشترك محذوف`) +
+          strCell(`C${summaryRow}`, 13, '') +
+          strCell(`D${summaryRow}`, 13, '') +
+          strCell(`E${summaryRow}`, 13, `تلقائي: ${autoCount} • يدوي: ${manualCount}`) +
+          strCell(`F${summaryRow}`, 13, '') +
+          strCell(`G${summaryRow}`, 13, '') +
+          strCell(`H${summaryRow}`, 13, '') +
+          strCell(`I${summaryRow}`, 13, '') +
+          strCell(`J${summaryRow}`, 13, '') +
+          strCell(`K${summaryRow}`, 13, '') +
+          strCell(`L${summaryRow}`, 13, '') +
+          strCell(`M${summaryRow}`, 13, '') +
+          strCell(`N${summaryRow}`, 13, `تاريخ التصدير: ${toIsoString(todayFastDate())}`) +
+          `</row>`
+      );
+    }
+
+    const sheetXml = wrapWorksheetXml({
+      rowsXml: rows,
+      colWidths: [6, 26, 17, 12, 22, 15, 13, 15, 15, 18, 16, 14, 12, 36],
+      totalRows: Math.max(sorted.length + 2, 2),
+      tabSelected: true,
+      freezeTopRow: true,
+      enableAutoFilter: true,
+    });
+
+    const encoder = new TextEncoder();
+    const deletedSheetNames = ['سجل المحذوفين'];
+    const entries: ZipEntry[] = [
+      { name: '[Content_Types].xml', data: encoder.encode(buildContentTypesXml(1, false)) },
+      { name: '_rels/.rels', data: encoder.encode(ROOT_RELS_XML) },
+      { name: 'xl/workbook.xml', data: encoder.encode(buildWorkbookXml(deletedSheetNames)) },
+      { name: 'xl/_rels/workbook.xml.rels', data: encoder.encode(buildWorkbookRelsXml(1)) },
+      { name: 'xl/styles.xml', data: encoder.encode(buildStylesXml()) },
+      { name: 'xl/worksheets/sheet1.xml', data: encoder.encode(sheetXml) },
+    ];
+    return buildZipBytes(entries);
+  },
+
+  downloadDeletedUsersExcel(records: DeletedUserRecord[]): string {
+    const bytes = this.buildDeletedUsersXlsxBytes(records);
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const blob = new Blob([copy.buffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const todayIso = toIsoString(todayFastDate());
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `المحذوفين_تحدي_طريق_المزود_${todayIso}.xlsx`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return `تم تنزيل سجل المحذوفين (${records.length} مشترك — Excel) بنجاح ✅`;
   },
 
   // Backward-compatible wrapper

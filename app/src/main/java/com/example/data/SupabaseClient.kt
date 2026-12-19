@@ -469,7 +469,8 @@ class SupabaseClient {
                     activeWeek = resolvedWeek,
                     questionsJson = finalQJson,
                     enabledQuizWeeks = resolvedEnabledWeeks,
-                    adminReminder = meta.adminReminder
+                    adminReminder = meta.adminReminder,
+                    deletedUsers = meta.deletedUsers
                 )
 
                 AppConfigEntity(
@@ -492,12 +493,14 @@ class SupabaseClient {
             val cleanQuestion = OfficialReadingPlan.stripMetaFromQuestion(config.weeklyQuizQuestion)
             val enabledWeeks = OfficialReadingPlan.getEnabledQuizWeeks(config)
             val existingReminder = OfficialReadingPlan.getAdminReminder(config)
+            val existingDeleted = OfficialReadingPlan.getDeletedUsers(config)
             val encodedQuestion = OfficialReadingPlan.encodeQuestionWithMeta(
                 cleanQuestion = cleanQuestion,
                 activeWeek = config.activeWeek,
                 questionsJson = config.weeklyQuizQuestionsJson,
                 enabledQuizWeeks = enabledWeeks,
-                adminReminder = existingReminder
+                adminReminder = existingReminder,
+                deletedUsers = existingDeleted
             )
             val fullPayload = JSONObject().apply {
                 put("id", 1)

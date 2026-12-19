@@ -95,6 +95,8 @@ export const App: React.FC = () => {
           onApproveQuizRetry={app.approveQuizRetry}
           onSendAdminReminder={app.sendAdminReminder}
           onExportCsv={app.exportLeaderboardCsv}
+          deletedUsers={app.deletedUsers}
+          onExportDeletedUsers={app.exportDeletedUsersExcel}
           onChangeAdminPin={app.changeAdminPin}
           referralCodeByUserId={app.referralCodeByUserId}
           onAdminUnlinkReferral={app.adminUnlinkReferral}

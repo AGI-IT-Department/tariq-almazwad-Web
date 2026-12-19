@@ -189,6 +189,7 @@ fun AdminDashboardScreen(
         (Boolean) -> Unit
     ) -> Unit,
     onExportCsv: (Boolean) -> Unit,
+    onExportDeletedUsers: (List<OfficialReadingPlan.DeletedUserRecord>?) -> Unit = {},
     onChangeAdminPin: (String, String) -> Unit,
     onAdminUnlinkReferral: (String) -> Unit = {},
     onFeedback: (String) -> Unit,
@@ -1084,8 +1085,11 @@ fun AdminDashboardScreen(
                     allSubmissions = uiState.allSubmissions,
                     usersCount = uiState.allUsers.size,
                     approvedCount = uiState.allSubmissions.count { it.status == "approved" },
+                    deletedUsers = uiState.deletedUsers,
                     onExportCsv = onExportCsv,
-                    onChangeAdminPin = onChangeAdminPin
+                    onExportDeletedUsers = onExportDeletedUsers,
+                    onChangeAdminPin = onChangeAdminPin,
+                    onFeedback = onFeedback
                 )
             }
         }
@@ -4731,18 +4735,31 @@ private fun AdminExportAndSetupTab(
     allSubmissions: List<TaskSubmission>,
     usersCount: Int,
     approvedCount: Int,
+    deletedUsers: List<OfficialReadingPlan.DeletedUserRecord>,
     onExportCsv: (Boolean) -> Unit,
-    onChangeAdminPin: (String, String) -> Unit
+    onExportDeletedUsers: (List<OfficialReadingPlan.DeletedUserRecord>?) -> Unit,
+    onChangeAdminPin: (String, String) -> Unit,
+    onFeedback: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    var exportCardOpen by remember { mutableStateOf(false) }
+    var deletedCardOpen by remember { mutableStateOf(false) }
+    var pinCardOpen by remember { mutableStateOf(false) }
+
     var excludeInactiveZeroPoints by remember { mutableStateOf(false) }
     var currentPin by remember { mutableStateOf("") }
     var newPin by remember { mutableStateOf("") }
+
+    var deletedReasonFilter by remember { mutableStateOf("all") }
+    var deletedQuery by remember { mutableStateOf("") }
 
     val activeCount = remember(users, leaderboard, allSubmissions) {
         val isTrialNow = FastCalendar.isTrialMode()
         val activeIds = HashSet<String>()
         allSubmissions.forEach { s ->
-            if (s.periodKey.startsWith("BONUS_")) return@forEach
+            if (s.periodKey.startsWith("BONUS_") || s.periodKey == "REF_LINK" || s.periodKey.startsWith("REF_BONUS_")) {
+                return@forEach
+            }
             val st = SubmissionStatus.fromKey(s.status)
             if (st != SubmissionStatus.APPROVED && st != SubmissionStatus.PENDING) return@forEach
             if (!isTrialNow && !FastCalendar.isOfficialSubmission(s)) return@forEach
@@ -4758,161 +4775,612 @@ private fun AdminExportAndSetupTab(
     }
     val inactiveZeroCount = (users.size - activeCount).coerceAtLeast(0)
 
+    val sortedDeletedUsers = remember(deletedUsers) {
+        deletedUsers.sortedByDescending { it.deletedAt }
+    }
+    val autoDeletedCount = remember(sortedDeletedUsers) {
+        sortedDeletedUsers.count { it.reason == OfficialReadingPlan.DeletionReason.AUTO_INACTIVITY }
+    }
+    val manualDeletedCount = (sortedDeletedUsers.size - autoDeletedCount).coerceAtLeast(0)
+
+    val filteredDeletedUsers = remember(sortedDeletedUsers, deletedReasonFilter, deletedQuery) {
+        val q = deletedQuery.trim().lowercase()
+        sortedDeletedUsers.filter { rec ->
+            when (deletedReasonFilter) {
+                "auto" -> if (rec.reason != OfficialReadingPlan.DeletionReason.AUTO_INACTIVITY) return@filter false
+                "manual" -> if (rec.reason != OfficialReadingPlan.DeletionReason.ADMIN_MANUAL) return@filter false
+            }
+            if (q.isEmpty()) true
+            else {
+                val hay = "${rec.fullName} ${rec.phone} ${rec.referralCode} ${rec.reasonText} ${formatTimestampArabic(rec.deletedAt)}".lowercase()
+                hay.contains(q)
+            }
+        }
+    }
+
     LazyColumn(
         modifier = Modifier
             .widthIn(max = 640.dp)
             .fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
+        // Card 1: Export Management Report (Collapsed by Default)
+        item(key = "settings_export_card") {
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.2.dp, WarmGold.copy(alpha = 0.6f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "تصدير تقرير التقييم للإدارة 🎁",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MidnightTeal,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "عدد المشاركين: $usersCount ($activeCount متفاعل • $inactiveZeroCount بصفر نقاط) • المهام المعتمدة: $approvedCount.\nيُصدّر ملف Excel (.xlsx) مبسّط ومنسّق بالألوان ومؤشرات التقدم يضم 6 صفحات واضحة للتقييم: الملخص والمؤشرات، لوحة الأبطال، تطور الالتزام اليومي، مقارنة الأسابيع، الالتزام بكل مهمة، وصفحة مستقلة للرسم البياني اليومي (30 نوفمبر – 5 يناير).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Surface(
-                        color = if (excludeInactiveZeroPoints) {
-                            MidnightTeal.copy(alpha = 0.08f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (excludeInactiveZeroPoints) MidnightTeal else MaterialTheme.colorScheme.outlineVariant
-                        ),
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { excludeInactiveZeroPoints = !excludeInactiveZeroPoints }
-                            .testTag("admin_export_exclude_zero_toggle")
+                            .clickable { exportCardOpen = !exportCardOpen }
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("admin_export_card_toggle"),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            color = NativityBurgundy.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.size(40.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = "عزل غير المتفاعلين (نقاطهم صفر) من التقرير",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MidnightTeal
-                                )
-                                Text(
-                                    text = if (excludeInactiveZeroPoints) {
-                                        "مفعّل: سيتم استبعاد $inactiveZeroCount مشتركاً بصفر نقاط وحساب جميع النسب والصفحات على $activeCount متفاعلاً فقط."
-                                    } else {
-                                        "استبعاد $inactiveZeroCount مشتركاً لم ينجزوا أي مهمة لإظهار النسب الحقيقية للمتفاعلين ($activeCount شاب)."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Download,
+                                    contentDescription = null,
+                                    tint = NativityBurgundy,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
-                            Switch(
-                                checked = excludeInactiveZeroPoints,
-                                onCheckedChange = { excludeInactiveZeroPoints = it }
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "تصدير تقرير التقييم للإدارة 🎁",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MidnightTeal,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "$usersCount مشارك ($activeCount متفاعل) • $approvedCount مهمة معتمدة • Excel (6 صفحات)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Icon(
+                            imageVector = if (exportCardOpen) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = if (exportCardOpen) "طي البطاقة" else "فتح البطاقة",
+                            tint = MidnightTeal
+                        )
                     }
 
-                    Button(
-                        onClick = { onExportCsv(excludeInactiveZeroPoints) },
-                        colors = ButtonDefaults.buttonColors(containerColor = NativityBurgundy),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("admin_export_csv_button")
-                    ) {
-                        Icon(Icons.Filled.Download, contentDescription = null, tint = Color.White)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (excludeInactiveZeroPoints) {
-                                "تصدير تقرير المتفاعلين فقط ($activeCount شاب — Excel)"
-                            } else {
-                                "تصدير تقرير التقييم (Excel — 6 صفحات + رسم بياني)"
-                            },
-                            color = Color.White
-                        )
+                    AnimatedVisibility(visible = exportCardOpen) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Text(
+                                text = "عدد المشاركين: $usersCount ($activeCount متفاعل • $inactiveZeroCount بصفر نقاط) • المهام المعتمدة: $approvedCount.\nيُصدّر ملف Excel (.xlsx) مبسّط ومنسّق بالألوان ومؤشرات التقدم يضم 6 صفحات واضحة للتقييم: الملخص والمؤشرات، لوحة الأبطال، تطور الالتزام اليومي، مقارنة الأسابيع، الالتزام بكل مهمة، وصفحة مستقلة للرسم البياني اليومي (30 نوفمبر – 5 يناير).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            Surface(
+                                color = if (excludeInactiveZeroPoints) {
+                                    MidnightTeal.copy(alpha = 0.08f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (excludeInactiveZeroPoints) MidnightTeal else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { excludeInactiveZeroPoints = !excludeInactiveZeroPoints }
+                                    .testTag("admin_export_exclude_zero_toggle")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "عزل غير المتفاعلين (نقاطهم صفر) من التقرير",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MidnightTeal
+                                        )
+                                        Text(
+                                            text = if (excludeInactiveZeroPoints) {
+                                                "مفعّل: سيتم استبعاد $inactiveZeroCount مشتركاً بصفر نقاط وحساب جميع النسب والصفحات على $activeCount متفاعلاً فقط."
+                                            } else {
+                                                "استبعاد $inactiveZeroCount مشتركاً لم ينجزوا أي مهمة لإظهار النسب الحقيقية للمتفاعلين ($activeCount شاب)."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = excludeInactiveZeroPoints,
+                                        onCheckedChange = { excludeInactiveZeroPoints = it }
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = { onExportCsv(excludeInactiveZeroPoints) },
+                                colors = ButtonDefaults.buttonColors(containerColor = NativityBurgundy),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("admin_export_csv_button")
+                            ) {
+                                Icon(Icons.Filled.Download, contentDescription = null, tint = Color.White)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (excludeInactiveZeroPoints) {
+                                        "تصدير تقرير المتفاعلين فقط ($activeCount شاب — Excel)"
+                                    } else {
+                                        "تصدير تقرير التقييم (Excel — 6 صفحات + رسم بياني)"
+                                    },
+                                    color = Color.White
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
-        item {
+        // Card 2: Deleted Participants Archive & Excel Export (Collapsed by Default)
+        item(key = "settings_deleted_users_card") {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.2.dp, RejectedRed.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { deletedCardOpen = !deletedCardOpen }
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("admin_deleted_users_card_toggle"),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            color = RejectedRedBg,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Delete,
+                                    contentDescription = null,
+                                    tint = RejectedRed,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "سجل المشتركين المحذوفين",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MidnightTeal,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Surface(
+                                    color = if (sortedDeletedUsers.isNotEmpty()) RejectedRedBg else MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(50)
+                                ) {
+                                    Text(
+                                        text = "${sortedDeletedUsers.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (sortedDeletedUsers.isNotEmpty()) RejectedRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (sortedDeletedUsers.isNotEmpty()) {
+                                    "تلقائي: $autoDeletedCount • يدوي: $manualDeletedCount • التواريخ والتفاصيل + Excel"
+                                } else {
+                                    "عرض كل المحذوفين تلقائياً أو يدوياً بتفاصيلهم وتصديرهم Excel"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = if (deletedCardOpen) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = if (deletedCardOpen) "طي البطاقة" else "فتح البطاقة",
+                            tint = RejectedRed
+                        )
+                    }
+
+                    AnimatedVisibility(visible = deletedCardOpen) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            HorizontalDivider(color = RejectedRed.copy(alpha = 0.2f))
+                            Text(
+                                text = "يُحفظ هنا تلقائياً كل مشترك يتم حذفه (سواءً حذف تلقائي بعد 10 أيام بدون تفاعل أو حذف يدوي من الأدمن) مع تاريخ ووقت الحذف وكامل بياناته ونقاطه وقت الحذف.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            Button(
+                                onClick = { onExportDeletedUsers(filteredDeletedUsers) },
+                                enabled = filteredDeletedUsers.isNotEmpty(),
+                                colors = ButtonDefaults.buttonColors(containerColor = RejectedRed),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("admin_export_deleted_users_excel_button")
+                            ) {
+                                Icon(Icons.Filled.Download, contentDescription = null, tint = Color.White)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (filteredDeletedUsers.isNotEmpty()) {
+                                        "تصدير سجل المحذوفين في شيت Excel (${filteredDeletedUsers.size} مشترك)"
+                                    } else {
+                                        "تصدير سجل المحذوفين (Excel)"
+                                    },
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            if (sortedDeletedUsers.isEmpty()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "لا يوجد مشتركين محذوفين مسجلين حتى الآن",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MidnightTeal
+                                        )
+                                        Text(
+                                            text = "بمجرد حذف أي مشترك تلقائياً أو يدوياً سيظهر هنا فوراً بتاريخه وتفاصيله الكاملة.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    val chips = listOf(
+                                        Triple("all", "الكل (${sortedDeletedUsers.size})", MidnightTeal),
+                                        Triple("auto", "تلقائي ($autoDeletedCount)", RejectedRed),
+                                        Triple("manual", "يدوي ($manualDeletedCount)", PendingAmber)
+                                    )
+                                    chips.forEach { (key, label, activeBg) ->
+                                        val selected = deletedReasonFilter == key
+                                        Surface(
+                                            color = if (selected) activeBg else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                            shape = RoundedCornerShape(50),
+                                            border = BorderStroke(
+                                                width = 1.dp,
+                                                color = if (selected) activeBg else MaterialTheme.colorScheme.outlineVariant
+                                            ),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .clickable { deletedReasonFilter = key }
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = deletedQuery,
+                                    onValueChange = { deletedQuery = it },
+                                    placeholder = { Text("ابحث بالاسم أو الموبايل أو كود الشير...") },
+                                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                                    trailingIcon = if (deletedQuery.isNotBlank()) {
+                                        {
+                                            IconButton(onClick = { deletedQuery = "" }) {
+                                                Icon(Icons.Filled.Close, contentDescription = "مسح البحث")
+                                            }
+                                        }
+                                    } else null,
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_deleted_users_search_input")
+                                )
+
+                                if (filteredDeletedUsers.isEmpty()) {
+                                    Text(
+                                        text = "لا توجد نتائج مطابقة للبحث.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(vertical = 8.dp)
+                                    )
+                                } else {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        filteredDeletedUsers.forEach { rec ->
+                                            val isAuto = rec.reason == OfficialReadingPlan.DeletionReason.AUTO_INACTIVITY
+                                            val createdDateLabel = if (rec.createdAt > 0L) {
+                                                formatTimestampArabic(rec.createdAt).substringBefore("•").trim()
+                                            } else "غير مسجل"
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                                shape = RoundedCornerShape(14.dp),
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(12.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Row(
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                                verticalAlignment = Alignment.CenterVertically
+                                                            ) {
+                                                                Text(
+                                                                    text = rec.fullName,
+                                                                    style = MaterialTheme.typography.labelLarge,
+                                                                    fontWeight = FontWeight.ExtraBold,
+                                                                    color = MidnightTeal
+                                                                )
+                                                                Surface(
+                                                                    color = if (isAuto) RejectedRedBg else PendingAmberBg,
+                                                                    shape = RoundedCornerShape(50)
+                                                                ) {
+                                                                    Text(
+                                                                        text = if (isAuto) "حذف تلقائي" else "حذف يدوي",
+                                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        color = if (isAuto) RejectedRed else PendingAmber,
+                                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                                    )
+                                                                }
+                                                                if (rec.referralCode.isNotBlank()) {
+                                                                    Text(
+                                                                        text = "#${rec.referralCode}",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                    )
+                                                                }
+                                                            }
+                                                            Text(
+                                                                text = "تاريخ الحذف: ${formatTimestampArabic(rec.deletedAt)}",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = RejectedRed
+                                                            )
+                                                        }
+                                                        if (rec.phone.isNotBlank()) {
+                                                            IconButton(
+                                                                onClick = {
+                                                                    val ok = openWhatsAppChat(
+                                                                        context,
+                                                                        rec.phone,
+                                                                        "سلام ونعمة يا ${rec.fullName} ✝️✨\nنفتقدك جداً في «تحدي طريق المزود»! تقدر تسجّل من جديد وتكمل معنا الرحلة دلوقتي 💛"
+                                                                    )
+                                                                    if (!ok) onFeedback("رقم الموبايل غير صالح للواتساب")
+                                                                }
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Filled.Chat,
+                                                                    contentDescription = "مراسلة عبر واتساب",
+                                                                    tint = WhatsAppGreen
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+
+                                                    Surface(
+                                                        color = MaterialTheme.colorScheme.surface,
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "الموبايل: ${rec.phone.ifBlank { "غير مسجل" }} • الاشتراك: $createdDateLabel",
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.onSurface
+                                                            )
+                                                            Text(
+                                                                text = "النقاط وقت الحذف: ${rec.totalApprovedPoints} نقطة • المهام المعتمدة: ${rec.approvedTasksCount}" +
+                                                                    if (rec.bonusPoints != 0) " • بونص: ${rec.bonusPoints}" else "",
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MidnightTeal,
+                                                                fontWeight = FontWeight.SemiBold
+                                                            )
+                                                            Text(
+                                                                text = "عدم التفاعل: ${rec.inactiveDays} يوم • آخر نشاط: ${rec.lastActivityDate.ifBlank { "لم يسجل مهمة" }}",
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                            Text(
+                                                                text = "السبب: ${rec.reasonText}",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Card 3: Change Admin Password (Collapsed by Default)
+        item(key = "settings_change_pin_card") {
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "تغيير كلمة مرور الأدمن",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "يتم تحديث كلمة المرور مباشرة في قاعدة البيانات وتُطبّق فوراً على جميع الأجهزة.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = currentPin,
-                        onValueChange = { currentPin = it },
-                        label = { Text("كلمة المرور الحالية") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = newPin,
-                        onValueChange = { newPin = it },
-                        label = { Text("كلمة المرور الجديدة (4 أحرف أو أرقام فأكثر)") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Button(
-                        onClick = {
-                            onChangeAdminPin(currentPin, newPin)
-                            currentPin = ""
-                            newPin = ""
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = MidnightTeal),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { pinCardOpen = !pinCardOpen }
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("admin_change_pin_card_toggle"),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("تحديث كلمة مرور الأدمن", color = Color.White)
+                        Surface(
+                            color = MidnightTeal.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = null,
+                                    tint = MidnightTeal,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "تغيير كلمة مرور الأدمن",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MidnightTeal,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "تحديث كلمة المرور في قاعدة البيانات وتطبيقها فوراً على جميع الأجهزة",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = if (pinCardOpen) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = if (pinCardOpen) "طي البطاقة" else "فتح البطاقة",
+                            tint = MidnightTeal
+                        )
+                    }
+
+                    AnimatedVisibility(visible = pinCardOpen) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Text(
+                                text = "يتم تحديث كلمة المرور مباشرة في قاعدة البيانات وتُطبّق فوراً على جميع الأجهزة.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedTextField(
+                                value = currentPin,
+                                onValueChange = { currentPin = it },
+                                label = { Text("كلمة المرور الحالية") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = newPin,
+                                onValueChange = { newPin = it },
+                                label = { Text("كلمة المرور الجديدة (4 أحرف أو أرقام فأكثر)") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                onClick = {
+                                    onChangeAdminPin(currentPin, newPin)
+                                    currentPin = ""
+                                    newPin = ""
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = MidnightTeal),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("تحديث كلمة مرور الأدمن", color = Color.White)
+                            }
+                        }
                     }
                 }
             }

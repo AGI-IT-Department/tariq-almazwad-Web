@@ -2250,6 +2250,161 @@ $sheetRels
         }
     }
 
+    fun buildDeletedUsersXlsxBytes(records: List<OfficialReadingPlan.DeletedUserRecord>): ByteArray {
+        val sorted = records.sortedByDescending { it.deletedAt }
+        val rows = mutableListOf<String>()
+        val headers = listOf(
+            "#",
+            "الاسم الكامل",
+            "رقم الموبايل",
+            "كود الشير",
+            "نوع الحذف",
+            "تاريخ الحذف",
+            "وقت الحذف",
+            "تاريخ الاشتراك",
+            "أيام عدم التفاعل",
+            "آخر نشاط",
+            "النقاط وقت الحذف",
+            "المهام المعتمدة",
+            "البونص",
+            "سبب الحذف بالتفصيل"
+        )
+        rows.add(
+            """<row r="1" ht="26" customHeight="1">${
+                headers.mapIndexed { i, h -> strCell("${colLetter(i)}1", 1, h) }.joinToString("")
+            }</row>"""
+        )
+
+        var autoCount = 0
+        var manualCount = 0
+
+        if (sorted.isEmpty()) {
+            rows.add(
+                """<row r="2" ht="24" customHeight="1">""" +
+                    strCell("A2", 7, "-") +
+                    strCell("B2", 7, "لا يوجد مشتركين محذوفين حتى الآن") +
+                    headers.drop(2).mapIndexed { idx, _ -> strCell("${colLetter(idx + 2)}2", 7, "-") }
+                        .joinToString("") +
+                    "</row>"
+            )
+        } else {
+            sorted.forEachIndexed { idx, rec ->
+                val rowNum = idx + 2
+                val isOdd = idx % 2 == 0
+                val textCenter = if (isOdd) 2 else 4
+                val textRight = if (isOdd) 14 else 15
+                val numStyle = if (isOdd) 3 else 5
+                val isAuto = rec.reason == OfficialReadingPlan.DeletionReason.AUTO_INACTIVITY
+                if (isAuto) autoCount += 1 else manualCount += 1
+                val reasonBadge = if (isAuto) "حذف تلقائي (عدم تفاعل)" else "حذف يدوي (الأدمن)"
+                val reasonStyle = if (isAuto) 9 else 8
+                val createdLabel = if (rec.createdAt > 0L) formatEpochDateAr(rec.createdAt) else "-"
+                val lastActLabel = rec.lastActivityDate.ifBlank { "لم يسجل أي مهمة" }
+                val codeLabel = if (rec.referralCode.isNotBlank()) "#${rec.referralCode}" else "-"
+
+                rows.add(
+                    """<row r="$rowNum" ht="23" customHeight="1">""" +
+                        numCell("A$rowNum", numStyle, idx + 1) +
+                        strCell("B$rowNum", textRight, sanitizeUserText(rec.fullName)) +
+                        strCell("C$rowNum", textCenter, sanitizeUserText(rec.phone.ifBlank { "-" })) +
+                        strCell("D$rowNum", textCenter, codeLabel) +
+                        strCell("E$rowNum", reasonStyle, reasonBadge) +
+                        strCell("F$rowNum", textCenter, formatEpochDateAr(rec.deletedAt)) +
+                        strCell("G$rowNum", textCenter, formatEpochTimeAr(rec.deletedAt)) +
+                        strCell("H$rowNum", textCenter, createdLabel) +
+                        numCell("I$rowNum", numStyle, rec.inactiveDays.coerceAtLeast(0)) +
+                        strCell("J$rowNum", textCenter, lastActLabel) +
+                        numCell("K$rowNum", numStyle, rec.totalApprovedPoints) +
+                        numCell("L$rowNum", numStyle, rec.approvedTasksCount) +
+                        numCell("M$rowNum", numStyle, rec.bonusPoints) +
+                        strCell("N$rowNum", textRight, sanitizeUserText(rec.reasonText)) +
+                        "</row>"
+                )
+            }
+
+            val summaryRow = sorted.size + 2
+            rows.add(
+                """<row r="$summaryRow" ht="25" customHeight="1">""" +
+                    strCell("A$summaryRow", 13, "") +
+                    strCell("B$summaryRow", 13, "الإجمالي: ${sorted.size} مشترك محذوف") +
+                    strCell("C$summaryRow", 13, "") +
+                    strCell("D$summaryRow", 13, "") +
+                    strCell("E$summaryRow", 13, "تلقائي: $autoCount • يدوي: $manualCount") +
+                    strCell("F$summaryRow", 13, "") +
+                    strCell("G$summaryRow", 13, "") +
+                    strCell("H$summaryRow", 13, "") +
+                    strCell("I$summaryRow", 13, "") +
+                    strCell("J$summaryRow", 13, "") +
+                    strCell("K$summaryRow", 13, "") +
+                    strCell("L$summaryRow", 13, "") +
+                    strCell("M$summaryRow", 13, "") +
+                    strCell("N$summaryRow", 13, "تاريخ التصدير: ${FastDate.today().toIsoString()}") +
+                    "</row>"
+            )
+        }
+
+        val sheetXml = wrapWorksheetXml(
+            rowsXml = rows,
+            colWidths = listOf(6, 26, 17, 12, 22, 15, 13, 15, 15, 18, 16, 14, 12, 36),
+            totalRows = max(sorted.size + 2, 2),
+            tabSelected = true,
+            freezeTopRow = true,
+            enableAutoFilter = true
+        )
+
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use { zos ->
+            val files = listOf(
+                "[Content_Types].xml" to buildContentTypesXml(1, includeChart = false),
+                "_rels/.rels" to ROOT_RELS_XML,
+                "xl/workbook.xml" to buildWorkbookXml(listOf("سجل المحذوفين")),
+                "xl/_rels/workbook.xml.rels" to buildWorkbookRelsXml(1),
+                "xl/styles.xml" to buildStylesXml(),
+                "xl/worksheets/sheet1.xml" to sheetXml
+            )
+            for ((path, content) in files) {
+                zos.putNextEntry(ZipEntry(path))
+                zos.write(content.toByteArray(StandardCharsets.UTF_8))
+                zos.closeEntry()
+            }
+        }
+        return baos.toByteArray()
+    }
+
+    fun exportAndShareDeletedUsersExcel(
+        context: Context,
+        records: List<OfficialReadingPlan.DeletedUserRecord>
+    ): Result<String> {
+        return runCatching {
+            val bytes = buildDeletedUsersXlsxBytes(records)
+            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val todayIso = FastDate.today().toIsoString()
+            val fileName = "المحذوفين_تحدي_طريق_المزود_$todayIso.xlsx"
+            val file = File(exportDir, fileName)
+            file.writeBytes(bytes)
+
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "سجل المحذوفين — تحدي طريق المزود ($todayIso)")
+                putExtra(Intent.EXTRA_TEXT, "مرفق سجل المشتركين المحذوفين (${records.size} مشترك) بتواريخ الحذف والتفاصيل.")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(
+                Intent.createChooser(intent, "تصدير سجل المحذوفين (Excel)").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+            "تم تجهيز ملف Excel لسجل المحذوفين (${records.size} مشترك) للمشاركة ✅"
+        }
+    }
+
     fun exportAndShareExcel(context: Context, entries: List<LeaderboardEntry>): Result<String> {
         return exportAndShareFullAdminExcel(
             context = context,

@@ -61,6 +61,26 @@ export interface AdminReminderBroadcast {
   selectedTaskIds?: string[];
 }
 
+export type DeletionReason = 'auto_inactivity' | 'admin_manual';
+
+export interface DeletedUserRecord {
+  id: string;
+  userId: string;
+  fullName: string;
+  phone: string;
+  referralCode: string;
+  createdAt: number;
+  deletedAt: number;
+  reason: DeletionReason;
+  reasonText: string;
+  inactiveDays: number;
+  totalApprovedPoints: number;
+  approvedTasksCount: number;
+  pendingTasksCount: number;
+  bonusPoints: number;
+  lastActivityDate: string;
+}
+
 export interface AppConfig {
   id: number;
   activeWeek: number;
@@ -73,6 +93,7 @@ export interface AppConfig {
   dailyVerseRef: string;
   dailyEncouragement: string;
   adminReminder?: AdminReminderBroadcast | null;
+  deletedUsers?: DeletedUserRecord[];
 }
 
 export interface ReminderSettings {
@@ -142,6 +163,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   dailyEncouragement:
     'كل خطوة في طريق المزود تقربنا لملك السلام. سجّل إنجازاتك اليومية ليعتمدها الخادم!',
   adminReminder: null,
+  deletedUsers: [],
 };
 
 export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = {

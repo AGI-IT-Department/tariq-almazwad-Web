@@ -2,6 +2,8 @@ import type {
   AdminReminderBroadcast,
   AdminReminderScope,
   ChallengeTask,
+  DeletedUserRecord,
+  DeletionReason,
   FastDate,
   TaskSubmission,
 } from '../types';
@@ -269,12 +271,36 @@ export function stripQuizMetaFromQuestion(rawQuestion: string): string {
   return idx >= 0 ? rawQuestion.slice(0, idx).trim() : rawQuestion;
 }
 
+export function mergeDeletedUserRecords(
+  existing: DeletedUserRecord[],
+  additions: DeletedUserRecord[]
+): DeletedUserRecord[] {
+  const combined = [...additions, ...existing].filter(
+    (item) => item && item.userId && item.fullName
+  );
+  combined.sort((a, b) => b.deletedAt - a.deletedAt);
+  const result: DeletedUserRecord[] = [];
+  const seenIds = new Set<string>();
+  for (const item of combined) {
+    if (item.id && seenIds.has(item.id)) continue;
+    const isNearDuplicate = result.some(
+      (r) => r.userId === item.userId && Math.abs(r.deletedAt - item.deletedAt) < 120_000
+    );
+    if (isNearDuplicate) continue;
+    if (item.id) seenIds.add(item.id);
+    result.push(item);
+    if (result.length >= 500) break;
+  }
+  return result;
+}
+
 export function encodeQuestionWithMeta(
   cleanQuestion: string,
   activeWeek: number,
   questions: QuizQuestion[],
   enabledQuizWeeks?: number[],
-  adminReminder?: AdminReminderBroadcast | null
+  adminReminder?: AdminReminderBroadcast | null,
+  deletedUsers?: DeletedUserRecord[] | null
 ): string {
   const base = stripQuizMetaFromQuestion(cleanQuestion).trim();
   const payload: Record<string, unknown> = {
@@ -309,6 +335,28 @@ export function encodeQuestionWithMeta(
       );
     }
     payload.ar = arObj;
+  }
+  if (Array.isArray(deletedUsers) && deletedUsers.length > 0) {
+    const merged = mergeDeletedUserRecords(deletedUsers, []);
+    if (merged.length > 0) {
+      payload.du = merged.map((d) => ({
+        id: d.id,
+        uid: d.userId,
+        n: d.fullName,
+        p: d.phone,
+        rc: d.referralCode,
+        ca: d.createdAt,
+        da: d.deletedAt,
+        r: d.reason === 'auto_inactivity' ? 'auto' : 'manual',
+        rt: d.reasonText,
+        idys: Math.max(0, Math.round(d.inactiveDays || 0)),
+        pts: Math.round(d.totalApprovedPoints || 0),
+        ac: Math.max(0, Math.round(d.approvedTasksCount || 0)),
+        pc: Math.max(0, Math.round(d.pendingTasksCount || 0)),
+        bp: Math.round(d.bonusPoints || 0),
+        la: d.lastActivityDate || '',
+      }));
+    }
   }
   return `${base}${META_START}${JSON.stringify(payload)}${META_END}`;
 }
@@ -455,12 +503,55 @@ export function resolvePersonalizedReminderMessage(params: {
   return resolved.trim();
 }
 
+function parseDeletedUsers(raw: unknown): DeletedUserRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const list: DeletedUserRecord[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const o = item as Record<string, unknown>;
+    const userId = String(o.uid ?? '').trim();
+    const fullName = String(o.n ?? '').trim();
+    if (!userId || !fullName) continue;
+    const deletedAt = Number(o.da ?? 0) || Date.now();
+    const id = String(o.id ?? '').trim() || `del_${userId}_${deletedAt}`;
+    const rawReason = String(o.r ?? 'manual').trim();
+    const reason: DeletionReason =
+      rawReason === 'auto' || rawReason === 'auto_inactivity'
+        ? 'auto_inactivity'
+        : 'admin_manual';
+    const inactiveDays = Math.max(0, Math.round(Number(o.idys ?? 0) || 0));
+    const defaultReasonText =
+      reason === 'auto_inactivity'
+        ? `حذف تلقائي (مرور ${inactiveDays} يوم بدون تفاعل)`
+        : 'حذف يدوي من لوحة الأدمن';
+    list.push({
+      id,
+      userId,
+      fullName,
+      phone: String(o.p ?? '').trim(),
+      referralCode: String(o.rc ?? '').trim(),
+      createdAt: Number(o.ca ?? 0) || 0,
+      deletedAt,
+      reason,
+      reasonText: String(o.rt ?? '').trim() || defaultReasonText,
+      inactiveDays,
+      totalApprovedPoints: Math.round(Number(o.pts ?? 0) || 0),
+      approvedTasksCount: Math.max(0, Math.round(Number(o.ac ?? 0) || 0)),
+      pendingTasksCount: Math.max(0, Math.round(Number(o.pc ?? 0) || 0)),
+      bonusPoints: Math.round(Number(o.bp ?? 0) || 0),
+      lastActivityDate: String(o.la ?? '').trim(),
+    });
+  }
+  return mergeDeletedUserRecords(list, []);
+}
+
 export function extractQuizMetaFromQuestion(rawQuestion: string): {
   cleanQuestion: string;
   activeWeek: number | null;
   questions: QuizQuestion[] | null;
   enabledQuizWeeks: number[] | null;
   adminReminder: AdminReminderBroadcast | null;
+  deletedUsers: DeletedUserRecord[];
 } {
   const startIdx = rawQuestion.indexOf(META_START);
   if (startIdx < 0) {
@@ -470,6 +561,7 @@ export function extractQuizMetaFromQuestion(rawQuestion: string): {
       questions: null,
       enabledQuizWeeks: null,
       adminReminder: null,
+      deletedUsers: [],
     };
   }
   const endIdx = rawQuestion.indexOf(META_END, startIdx + META_START.length);
@@ -481,6 +573,7 @@ export function extractQuizMetaFromQuestion(rawQuestion: string): {
       questions: null,
       enabledQuizWeeks: null,
       adminReminder: null,
+      deletedUsers: [],
     };
   }
   const jsonPart = rawQuestion.slice(startIdx + META_START.length, endIdx);
@@ -490,6 +583,7 @@ export function extractQuizMetaFromQuestion(rawQuestion: string): {
       q?: unknown;
       ew?: unknown;
       ar?: unknown;
+      du?: unknown;
     };
     const week =
       typeof parsed.w === 'number' && parsed.w >= 1 && parsed.w <= 5
@@ -506,7 +600,8 @@ export function extractQuizMetaFromQuestion(rawQuestion: string): {
         ).sort((a, b) => a - b)
       : null;
     const adminReminder = parseAdminReminder(parsed.ar);
-    return { cleanQuestion, activeWeek: week, questions, enabledQuizWeeks, adminReminder };
+    const deletedUsers = parseDeletedUsers(parsed.du);
+    return { cleanQuestion, activeWeek: week, questions, enabledQuizWeeks, adminReminder, deletedUsers };
   } catch {
     return {
       cleanQuestion,
@@ -514,6 +609,7 @@ export function extractQuizMetaFromQuestion(rawQuestion: string): {
       questions: null,
       enabledQuizWeeks: null,
       adminReminder: null,
+      deletedUsers: [],
     };
   }
 }

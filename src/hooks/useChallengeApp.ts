@@ -4,6 +4,8 @@ import {
   type AdminReminderScope,
   type AppConfig,
   type ChallengeTask,
+  type DeletedUserRecord,
+  type DeletionReason,
   type LeaderboardEntry,
   type ReminderSettings,
   type TaskSubmission,
@@ -18,6 +20,7 @@ import {
 import { FastCalendar, todayFastDate, toIsoString } from '../lib/fastCalendar';
 import {
   getUserMissingTaskTitles,
+  mergeDeletedUserRecords,
   resolvePersonalizedReminderMessage,
 } from '../lib/readingPlan';
 import {
@@ -78,9 +81,66 @@ import {
   getUserReferralSummary,
   isReferralBonusSubmission,
   isReferralLinkSubmission,
+  isSystemOrBonusSubmission,
   normalizeReferralDigits,
   parseReferralLink,
 } from '../lib/referral';
+
+function buildDeletedUserRecord(params: {
+  user: YouthUser;
+  allUsers: YouthUser[];
+  allSubmissions: TaskSubmission[];
+  reason: DeletionReason;
+  deletedAt?: number;
+  inactivityStatus?: UserInactivityStatus;
+}): DeletedUserRecord {
+  const { user, allUsers, allSubmissions, reason } = params;
+  const deletedAt = params.deletedAt ?? Date.now();
+  const inactivity =
+    params.inactivityStatus ?? evaluateUserInactivity(user, allSubmissions);
+  const { codeByUserId } = buildReferralCodeMaps(allUsers);
+  const referralCode = codeByUserId.get(user.id) ?? '';
+  const isTrialNow = FastCalendar.isTrialMode();
+
+  let approvedTaskPoints = 0;
+  let approvedTasksCount = 0;
+  let pendingTasksCount = 0;
+  for (const sub of allSubmissions) {
+    if (sub.userId !== user.id) continue;
+    if (isReferralLinkSubmission(sub)) continue;
+    if ((sub.periodKey || '').startsWith('BONUS_')) continue;
+    if (!isTrialNow && !FastCalendar.isOfficialSubmission(sub)) continue;
+    if (sub.status === 'approved') {
+      approvedTaskPoints += sub.points;
+      if (!isSystemOrBonusSubmission(sub)) approvedTasksCount += 1;
+    } else if (sub.status === 'pending') {
+      if (!isSystemOrBonusSubmission(sub)) pendingTasksCount += 1;
+    }
+  }
+  const totalApprovedPoints = approvedTaskPoints + (user.bonusPoints || 0);
+  const reasonText =
+    reason === 'auto_inactivity'
+      ? `حذف تلقائي (مرور ${inactivity.inactiveDays} يوم بدون تفاعل)`
+      : 'حذف يدوي من لوحة الأدمن';
+
+  return {
+    id: `del_${user.id}_${deletedAt}`,
+    userId: user.id,
+    fullName: user.fullName,
+    phone: user.phone || '',
+    referralCode,
+    createdAt: user.createdAt || 0,
+    deletedAt,
+    reason,
+    reasonText,
+    inactiveDays: inactivity.inactiveDays,
+    totalApprovedPoints,
+    approvedTasksCount,
+    pendingTasksCount,
+    bonusPoints: user.bonusPoints || 0,
+    lastActivityDate: inactivity.hasAnyRealTask ? inactivity.lastActivityIso : '',
+  };
+}
 
 export interface ToastMessage {
   id: number;
@@ -312,6 +372,7 @@ export function useChallengeApp() {
       // Automatic end-of-Day-10 inactivity cleanup (strictly guarded: active fast window + non-empty users & submissions)
       let effectiveUsers = remoteUsers;
       let effectiveSubs = remoteSubs;
+      const newlyArchivedDeleted: DeletedUserRecord[] = [];
       const expiredStatuses = findExpiredInactiveUsers(remoteUsers, remoteSubs).filter(
         (s) => !attemptedAutoDeleteIdsRef.current.has(s.user.id)
       );
@@ -322,6 +383,15 @@ export function useChallengeApp() {
           try {
             await supabaseClient.deleteUser(item.user.id);
             deletedIds.add(item.user.id);
+            newlyArchivedDeleted.push(
+              buildDeletedUserRecord({
+                user: item.user,
+                allUsers: remoteUsers,
+                allSubmissions: remoteSubs,
+                reason: 'auto_inactivity',
+                inactivityStatus: item,
+              })
+            );
           } catch {
             // Transient network error; allow retry on a future session/refresh
             attemptedAutoDeleteIdsRef.current.delete(item.user.id);
@@ -371,12 +441,30 @@ export function useChallengeApp() {
       setSubmissions(mergedRemoteSubs);
       localStore.saveSubmissions(mergedRemoteSubs);
 
-      if (remoteConfig) {
-        setAppConfig(remoteConfig);
-        localStore.saveAppConfig(remoteConfig);
+      let finalConfig = remoteConfig;
+      if (newlyArchivedDeleted.length > 0) {
+        const baseConfig = remoteConfig ?? localStore.getAppConfig();
+        const mergedDeleted = mergeDeletedUserRecords(
+          baseConfig.deletedUsers ?? [],
+          newlyArchivedDeleted
+        );
+        finalConfig = {
+          ...baseConfig,
+          deletedUsers: mergedDeleted,
+        };
+        try {
+          await supabaseClient.upsertAppConfig(finalConfig);
+        } catch {
+          // Non-fatal: still persisted locally and will retry on next config write
+        }
+      }
+
+      if (finalConfig) {
+        setAppConfig(finalConfig);
+        localStore.saveAppConfig(finalConfig);
 
         const uid = activeUserIdRef.current;
-        const ar = remoteConfig.adminReminder;
+        const ar = finalConfig.adminReminder;
         const maxAgeMs = 72 * 60 * 60 * 1000;
         if (
           uid &&
@@ -2188,6 +2276,12 @@ export function useChallengeApp() {
         showToast('المستخدم غير موجود');
         return;
       }
+      const archiveRecord = buildDeletedUserRecord({
+        user: existing,
+        allUsers: users,
+        allSubmissions: submissions,
+        reason: 'admin_manual',
+      });
       if (supabaseClient.isConfigured) {
         try {
           await supabaseClient.deleteUser(userId);
@@ -2206,9 +2300,35 @@ export function useChallengeApp() {
         localStore.setActiveUserId(null);
         setActiveUserId(null);
       }
-      showToast(`تم حذف المشارك «${existing.fullName}» وجميع مشاركاته`);
+
+      // Persist deleted participant record into shared app_config archive
+      try {
+        const latestRemoteConfig = supabaseClient.isConfigured
+          ? await supabaseClient.fetchAppConfig().catch(() => null)
+          : null;
+        const baseConfig = latestRemoteConfig ?? appConfig;
+        const nextConfig: AppConfig = {
+          ...baseConfig,
+          deletedUsers: mergeDeletedUserRecords(baseConfig.deletedUsers ?? [], [archiveRecord]),
+        };
+        if (supabaseClient.isConfigured) {
+          await supabaseClient.upsertAppConfig(nextConfig);
+        }
+        setAppConfig(nextConfig);
+        localStore.saveAppConfig(nextConfig);
+      } catch {
+        // Still keep record locally even if config archive write transiently fails
+        const fallbackConfig: AppConfig = {
+          ...appConfig,
+          deletedUsers: mergeDeletedUserRecords(appConfig.deletedUsers ?? [], [archiveRecord]),
+        };
+        setAppConfig(fallbackConfig);
+        localStore.saveAppConfig(fallbackConfig);
+      }
+
+      showToast(`تم حذف المشارك «${existing.fullName}» وتوثيقه في سجل المحذوفين`);
     },
-    [users, submissions, activeUserId, showToast]
+    [users, submissions, activeUserId, appConfig, showToast]
   );
 
   const updateTask = useCallback(
@@ -2235,19 +2355,27 @@ export function useChallengeApp() {
         showToast('رابط المسابقة يجب أن يبدأ بـ https:// أو http://');
         return;
       }
+      const preservedConfig: AppConfig = {
+        ...config,
+        adminReminder: config.adminReminder ?? appConfig.adminReminder ?? null,
+        deletedUsers: mergeDeletedUserRecords(
+          appConfig.deletedUsers ?? [],
+          config.deletedUsers ?? []
+        ),
+      };
       if (supabaseClient.isConfigured) {
         try {
-          await supabaseClient.upsertAppConfig(config);
+          await supabaseClient.upsertAppConfig(preservedConfig);
         } catch {
           showToast('تعذر حفظ الإعدادات على Supabase');
           return;
         }
       }
-      setAppConfig(config);
-      localStore.saveAppConfig(config);
+      setAppConfig(preservedConfig);
+      localStore.saveAppConfig(preservedConfig);
       showToast('تم تحديث المسابقة الأسبوعية وآية اليوم بنجاح');
     },
-    [showToast]
+    [appConfig, showToast]
   );
 
   const toggleQuizWeek = useCallback(
@@ -2391,6 +2519,23 @@ export function useChallengeApp() {
       showToast('تعذر تصدير ملف التقرير');
     }
   }, [leaderboard, users, tasks, submissions, appConfig, showToast]);
+
+  const exportDeletedUsersExcel = useCallback(
+    (records?: DeletedUserRecord[]) => {
+      const target = records ?? appConfig.deletedUsers ?? [];
+      if (target.length === 0) {
+        showToast('لا يوجد مشتركين محذوفين لتصديرهم حالياً');
+        return;
+      }
+      try {
+        const msg = ExcelExporter.downloadDeletedUsersExcel(target);
+        showToast(msg);
+      } catch {
+        showToast('تعذر تصدير سجل المحذوفين');
+      }
+    },
+    [appConfig.deletedUsers, showToast]
+  );
 
   const updateReminders = useCallback(
     (nextSettings: ReminderSettings) => {
@@ -2583,6 +2728,8 @@ export function useChallengeApp() {
     dismissAdminReminder,
     changeAdminPin,
     exportLeaderboardCsv,
+    exportDeletedUsersExcel,
+    deletedUsers: appConfig.deletedUsers ?? [],
     updateReminders,
     sendTestBibleReminder,
     sendTestEncouragement,

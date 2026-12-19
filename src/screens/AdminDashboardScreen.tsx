@@ -35,6 +35,7 @@ import {
   type AdminReminderScope,
   type AppConfig,
   type ChallengeTask,
+  type DeletedUserRecord,
   type LeaderboardEntry,
   type TaskSubmission,
   type YouthUser,
@@ -140,6 +141,8 @@ interface AdminDashboardScreenProps {
     selectedTaskIds?: string[]
   ) => Promise<boolean>;
   onExportCsv: (excludeInactiveZeroPoints: boolean) => void;
+  deletedUsers?: DeletedUserRecord[];
+  onExportDeletedUsers?: (records?: DeletedUserRecord[]) => void;
   onChangeAdminPin: (currentPin: string, newPin: string) => Promise<boolean>;
   referralCodeByUserId?: Map<string, string>;
   onAdminUnlinkReferral?: (linkSubmissionId: string) => void;
@@ -177,6 +180,8 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   onApproveQuizRetry,
   onSendAdminReminder,
   onExportCsv,
+  deletedUsers = [],
+  onExportDeletedUsers,
   onChangeAdminPin,
   referralCodeByUserId,
   onAdminUnlinkReferral,
@@ -402,8 +407,15 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             allSubmissions={allSubmissions}
             usersCount={allUsersCount}
             approvedCount={approvedSubmissionsCount}
+            deletedUsers={deletedUsers}
             onExportCsv={onExportCsv}
+            onExportDeletedUsers={(recs) => {
+              if (onExportDeletedUsers) {
+                onExportDeletedUsers(recs);
+              }
+            }}
             onChangeAdminPin={onChangeAdminPin}
+            onFeedback={onFeedback}
           />
         )}
       </main>
@@ -2984,28 +2996,41 @@ const TasksAndQuizTab: React.FC<{
   );
 };
 
-/* ---------------- Tab 3: Export & Settings ---------------- */
+/* ---------------- Tab 4: Export, Deleted Users Archive & Settings ---------------- */
 const ExportAndSetupTab: React.FC<{
   users: YouthUser[];
   leaderboard: LeaderboardEntry[];
   allSubmissions: TaskSubmission[];
   usersCount: number;
   approvedCount: number;
+  deletedUsers: DeletedUserRecord[];
   onExportCsv: (excludeInactiveZeroPoints: boolean) => void;
+  onExportDeletedUsers: (records?: DeletedUserRecord[]) => void;
   onChangeAdminPin: (currentPin: string, newPin: string) => Promise<boolean>;
+  onFeedback: (msg: string) => void;
 }> = ({
   users,
   leaderboard,
   allSubmissions,
   usersCount,
   approvedCount,
+  deletedUsers,
   onExportCsv,
+  onExportDeletedUsers,
   onChangeAdminPin,
+  onFeedback,
 }) => {
+  const [exportCardOpen, setExportCardOpen] = useState(false);
+  const [deletedCardOpen, setDeletedCardOpen] = useState(false);
+  const [pinCardOpen, setPinCardOpen] = useState(false);
+
   const [excludeInactiveZeroPoints, setExcludeInactiveZeroPoints] = useState(false);
   const [currentPin, setCurrentPin] = useState('');
   const [newPin, setNewPin] = useState('');
   const [savingPin, setSavingPin] = useState(false);
+
+  const [deletedReasonFilter, setDeletedReasonFilter] = useState<'all' | 'auto' | 'manual'>('all');
+  const [deletedQuery, setDeletedQuery] = useState('');
 
   const activeStats = useMemo(() => {
     const isTrialNow = FastCalendar.isTrialMode();
@@ -3028,6 +3053,28 @@ const ExportAndSetupTab: React.FC<{
     return { activeCount, inactiveZeroCount };
   }, [users, leaderboard, allSubmissions]);
 
+  const sortedDeletedUsers = useMemo(
+    () => [...deletedUsers].sort((a, b) => b.deletedAt - a.deletedAt),
+    [deletedUsers]
+  );
+
+  const autoDeletedCount = useMemo(
+    () => sortedDeletedUsers.filter((d) => d.reason === 'auto_inactivity').length,
+    [sortedDeletedUsers]
+  );
+  const manualDeletedCount = Math.max(sortedDeletedUsers.length - autoDeletedCount, 0);
+
+  const filteredDeletedUsers = useMemo(() => {
+    const q = deletedQuery.trim().toLowerCase();
+    return sortedDeletedUsers.filter((rec) => {
+      if (deletedReasonFilter === 'auto' && rec.reason !== 'auto_inactivity') return false;
+      if (deletedReasonFilter === 'manual' && rec.reason !== 'admin_manual') return false;
+      if (!q) return true;
+      const hay = `${rec.fullName} ${rec.phone} ${rec.referralCode} ${rec.reasonText} ${formatTimestampArabic(rec.deletedAt)}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [sortedDeletedUsers, deletedReasonFilter, deletedQuery]);
+
   const handleUpdatePin = async () => {
     if (savingPin) return;
     setSavingPin(true);
@@ -3040,92 +3087,408 @@ const ExportAndSetupTab: React.FC<{
   };
 
   return (
-    <div className="space-y-3.5">
-      <div className="space-y-3 rounded-[20px] border border-gold-warm/60 bg-white p-4 shadow-xs">
-        <h3 className="text-base font-bold text-midnight">
-          تصدير تقرير التقييم للإدارة 🎁
-        </h3>
-        <p className="text-xs leading-relaxed text-ink-muted">
-          عدد المشاركين: {usersCount} ({activeStats.activeCount} متفاعل • {activeStats.inactiveZeroCount} بصفر نقاط) • المهام المعتمدة: {approvedCount}.
-          <br />
-          يُصدّر ملف Excel (.xlsx) مبسّط ومنسّق بالألوان ومؤشرات التقدم يضم <strong>6 صفحات واضحة للتقييم</strong>: الملخص والمؤشرات، لوحة الأبطال، تطور الالتزام اليومي، مقارنة الأسابيع، الالتزام بكل مهمة، وصفحة مستقلة للرسم البياني اليومي (30 نوفمبر – 5 يناير).
-        </p>
-
-        {/* Option: Isolate Active Participants (Exclude 0-Point Inactive Users) */}
+    <div className="space-y-3">
+      {/* Card 1: Export Management Report (Collapsed by Default) */}
+      <div className="overflow-hidden rounded-[20px] border border-gold-warm/60 bg-white shadow-xs">
         <button
           type="button"
-          onClick={() => setExcludeInactiveZeroPoints((prev) => !prev)}
-          data-testid="admin_export_exclude_zero_toggle"
-          aria-pressed={excludeInactiveZeroPoints}
-          className={`flex w-full items-center justify-between gap-3 rounded-2xl border p-3 text-right transition ${
-            excludeInactiveZeroPoints
-              ? 'border-midnight bg-midnight/5'
-              : 'border-parchment-outline bg-parchment/45 hover:bg-parchment/80'
-          }`}
+          onClick={() => setExportCardOpen((v) => !v)}
+          data-testid="admin_export_card_toggle"
+          aria-expanded={exportCardOpen}
+          className="flex w-full items-center justify-between gap-3 p-4 text-right transition hover:bg-parchment/45"
         >
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-extrabold text-midnight">
-              عزل غير المتفاعلين (نقاطهم صفر) من التقرير
-            </p>
-            <p className="mt-0.5 text-[11px] leading-relaxed text-ink-muted">
-              {excludeInactiveZeroPoints
-                ? `مفعّل: سيتم استبعاد ${activeStats.inactiveZeroCount} مشتركاً بصفر نقاط وحساب جميع النسب والصفحات على ${activeStats.activeCount} متفاعلاً فقط.`
-                : `استبعاد ${activeStats.inactiveZeroCount} مشتركاً لم ينجزوا أي مهمة لإظهار النسب الحقيقية للمتفاعلين (${activeStats.activeCount} شاب).`}
-            </p>
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-burgundy/10 text-burgundy">
+              <FileSpreadsheet className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm font-extrabold text-midnight">
+                تصدير تقرير التقييم للإدارة 🎁
+              </h3>
+              <p className="mt-0.5 truncate text-[11px] text-ink-muted">
+                {usersCount} مشارك ({activeStats.activeCount} متفاعل) • {approvedCount} مهمة معتمدة • Excel (6 صفحات)
+              </p>
+            </div>
           </div>
-          <span
-            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
-              excludeInactiveZeroPoints ? 'bg-midnight' : 'bg-parchment-outline'
-            }`}
-          >
-            <span
-              className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
-                excludeInactiveZeroPoints ? '-translate-x-6' : '-translate-x-1'
-              }`}
-            />
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-parchment/80 text-midnight">
+            {exportCardOpen ? (
+              <ChevronUp className="h-4 w-4" />
+            ) : (
+              <ChevronDown className="h-4 w-4" />
+            )}
           </span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => onExportCsv(excludeInactiveZeroPoints)}
-          data-testid="admin_export_excel_button"
-          className="flex h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-burgundy text-sm font-bold text-white shadow transition hover:opacity-95"
-        >
-          <Download className="h-5 w-5" />
-          <span>
-            {excludeInactiveZeroPoints
-              ? `تصدير تقرير المتفاعلين فقط (${activeStats.activeCount} شاب — Excel)`
-              : 'تصدير تقرير التقييم للإدارة (Excel — 6 صفحات + رسم بياني)'}
-          </span>
-        </button>
+        {exportCardOpen && (
+          <div className="space-y-3 border-t border-parchment-border px-4 pb-4 pt-3">
+            <p className="text-xs leading-relaxed text-ink-muted">
+              عدد المشاركين: {usersCount} ({activeStats.activeCount} متفاعل • {activeStats.inactiveZeroCount} بصفر نقاط) • المهام المعتمدة: {approvedCount}.
+              <br />
+              يُصدّر ملف Excel (.xlsx) مبسّط ومنسّق بالألوان ومؤشرات التقدم يضم <strong>6 صفحات واضحة للتقييم</strong>: الملخص والمؤشرات، لوحة الأبطال، تطور الالتزام اليومي، مقارنة الأسابيع، الالتزام بكل مهمة، وصفحة مستقلة للرسم البياني اليومي (30 نوفمبر – 5 يناير).
+            </p>
+
+            {/* Option: Isolate Active Participants (Exclude 0-Point Inactive Users) */}
+            <button
+              type="button"
+              onClick={() => setExcludeInactiveZeroPoints((prev) => !prev)}
+              data-testid="admin_export_exclude_zero_toggle"
+              aria-pressed={excludeInactiveZeroPoints}
+              className={`flex w-full items-center justify-between gap-3 rounded-2xl border p-3 text-right transition ${
+                excludeInactiveZeroPoints
+                  ? 'border-midnight bg-midnight/5'
+                  : 'border-parchment-outline bg-parchment/45 hover:bg-parchment/80'
+              }`}
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-extrabold text-midnight">
+                  عزل غير المتفاعلين (نقاطهم صفر) من التقرير
+                </p>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-ink-muted">
+                  {excludeInactiveZeroPoints
+                    ? `مفعّل: سيتم استبعاد ${activeStats.inactiveZeroCount} مشتركاً بصفر نقاط وحساب جميع النسب والصفحات على ${activeStats.activeCount} متفاعلاً فقط.`
+                    : `استبعاد ${activeStats.inactiveZeroCount} مشتركاً لم ينجزوا أي مهمة لإظهار النسب الحقيقية للمتفاعلين (${activeStats.activeCount} شاب).`}
+                </p>
+              </div>
+              <span
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
+                  excludeInactiveZeroPoints ? 'bg-midnight' : 'bg-parchment-outline'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                    excludeInactiveZeroPoints ? '-translate-x-6' : '-translate-x-1'
+                  }`}
+                />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onExportCsv(excludeInactiveZeroPoints)}
+              data-testid="admin_export_excel_button"
+              className="flex h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-burgundy text-sm font-bold text-white shadow transition hover:opacity-95"
+            >
+              <Download className="h-5 w-5" />
+              <span>
+                {excludeInactiveZeroPoints
+                  ? `تصدير تقرير المتفاعلين فقط (${activeStats.activeCount} شاب — Excel)`
+                  : 'تصدير تقرير التقييم للإدارة (Excel — 6 صفحات + رسم بياني)'}
+              </span>
+            </button>
+          </div>
+        )}
       </div>
 
-      <div className="space-y-3 rounded-[20px] border border-parchment-border bg-white p-4 shadow-xs">
-        <h3 className="text-base font-bold text-midnight">تغيير كلمة مرور الأدمن</h3>
-        <p className="text-xs text-ink-muted">
-          يتم تحديث كلمة المرور مباشرة في قاعدة البيانات وتُطبّق فوراً على جميع الأجهزة.
-        </p>
-        <Field
-          label="كلمة المرور الحالية"
-          type="password"
-          value={currentPin}
-          onChange={setCurrentPin}
-        />
-        <Field
-          label="كلمة المرور الجديدة (4 أحرف أو أرقام فأكثر)"
-          type="password"
-          value={newPin}
-          onChange={setNewPin}
-        />
+      {/* Card 2: Deleted Participants Archive & Excel Export (Collapsed by Default) */}
+      <div className="overflow-hidden rounded-[20px] border border-rose-200 bg-white shadow-xs">
         <button
           type="button"
-          disabled={savingPin}
-          onClick={handleUpdatePin}
-          className="h-12 w-full rounded-xl bg-midnight text-sm font-bold text-white shadow hover:bg-midnight-dark disabled:opacity-60"
+          onClick={() => setDeletedCardOpen((v) => !v)}
+          data-testid="admin_deleted_users_card_toggle"
+          aria-expanded={deletedCardOpen}
+          className="flex w-full items-center justify-between gap-3 p-4 text-right transition hover:bg-rose-50/40"
         >
-          {savingPin ? 'جاري التحديث في قاعدة البيانات...' : 'تحديث كلمة مرور الأدمن'}
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-rose-100 text-rose-700">
+              <Trash2 className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h3 className="text-sm font-extrabold text-midnight">
+                  سجل المشتركين المحذوفين
+                </h3>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10.5px] font-extrabold ${
+                    sortedDeletedUsers.length > 0
+                      ? 'bg-rose-100 text-rose-800'
+                      : 'bg-parchment-variant text-ink-muted'
+                  }`}
+                >
+                  {sortedDeletedUsers.length}
+                </span>
+              </div>
+              <p className="mt-0.5 truncate text-[11px] text-ink-muted">
+                {sortedDeletedUsers.length > 0
+                  ? `تلقائي: ${autoDeletedCount} • يدوي: ${manualDeletedCount} • التواريخ والتفاصيل + تصدير Excel`
+                  : 'عرض كل المحذوفين تلقائياً أو يدوياً بتفاصيلهم وتصديرهم Excel'}
+              </p>
+            </div>
+          </div>
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-rose-50 text-rose-700">
+            {deletedCardOpen ? (
+              <ChevronUp className="h-4 w-4" />
+            ) : (
+              <ChevronDown className="h-4 w-4" />
+            )}
+          </span>
         </button>
+
+        {deletedCardOpen && (
+          <div className="space-y-3 border-t border-rose-100 px-4 pb-4 pt-3">
+            <p className="text-xs leading-relaxed text-ink-muted">
+              يُحفظ هنا تلقائياً كل مشترك يتم حذفه (سواءً <strong>حذف تلقائي بعد 10 أيام بدون تفاعل</strong> أو <strong>حذف يدوي من الأدمن</strong>) مع تاريخ ووقت الحذف وكامل بياناته ونقاطه وقت الحذف.
+            </p>
+
+            {/* Export Deleted Users Excel Button */}
+            <button
+              type="button"
+              disabled={filteredDeletedUsers.length === 0}
+              onClick={() => onExportDeletedUsers(filteredDeletedUsers)}
+              data-testid="admin_export_deleted_users_excel_button"
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-rose-700 text-xs font-extrabold text-white shadow transition hover:bg-rose-800 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <Download className="h-4 w-4" />
+              <span>
+                {filteredDeletedUsers.length > 0
+                  ? `تصدير سجل المحذوفين في شيت Excel (${filteredDeletedUsers.length} مشترك)`
+                  : 'تصدير سجل المحذوفين (Excel)'}
+              </span>
+            </button>
+
+            {sortedDeletedUsers.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-parchment-outline bg-parchment/40 p-4 text-center">
+                <p className="text-xs font-bold text-midnight">
+                  لا يوجد مشتركين محذوفين مسجلين حتى الآن
+                </p>
+                <p className="mt-1 text-[11px] text-ink-muted">
+                  بمجرد حذف أي مشترك تلقائياً أو يدوياً سيظهر هنا فوراً بتاريخه وتفاصيله الكاملة.
+                </p>
+              </div>
+            ) : (
+              <>
+                {/* Filter Chips */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setDeletedReasonFilter('all')}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+                      deletedReasonFilter === 'all'
+                        ? 'border-midnight bg-midnight text-white'
+                        : 'border-parchment-outline bg-white text-ink-muted hover:bg-parchment/70'
+                    }`}
+                  >
+                    الكل ({sortedDeletedUsers.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeletedReasonFilter('auto')}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+                      deletedReasonFilter === 'auto'
+                        ? 'border-rose-700 bg-rose-700 text-white'
+                        : 'border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100'
+                    }`}
+                  >
+                    حذف تلقائي ({autoDeletedCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeletedReasonFilter('manual')}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+                      deletedReasonFilter === 'manual'
+                        ? 'border-amber-700 bg-amber-600 text-white'
+                        : 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                    }`}
+                  >
+                    حذف يدوي ({manualDeletedCount})
+                  </button>
+                </div>
+
+                {/* Search Input */}
+                <div className="relative">
+                  <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+                  <input
+                    type="text"
+                    value={deletedQuery}
+                    onChange={(e) => setDeletedQuery(e.target.value)}
+                    placeholder="ابحث بالاسم أو الموبايل أو كود الشير..."
+                    data-testid="admin_deleted_users_search_input"
+                    className="h-10 w-full rounded-xl border border-parchment-outline bg-parchment/30 pl-8 pr-9 text-xs text-ink-deep outline-none focus:border-midnight focus:bg-white"
+                  />
+                  {deletedQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setDeletedQuery('')}
+                      aria-label="مسح البحث"
+                      className="absolute left-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-ink-muted hover:bg-parchment-variant"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Deleted Users List */}
+                {filteredDeletedUsers.length === 0 ? (
+                  <p className="py-3 text-center text-xs text-ink-muted">
+                    لا توجد نتائج مطابقة للبحث.
+                  </p>
+                ) : (
+                  <div className="max-h-[420px] space-y-2 overflow-y-auto pl-0.5">
+                    {filteredDeletedUsers.map((rec) => {
+                      const isAuto = rec.reason === 'auto_inactivity';
+                      const createdText =
+                        rec.createdAt > 0
+                          ? formatTimestampArabic(rec.createdAt).split('•')[0].trim()
+                          : 'غير مسجل';
+                      return (
+                        <div
+                          key={rec.id}
+                          className="rounded-2xl border border-parchment-border bg-parchment/35 p-3"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs font-extrabold text-midnight">
+                                  {rec.fullName}
+                                </span>
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                                    isAuto
+                                      ? 'bg-rose-100 text-rose-800'
+                                      : 'bg-amber-100 text-amber-900'
+                                  }`}
+                                >
+                                  {isAuto ? 'حذف تلقائي' : 'حذف يدوي'}
+                                </span>
+                                {rec.referralCode && (
+                                  <span
+                                    dir="ltr"
+                                    className="rounded-full bg-white px-1.5 py-0.5 text-[10px] font-bold text-ink-muted ring-1 ring-parchment-outline"
+                                  >
+                                    #{rec.referralCode}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-1 text-[11px] font-bold text-rose-800">
+                                تاريخ الحذف: {formatTimestampArabic(rec.deletedAt)}
+                              </p>
+                            </div>
+                            {rec.phone && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const ok = openWhatsAppChat(
+                                    rec.phone,
+                                    `سلام ونعمة يا ${rec.fullName} ✝️✨\nنفتقدك جداً في «تحدي طريق المزود»! تقدر تسجّل من جديد وتكمل معنا الرحلة دلوقتي 💛`
+                                  );
+                                  if (!ok) onFeedback('رقم الموبايل غير صالح للواتساب');
+                                }}
+                                title="مراسلة عبر واتساب"
+                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 transition hover:bg-emerald-100"
+                              >
+                                <MessageCircle className="h-4 w-4" />
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 rounded-xl bg-white/90 px-2.5 py-2 text-[11px] text-ink-muted">
+                            <span>
+                              الموبايل:{' '}
+                              <strong dir="ltr" className="text-ink-deep">
+                                {rec.phone || 'غير مسجل'}
+                              </strong>
+                            </span>
+                            <span>
+                              الاشتراك:{' '}
+                              <strong className="text-ink-deep">{createdText}</strong>
+                            </span>
+                            <span>
+                              النقاط وقت الحذف:{' '}
+                              <strong className="text-midnight">
+                                {rec.totalApprovedPoints} نقطة
+                              </strong>
+                            </span>
+                            <span>
+                              المهام المعتمدة:{' '}
+                              <strong className="text-ink-deep">
+                                {rec.approvedTasksCount}
+                              </strong>
+                              {rec.bonusPoints !== 0 ? ` (بونص ${rec.bonusPoints})` : ''}
+                            </span>
+                            <span>
+                              أيام عدم التفاعل:{' '}
+                              <strong className="text-rose-700">
+                                {rec.inactiveDays} يوم
+                              </strong>
+                            </span>
+                            <span>
+                              آخر نشاط:{' '}
+                              <strong className="text-ink-deep">
+                                {rec.lastActivityDate || 'لم يسجل مهمة'}
+                              </strong>
+                            </span>
+                          </div>
+                          <p className="mt-1.5 text-[11px] text-ink-muted">
+                            السبب: <span className="font-semibold text-ink-deep">{rec.reasonText}</span>
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Card 3: Change Admin Password (Collapsed by Default) */}
+      <div className="overflow-hidden rounded-[20px] border border-parchment-border bg-white shadow-xs">
+        <button
+          type="button"
+          onClick={() => setPinCardOpen((v) => !v)}
+          data-testid="admin_change_pin_card_toggle"
+          aria-expanded={pinCardOpen}
+          className="flex w-full items-center justify-between gap-3 p-4 text-right transition hover:bg-parchment/45"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-midnight/10 text-midnight">
+              <Lock className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm font-extrabold text-midnight">
+                تغيير كلمة مرور الأدمن
+              </h3>
+              <p className="mt-0.5 truncate text-[11px] text-ink-muted">
+                تحديث كلمة المرور في قاعدة البيانات وتطبيقها فوراً على جميع الأجهزة
+              </p>
+            </div>
+          </div>
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-parchment/80 text-midnight">
+            {pinCardOpen ? (
+              <ChevronUp className="h-4 w-4" />
+            ) : (
+              <ChevronDown className="h-4 w-4" />
+            )}
+          </span>
+        </button>
+
+        {pinCardOpen && (
+          <div className="space-y-3 border-t border-parchment-border px-4 pb-4 pt-3">
+            <p className="text-xs text-ink-muted">
+              يتم تحديث كلمة المرور مباشرة في قاعدة البيانات وتُطبّق فوراً على جميع الأجهزة.
+            </p>
+            <Field
+              label="كلمة المرور الحالية"
+              type="password"
+              value={currentPin}
+              onChange={setCurrentPin}
+            />
+            <Field
+              label="كلمة المرور الجديدة (4 أحرف أو أرقام فأكثر)"
+              type="password"
+              value={newPin}
+              onChange={setNewPin}
+            />
+            <button
+              type="button"
+              disabled={savingPin}
+              onClick={handleUpdatePin}
+              className="h-12 w-full rounded-xl bg-midnight text-sm font-bold text-white shadow hover:bg-midnight-dark disabled:opacity-60"
+            >
+              {savingPin ? 'جاري التحديث في قاعدة البيانات...' : 'تحديث كلمة مرور الأدمن'}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -181,42 +181,134 @@ class ChallengeRepository(
             }
             val rawRemoteUsers = supabase.fetchUsers().getOrThrow()
             val rawRemoteSubs = supabase.fetchSubmissions().getOrThrow()
-            val (remoteUsers, cleanedRemoteSubs) = reconcileExpiredInactiveUsers(rawRemoteUsers, rawRemoteSubs)
+            val cleanupResult = reconcileExpiredInactiveUsers(rawRemoteUsers, rawRemoteSubs)
+            val remoteUsers = cleanupResult.remainingUsers
+            val cleanedRemoteSubs = cleanupResult.remainingSubs
             if (remoteUsers.isNotEmpty() || rawRemoteUsers.isNotEmpty()) {
                 userDao.replaceAll(remoteUsers)
             }
             val mergedRemoteSubs = reconcilePendingReferralBonuses(remoteUsers, cleanedRemoteSubs)
             submissionDao.replaceAll(mergedRemoteSubs)
-            val remoteConfig = supabase.fetchAppConfig().getOrNull()
-            if (remoteConfig != null) {
-                configDao.upsert(remoteConfig)
-                checkAndEmitAdminReminder(remoteConfig)
+            val fetchedConfig = supabase.fetchAppConfig().getOrNull()
+            val finalConfig = if (cleanupResult.archivedDeleted.isNotEmpty()) {
+                val baseConfig = fetchedConfig ?: configDao.getConfig() ?: AppConfigEntity()
+                val mergedDeleted = OfficialReadingPlan.mergeDeletedUserRecords(
+                    existing = OfficialReadingPlan.getDeletedUsers(baseConfig),
+                    additions = cleanupResult.archivedDeleted
+                )
+                val updated = OfficialReadingPlan.withDeletedUsers(baseConfig, mergedDeleted)
+                supabase.upsertAppConfig(updated)
+                updated
+            } else {
+                fetchedConfig
+            }
+            if (finalConfig != null) {
+                configDao.upsert(finalConfig)
+                checkAndEmitAdminReminder(finalConfig)
             }
             checkAndEmitPointsApproval(remoteUsers, mergedRemoteSubs)
             checkAndEmitInactivityWarning(remoteUsers, mergedRemoteSubs)
         }
     }
 
+    private data class InactivityCleanupResult(
+        val remainingUsers: List<YouthUser>,
+        val remainingSubs: List<TaskSubmission>,
+        val archivedDeleted: List<OfficialReadingPlan.DeletedUserRecord>
+    )
+
+    private fun buildDeletedUserRecord(
+        user: YouthUser,
+        allUsers: List<YouthUser>,
+        allSubs: List<TaskSubmission>,
+        reason: OfficialReadingPlan.DeletionReason,
+        deletedAt: Long = System.currentTimeMillis(),
+        inactivityStatus: UserInactivityStatus? = null
+    ): OfficialReadingPlan.DeletedUserRecord {
+        val status = inactivityStatus ?: InactivityEngine.evaluateUserInactivity(user, allSubs)
+        val (codeByUserId, _) = ReferralEngine.buildReferralCodeMaps(allUsers)
+        val referralCode = codeByUserId[user.id].orEmpty()
+        val isTrialNow = FastCalendar.isTrialMode()
+
+        var approvedTaskPoints = 0
+        var approvedTasksCount = 0
+        var pendingTasksCount = 0
+        for (sub in allSubs) {
+            if (sub.userId != user.id) continue
+            if (ReferralEngine.isReferralLinkSubmission(sub)) continue
+            if (sub.periodKey.startsWith("BONUS_")) continue
+            if (!isTrialNow && !FastCalendar.isOfficialSubmission(sub)) continue
+            when (SubmissionStatus.fromKey(sub.status)) {
+                SubmissionStatus.APPROVED -> {
+                    approvedTaskPoints += sub.points
+                    if (!ReferralEngine.isSystemOrBonusSubmission(sub)) approvedTasksCount += 1
+                }
+                SubmissionStatus.PENDING -> {
+                    if (!ReferralEngine.isSystemOrBonusSubmission(sub)) pendingTasksCount += 1
+                }
+                SubmissionStatus.REJECTED -> Unit
+            }
+        }
+        val totalApprovedPoints = approvedTaskPoints + user.bonusPoints
+        val reasonText = if (reason == OfficialReadingPlan.DeletionReason.AUTO_INACTIVITY) {
+            "حذف تلقائي (مرور ${status.inactiveDays} يوم بدون تفاعل)"
+        } else {
+            "حذف يدوي من لوحة الأدمن"
+        }
+
+        return OfficialReadingPlan.DeletedUserRecord(
+            id = "del_${user.id}_$deletedAt",
+            userId = user.id,
+            fullName = user.fullName,
+            phone = user.phone,
+            referralCode = referralCode,
+            createdAt = user.createdAt,
+            deletedAt = deletedAt,
+            reason = reason,
+            reasonText = reasonText,
+            inactiveDays = status.inactiveDays,
+            totalApprovedPoints = totalApprovedPoints,
+            approvedTasksCount = approvedTasksCount,
+            pendingTasksCount = pendingTasksCount,
+            bonusPoints = user.bonusPoints,
+            lastActivityDate = if (status.hasAnyRealTask) status.lastActivityIso else ""
+        )
+    }
+
     private suspend fun reconcileExpiredInactiveUsers(
         remoteUsers: List<YouthUser>,
         remoteSubs: List<TaskSubmission>,
         today: FastDate = FastDate.today()
-    ): Pair<List<YouthUser>, List<TaskSubmission>> {
+    ): InactivityCleanupResult {
         val expired = InactivityEngine.findExpiredInactiveUsers(remoteUsers, remoteSubs, today)
             .filter { it.user.id !in attemptedAutoDeleteIds }
-        if (expired.isEmpty()) return remoteUsers to remoteSubs
+        if (expired.isEmpty()) {
+            return InactivityCleanupResult(remoteUsers, remoteSubs, emptyList())
+        }
 
         val deletedIds = HashSet<String>()
+        val archived = mutableListOf<OfficialReadingPlan.DeletedUserRecord>()
         for (item in expired) {
             attemptedAutoDeleteIds.add(item.user.id)
             val delRes = supabase.deleteUser(item.user.id)
             if (delRes.isSuccess) {
                 deletedIds.add(item.user.id)
+                archived.add(
+                    buildDeletedUserRecord(
+                        user = item.user,
+                        allUsers = remoteUsers,
+                        allSubs = remoteSubs,
+                        reason = OfficialReadingPlan.DeletionReason.AUTO_INACTIVITY,
+                        inactivityStatus = item
+                    )
+                )
             } else {
                 attemptedAutoDeleteIds.remove(item.user.id)
             }
         }
-        if (deletedIds.isEmpty()) return remoteUsers to remoteSubs
+        if (deletedIds.isEmpty()) {
+            return InactivityCleanupResult(remoteUsers, remoteSubs, emptyList())
+        }
 
         val remainingUsers = remoteUsers.filterNot { it.id in deletedIds }
         val remainingSubs = remoteSubs.filterNot { it.userId in deletedIds }
@@ -227,7 +319,7 @@ class ChallengeRepository(
                 "تم حذف حسابك تلقائياً لمرور أكثر من 10 أيام متواصلة بدون تفاعل أو إكمال أي مهمة — يمكنك التسجيل من جديد والبدء الآن!"
             )
         }
-        return remainingUsers to remainingSubs
+        return InactivityCleanupResult(remainingUsers, remainingSubs, archived)
     }
 
     private suspend fun checkAndEmitInactivityWarning(
@@ -1584,6 +1676,14 @@ class ChallengeRepository(
     suspend fun adminDeleteUser(userId: String): Result<String> {
         val existing = userDao.findById(userId)
             ?: return Result.failure(IllegalStateException("المستخدم غير موجود"))
+        val allUsersSnapshot = userDao.getAllUsersOnce()
+        val allSubsSnapshot = submissionDao.observeAllSubmissions().first()
+        val archiveRecord = buildDeletedUserRecord(
+            user = existing,
+            allUsers = allUsersSnapshot,
+            allSubs = allSubsSnapshot,
+            reason = OfficialReadingPlan.DeletionReason.ADMIN_MANUAL
+        )
         if (supabase.isConfigured) {
             supabase.deleteUser(userId).onFailure {
                 return Result.failure(IllegalStateException("تعذر حذف المشارك من Supabase: ${it.message}"))
@@ -1591,7 +1691,24 @@ class ChallengeRepository(
         }
         submissionDao.deleteByUserId(userId)
         userDao.deleteById(userId)
-        return Result.success("تم حذف المشارك «${existing.fullName}» وجميع مشاركاته")
+
+        // Archive deleted participant details into shared app_config metadata
+        val baseConfig = if (supabase.isConfigured) {
+            supabase.fetchAppConfig().getOrNull() ?: configDao.getConfig() ?: AppConfigEntity()
+        } else {
+            configDao.getConfig() ?: AppConfigEntity()
+        }
+        val mergedDeleted = OfficialReadingPlan.mergeDeletedUserRecords(
+            existing = OfficialReadingPlan.getDeletedUsers(baseConfig),
+            additions = listOf(archiveRecord)
+        )
+        val updatedConfig = OfficialReadingPlan.withDeletedUsers(baseConfig, mergedDeleted)
+        if (supabase.isConfigured) {
+            supabase.upsertAppConfig(updatedConfig)
+        }
+        configDao.upsert(updatedConfig)
+
+        return Result.success("تم حذف المشارك «${existing.fullName}» وتوثيقه في سجل المحذوفين")
     }
 
     suspend fun saveTask(task: ChallengeTask): Result<String> {
@@ -1608,12 +1725,22 @@ class ChallengeRepository(
         if (config.weeklyQuizUrl.isNotBlank() && !UrlValidator.isSafeHttpUrl(config.weeklyQuizUrl)) {
             return Result.failure(IllegalArgumentException("رابط المسابقة يجب أن يبدأ بـ https:// أو http://"))
         }
+        val existingLocal = configDao.getConfig()
+        val mergedDeleted = OfficialReadingPlan.mergeDeletedUserRecords(
+            existing = existingLocal?.let { OfficialReadingPlan.getDeletedUsers(it) }.orEmpty(),
+            additions = OfficialReadingPlan.getDeletedUsers(config)
+        )
+        val preservedConfig = if (mergedDeleted.isNotEmpty()) {
+            OfficialReadingPlan.withDeletedUsers(config, mergedDeleted)
+        } else {
+            config
+        }
         if (supabase.isConfigured) {
-            supabase.upsertAppConfig(config).onFailure {
+            supabase.upsertAppConfig(preservedConfig).onFailure {
                 return Result.failure(IllegalStateException("تعذر حفظ الإعدادات على Supabase"))
             }
         }
-        configDao.upsert(config)
+        configDao.upsert(preservedConfig)
         return Result.success("تم تحديث المسابقة الأسبوعية وآية اليوم بنجاح")
     }
 

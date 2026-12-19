@@ -59,6 +59,7 @@ data class AppUiState(
     val activeUserReferralSummary: UserReferralSummary? = null,
     val activeUserInactivityStatus: UserInactivityStatus? = null,
     val appConfig: AppConfigEntity = AppConfigEntity(),
+    val deletedUsers: List<OfficialReadingPlan.DeletedUserRecord> = emptyList(),
     val activeAdminReminder: OfficialReadingPlan.AdminReminderBroadcast? = null,
     val reminderSettings: ReminderSettings = ReminderSettings(),
     val selectedTab: YouthTab = YouthTab.DAILY,
@@ -177,6 +178,7 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
             activeUserReferralSummary = activeReferralSummary,
             activeUserInactivityStatus = activeInactivityStatus,
             appConfig = data.config,
+            deletedUsers = OfficialReadingPlan.getDeletedUsers(data.config),
             activeAdminReminder = activeAdminReminder,
             reminderSettings = reminders,
             selectedTab = controls.selectedTab,
@@ -771,6 +773,20 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
         )
         result.onSuccess { emitMessage(it) }
             .onFailure { emitMessage("تعذر تصدير ملف التقرير: ${it.message}") }
+    }
+
+    fun exportDeletedUsersExcel(records: List<OfficialReadingPlan.DeletedUserRecord>? = null) {
+        val target = records ?: uiState.value.deletedUsers
+        if (target.isEmpty()) {
+            emitMessage("لا يوجد مشتركين محذوفين لتصديرهم حالياً")
+            return
+        }
+        val result = ExcelExporter.exportAndShareDeletedUsersExcel(
+            context = appContext,
+            records = target
+        )
+        result.onSuccess { emitMessage(it) }
+            .onFailure { emitMessage("تعذر تصدير سجل المحذوفين: ${it.message}") }
     }
 
     fun updateReminders(settings: ReminderSettings) {
