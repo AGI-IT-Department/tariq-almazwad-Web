@@ -2,14 +2,14 @@ import type { FastDate, TaskSubmission, YouthUser } from '../types';
 import { compareFastDate, daysBetween, FastCalendar, todayFastDate, toIsoString } from './fastCalendar';
 import { isSystemOrBonusSubmission } from './referral';
 
-export const INACTIVITY_WARNING_DAY_1 = 14;
-export const INACTIVITY_WARNING_DAY_2 = 15;
-export const INACTIVITY_DELETE_AFTER_DAYS = 15;
+export const INACTIVITY_WARNING_DAY_1 = 9;
+export const INACTIVITY_WARNING_DAY_2 = 10;
+export const INACTIVITY_DELETE_AFTER_DAYS = 10;
 
 export type InactivityStage =
   | 'active'
-  | 'warning_day_14'
-  | 'warning_day_15'
+  | 'warning_day_9'
+  | 'warning_day_10'
   | 'expired_remove';
 
 export interface UserInactivityStatus {
@@ -101,9 +101,9 @@ export function evaluateUserInactivity(
     if (inactiveDays > INACTIVITY_DELETE_AFTER_DAYS) {
       stage = 'expired_remove';
     } else if (inactiveDays === INACTIVITY_WARNING_DAY_2) {
-      stage = 'warning_day_15';
+      stage = 'warning_day_10';
     } else if (inactiveDays === INACTIVITY_WARNING_DAY_1) {
-      stage = 'warning_day_14';
+      stage = 'warning_day_9';
     }
   }
 
@@ -149,42 +149,42 @@ export function findAtRiskInactiveUsers(
   if (!isInactivityPolicyActive(today)) return [];
   return users
     .map((u) => evaluateUserInactivity(u, submissions, today))
-    .filter((s) => s.stage === 'warning_day_14' || s.stage === 'warning_day_15')
+    .filter((s) => s.stage === 'warning_day_9' || s.stage === 'warning_day_10')
     .sort((a, b) => b.inactiveDays - a.inactiveDays);
 }
 
 export function buildInactivityWarningContent(
-  stage: 'warning_day_14' | 'warning_day_15',
+  stage: 'warning_day_9' | 'warning_day_10',
   userFullName: string
 ): { title: string; body: string } {
   const firstName = userFullName.trim().split(/\s+/)[0] || 'بطل';
-  if (stage === 'warning_day_15') {
+  if (stage === 'warning_day_10') {
     return {
-      title: '🚨 إنذار أخير — اليوم الـ 15 بدون تفاعل!',
-      body: `يا ${firstName}، اليوم هو اليوم الـ 15 والأخير بدون إكمال أي مهمة في تحدي طريق المزود! لازم تبدأ وتسجّل أي مهمة قبل نهاية اليوم، وإلا هيتم حذف حسابك تلقائياً من قاعدة بيانات البرنامج آخر اليوم وهتحتاج تسجّل من جديد.`,
+      title: '🚨 إنذار أخير — اليوم الـ 10 بدون تفاعل!',
+      body: `يا ${firstName}، اليوم هو اليوم الـ 10 والأخير بدون إكمال أي مهمة في تحدي طريق المزود! لازم تبدأ وتسجّل أي مهمة قبل نهاية اليوم، وإلا هيتم حذف حسابك تلقائياً من قاعدة بيانات البرنامج آخر اليوم وهتحتاج تسجّل من جديد.`,
     };
   }
   return {
-    title: '⏰ تنبيه هام — مرّ 14 يوماً بدون تفاعل!',
-    body: `يا ${firstName}، مرّ 14 يوماً بدون تفاعل أو إكمال أي مهمة في تحدي طريق المزود. لازم تبدأ وتسجّل مهمة النهاردة أو بكرة، وإلا هيتم حذف حسابك تلقائياً من قاعدة بيانات البرنامج بنهاية اليوم الـ 15 وهتحتاج تسجّل من جديد.`,
+    title: '⏰ تنبيه هام — مرّ 9 أيام بدون تفاعل!',
+    body: `يا ${firstName}، مرّ 9 أيام متواصلة بدون تفاعل أو إكمال أي مهمة في تحدي طريق المزود. لازم تبدأ وتسجّل مهمة النهاردة أو بكرة، وإلا هيتم حذف حسابك تلقائياً من قاعدة بيانات البرنامج بنهاية اليوم الـ 10 وهتحتاج تسجّل من جديد.`,
   };
 }
 
 export function buildInactivityWhatsAppMessage(status: UserInactivityStatus): string {
   const name = status.user.fullName.trim();
-  if (status.stage === 'warning_day_15') {
+  if (status.stage === 'warning_day_10') {
     return (
       `سلام ونعمة يا ${name} ⛪✨\n\n` +
-      `🚨 *إنذار أخير (اليوم الـ 15 بدون تفاعل)* في *تحدي طريق المزود*:\n` +
-      `مرّ 15 يوماً متواصلة بدون إكمال أي مهمة على التطبيق. لازم تبدأ وتسجّل أي مهمة النهاردة قبل نهاية اليوم، وإلا هيتم حذف حسابك تلقائياً من قاعدة بيانات البرنامج آخر اليوم وهتحتاج تسجّل من جديد.\n\n` +
+      `🚨 *إنذار أخير (اليوم الـ 10 بدون تفاعل)* في *تحدي طريق المزود*:\n` +
+      `مرّ 10 أيام متواصلة بدون إكمال أي مهمة على التطبيق. لازم تبدأ وتسجّل أي مهمة النهاردة قبل نهاية اليوم، وإلا هيتم حذف حسابك تلقائياً من قاعدة بيانات البرنامج آخر اليوم وهتحتاج تسجّل من جديد.\n\n` +
       `مستنيينك تبدأ معانا النهاردة 🙌🏻🔥\n` +
       `https://tariq-almazwad-web.vercel.app`
     );
   }
   return (
     `سلام ونعمة يا ${name} ⛪✨\n\n` +
-    `⏰ *تنبيه هام (اليوم الـ 14 بدون تفاعل)* في *تحدي طريق المزود*:\n` +
-    `مرّ 14 يوماً متواصلة بدون إكمال أي مهمة على التطبيق. لازم تبدأ وتسجّل أول مهمة النهاردة أو بكرة، وإلا هيتم حذف حسابك تلقائياً من قاعدة بيانات البرنامج بنهاية اليوم الـ 15 وهتحتاج تسجّل من جديد.\n\n` +
+    `⏰ *تنبيه هام (اليوم الـ 9 بدون تفاعل)* في *تحدي طريق المزود*:\n` +
+    `مرّ 9 أيام متواصلة بدون إكمال أي مهمة على التطبيق. لازم تبدأ وتسجّل أول مهمة النهاردة أو بكرة، وإلا هيتم حذف حسابك تلقائياً من قاعدة بيانات البرنامج بنهاية اليوم الـ 10 وهتحتاج تسجّل من جديد.\n\n` +
     `يلا ابدأ معانا النهاردة وربنا يبارك جهادك 🙌🏻✨\n` +
     `https://tariq-almazwad-web.vercel.app`
   );

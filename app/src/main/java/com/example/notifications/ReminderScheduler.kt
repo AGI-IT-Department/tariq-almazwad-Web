@@ -52,8 +52,8 @@ object ReminderScheduler {
     const val ID_DAILY_ENCOURAGEMENT = 1005
     const val ID_DAILY_TASKS_ACHIEVEMENTS = 1006
     const val ID_BIBLE_CHAPTER_DAILY = 1007
-    const val ID_INACTIVITY_DAY_14 = 1088
-    const val ID_INACTIVITY_DAY_15 = 1089
+    const val ID_INACTIVITY_DAY_9 = 1088
+    const val ID_INACTIVITY_DAY_10 = 1089
     const val ID_INSTANT_BIBLE_TEST = 1098
     const val ID_INSTANT_TEST = 1099
     const val ID_POINTS_APPROVED_BASE = 2000
@@ -375,7 +375,7 @@ object ReminderScheduler {
     }
 
     /**
-     * Schedules one-shot background warnings at 10:00 AM on Day 14 and Day 15
+     * Schedules one-shot background warnings at 10:00 AM on Day 9 and Day 10
      * after the participant's latest real activity date so they are alerted even
      * if they do not open the app. Automatically pushes forward or cancels whenever
      * they complete a task.
@@ -386,8 +386,8 @@ object ReminderScheduler {
         lastActivityDate: FastDate?
     ) {
         if (user == null || lastActivityDate == null || !InactivityEngine.isPolicyActive()) {
-            cancelReminder(context, ID_INACTIVITY_DAY_14)
-            cancelReminder(context, ID_INACTIVITY_DAY_15)
+            cancelReminder(context, ID_INACTIVITY_DAY_9)
+            cancelReminder(context, ID_INACTIVITY_DAY_10)
             return
         }
         ensureNotificationChannel(context)
@@ -428,14 +428,14 @@ object ReminderScheduler {
         }
 
         armOneShot(
-            requestCode = ID_INACTIVITY_DAY_14,
+            requestCode = ID_INACTIVITY_DAY_9,
             targetDate = lastActivityDate.plusDays(InactivityEngine.INACTIVITY_WARNING_DAY_1),
-            stage = InactivityStage.WARNING_DAY_14
+            stage = InactivityStage.WARNING_DAY_9
         )
         armOneShot(
-            requestCode = ID_INACTIVITY_DAY_15,
+            requestCode = ID_INACTIVITY_DAY_10,
             targetDate = lastActivityDate.plusDays(InactivityEngine.INACTIVITY_WARNING_DAY_2),
-            stage = InactivityStage.WARNING_DAY_15
+            stage = InactivityStage.WARNING_DAY_10
         )
     }
 

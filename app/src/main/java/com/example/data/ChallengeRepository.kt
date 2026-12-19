@@ -224,7 +224,7 @@ class ChallengeRepository(
         if (activeUid != null && activeUid in deletedIds) {
             preferences.setActiveUserId(null)
             _inactivityRemovalEvents.tryEmit(
-                "تم حذف حسابك تلقائياً لمرور أكثر من 15 يوماً متواصلة بدون تفاعل أو إكمال أي مهمة — يمكنك التسجيل من جديد والبدء الآن!"
+                "تم حذف حسابك تلقائياً لمرور أكثر من 10 أيام متواصلة بدون تفاعل أو إكمال أي مهمة — يمكنك التسجيل من جديد والبدء الآن!"
             )
         }
         return remainingUsers to remainingSubs
@@ -238,7 +238,7 @@ class ChallengeRepository(
         val activeUid = preferences.activeUserIdFlow.first() ?: return
         val user = users.firstOrNull { it.id == activeUid } ?: return
         val status = InactivityEngine.evaluateUserInactivity(user, submissions, today)
-        if (status.stage != InactivityStage.WARNING_DAY_14 && status.stage != InactivityStage.WARNING_DAY_15) {
+        if (status.stage != InactivityStage.WARNING_DAY_9 && status.stage != InactivityStage.WARNING_DAY_10) {
             return
         }
         val warningKey = "${today.toIsoString()}_${status.stage.name}"

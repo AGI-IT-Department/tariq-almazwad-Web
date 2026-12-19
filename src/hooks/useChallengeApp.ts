@@ -309,7 +309,7 @@ export function useChallengeApp() {
         setTasks(mergedTasks);
         localStore.saveTasks(mergedTasks);
       }
-      // Automatic end-of-Day-15 inactivity cleanup (strictly guarded: active fast window + non-empty users & submissions)
+      // Automatic end-of-Day-10 inactivity cleanup (strictly guarded: active fast window + non-empty users & submissions)
       let effectiveUsers = remoteUsers;
       let effectiveSubs = remoteSubs;
       const expiredStatuses = findExpiredInactiveUsers(remoteUsers, remoteSubs).filter(
@@ -336,11 +336,11 @@ export function useChallengeApp() {
             setActiveUserId(null);
             localStore.setActiveUserId(null);
             showToast(
-              'تم حذف حسابك تلقائياً لمرور أكثر من 15 يوماً متواصلة بدون تفاعل أو إكمال أي مهمة — يمكنك التسجيل من جديد والبدء الآن!'
+              'تم حذف حسابك تلقائياً لمرور أكثر من 10 أيام متواصلة بدون تفاعل أو إكمال أي مهمة — يمكنك التسجيل من جديد والبدء الآن!'
             );
           } else if (isAdminUnlockedRef.current) {
             showToast(
-              `تم حذف ${deletedIds.size} حساب غير نشط تلقائياً لمرور أكثر من 15 يوماً بدون تفاعل`
+              `تم حذف ${deletedIds.size} حساب غير نشط تلقائياً لمرور أكثر من 10 أيام بدون تفاعل`
             );
           }
         }
@@ -641,11 +641,11 @@ export function useChallengeApp() {
     return evaluateUserInactivity(activeUser, submissions);
   }, [activeUser, submissions]);
 
-  // Automatically notify the participant once on Day 14 and once on Day 15 of consecutive inactivity
+  // Automatically notify the participant once on Day 9 and once on Day 10 of consecutive inactivity
   useEffect(() => {
     if (!activeUser || !activeUserInactivityStatus) return;
     const { stage } = activeUserInactivityStatus;
-    if (stage !== 'warning_day_14' && stage !== 'warning_day_15') return;
+    if (stage !== 'warning_day_9' && stage !== 'warning_day_10') return;
     const todayIso = toIsoString(todayFastDate());
     const key = `inactivity_${stage}_${activeUser.id}`;
     if (localStore.hasFiredReminderToday(todayIso, key)) return;

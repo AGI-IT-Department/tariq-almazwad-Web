@@ -75,6 +75,7 @@ import {
 
 const REFERRAL_BONUS_FILTER_ID = '__REFERRAL_BONUS_150__';
 const REFERRAL_BONUS_FILTER_LABEL = `🎁 بونص دعوة +${REFERRAL_BONUS_POINTS}`;
+const REFERRAL_BONUS_CHIP_SHORT_LABEL = '🎁 دعوة';
 
 interface AdminDashboardScreenProps {
   isUnlocked: boolean;
@@ -928,14 +929,14 @@ const PendingQueueTab: React.FC<{
         )}
       </div>
 
-      {/* Quick-Pick Task Filter Chips (Matching Champions Board) */}
+      {/* Quick-Pick Task Filter Chips (Compact Wrapped Rows — No Horizontal Scroll) */}
       {filterTasks.length > 0 && (
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={() => setSelectedTaskId(null)}
             data-testid="pending_task_filter_chip_all"
-            className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+            className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[10.5px] font-bold leading-snug transition ${
               selectedTaskId === null
                 ? 'border-midnight bg-midnight text-white'
                 : 'border-parchment-outline bg-white text-ink-muted hover:bg-parchment/70'
@@ -952,7 +953,7 @@ const PendingQueueTab: React.FC<{
                 type="button"
                 data-testid={`pending_task_filter_chip_${task.id}`}
                 onClick={() => setSelectedTaskId(active ? null : task.id)}
-                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+                className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[10.5px] font-bold leading-snug transition ${
                   active
                     ? 'border-midnight bg-midnight text-gold-bright shadow-2xs'
                     : taskPendingCount > 0
@@ -1510,21 +1511,21 @@ function matchesRegistrationDate(epochMillis: number, parsed: ParsedDateSearchQu
 }
 
 function shortAdminTaskChipLabel(title: string): string {
-  if (title.includes('قراءة الإنجيل')) return 'الإنجيل اليومي';
-  if (title.includes('الأجبية')) return 'صلاة الأجبية';
+  if (title.includes('قراءة الإنجيل')) return 'الإنجيل';
+  if (title.includes('الأجبية')) return 'الأجبية';
   if (title.includes('صلاة يسوع')) return 'صلاة يسوع';
   if (title.includes('الصوم الانقطاعي') && (title.includes('ميطان') || title.includes('مطان'))) {
-    return 'الصوم والميطانيات';
+    return 'الصوم';
   }
-  if (title.includes('الصوم الانقطاعي')) return 'الصوم الانقطاعي';
+  if (title.includes('الصوم الانقطاعي')) return 'الصوم';
   if (title.includes('ميطان') || title.includes('مطان')) return 'المطانيات';
-  if (title.includes('القداس')) return 'القداس والتناول';
-  if (title.includes('كيهك')) return 'تسبحة كيهك';
+  if (title.includes('القداس')) return 'القداس';
+  if (title.includes('كيهك')) return 'كيهك';
   if (title.includes('الاجتماع')) return 'الاجتماع';
-  if (title.includes('تجسد الكلمة') && title.includes('قراءة')) return 'كتاب تجسد الكلمة';
-  if (title.includes('المسابقة')) return 'المسابقة الأسبوعية';
-  if (title.includes('الاعتراف')) return 'سر الاعتراف';
-  return title.length > 20 ? `${title.slice(0, 19)}…` : title;
+  if (title.includes('تجسد الكلمة') && title.includes('قراءة')) return 'الكتاب';
+  if (title.includes('المسابقة')) return 'المسابقة';
+  if (title.includes('الاعتراف')) return 'الاعتراف';
+  return title.length > 14 ? `${title.slice(0, 13)}…` : title;
 }
 
 function extractBonusDelta(sub: TaskSubmission): number {
@@ -1768,6 +1769,8 @@ const LeaderboardUsersTab: React.FC<{
 
   const hasActiveFilter = Boolean(normalizedQuery || selectedTaskId);
 
+  const [showInactivityPanel, setShowInactivityPanel] = useState(false);
+
   const atRiskInactiveUsers = useMemo(
     () => findAtRiskInactiveUsers(allUsers, allSubmissions),
     [allUsers, allSubmissions]
@@ -1790,83 +1793,135 @@ const LeaderboardUsersTab: React.FC<{
         <p className="text-xs leading-relaxed text-white/90">
           {FastCalendar.isTrialMode()
             ? 'الوضع التجريبي مفعل حالياً 🧪 • اضغط على أي اسم لفتح التفاصيل والإجراءات.'
-            : 'الترتيب الرسمي الحصري (30/11/2026 — 5/1/2027) • يُحذف تلقائياً من يتجاوز 15 يوماً بدون تفاعل بعد تنبيه يوم 14 و 15.'}
+            : 'الترتيب الرسمي الحصري (30/11/2026 — 5/1/2027) • يُحذف تلقائياً من يتجاوز 10 أيام بدون تفاعل بعد تنبيه يوم 9 و 10.'}
         </p>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-4 gap-1.5">
           <button
             type="button"
             onClick={onAddUserClick}
-            className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-gold-warm px-2.5 text-xs font-bold text-midnight-dark transition hover:bg-gold-bright active:scale-[0.99]"
+            data-testid="admin_add_new_user_button"
+            className="col-span-1 flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl bg-gold-warm px-1 text-[10px] font-extrabold text-midnight-dark transition hover:bg-gold-bright active:scale-[0.99]"
           >
-            <UserPlus className="h-4 w-4 shrink-0" />
-            <span>إضافة مشارك +</span>
+            <UserPlus className="h-3.5 w-3.5 shrink-0" />
+            <span className="max-w-full truncate leading-tight">إضافة مشترك</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowInactivityPanel((v) => !v)}
+            data-testid="admin_inactivity_toggle_button"
+            aria-expanded={showInactivityPanel}
+            className={`col-span-1 flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl border px-1 text-[10px] font-extrabold transition active:scale-[0.99] ${
+              showInactivityPanel
+                ? 'border-rose-300 bg-rose-600 text-white shadow-xs'
+                : atRiskInactiveUsers.length > 0
+                  ? 'border-rose-300/80 bg-rose-500/25 text-rose-100 hover:bg-rose-500/35'
+                  : 'border-white/25 bg-white/10 text-white/90 hover:bg-white/15'
+            }`}
+          >
+            <div className="flex items-center gap-1">
+              <Clock className="h-3.5 w-3.5 shrink-0" />
+              <span
+                className={`rounded-full px-1.5 py-0 text-[9px] font-extrabold ${
+                  atRiskInactiveUsers.length > 0
+                    ? 'bg-rose-500 text-white'
+                    : 'bg-white/20 text-white'
+                }`}
+              >
+                {atRiskInactiveUsers.length}
+              </span>
+            </div>
+            <span className="max-w-full truncate leading-tight">غير متفاعلين</span>
           </button>
           <button
             type="button"
             onClick={onOpenReminderClick}
             data-testid="admin_open_reminder_button"
-            className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-gold-bright/55 bg-white/12 px-2.5 text-xs font-bold text-gold-bright transition hover:bg-white/20 active:scale-[0.99]"
+            className="col-span-2 flex h-12 items-center justify-center gap-1.5 rounded-xl border border-gold-bright/55 bg-white/12 px-2.5 text-xs font-bold text-gold-bright transition hover:bg-white/20 active:scale-[0.99]"
           >
             <BellRing className="h-4 w-4 shrink-0" />
-            <span>تذكير المتأخرين 🔔</span>
+            <span className="truncate">تذكير المتأخرين 🔔</span>
           </button>
         </div>
       </div>
 
-      {/* Automatic Day 14 & Day 15 Inactivity Alert Panel */}
-      {atRiskInactiveUsers.length > 0 && (
+      {/* Automatic Day 9 & Day 10 Inactivity Alert Panel (closed by default; opens on button tap) */}
+      {showInactivityPanel && (
         <div
           data-testid="admin_inactivity_risk_panel"
-          className="space-y-2 rounded-[16px] border border-rose-300 bg-rose-50/90 p-3 shadow-2xs"
+          className={`space-y-2 rounded-[16px] border p-3 shadow-2xs ${
+            atRiskInactiveUsers.length > 0
+              ? 'border-rose-300 bg-rose-50/90'
+              : 'border-emerald-300/80 bg-emerald-50/80'
+          }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-extrabold text-rose-900">
-              🚨 تنبيه خمول تلقائي (يوم 14 و 15) — {atRiskInactiveUsers.length} مشارك قبل الحذف التلقائي
+            <span
+              className={`text-xs font-extrabold ${
+                atRiskInactiveUsers.length > 0 ? 'text-rose-900' : 'text-emerald-900'
+              }`}
+            >
+              {atRiskInactiveUsers.length > 0
+                ? `🚨 غير المتفاعلين (يوم 9 و 10) — ${atRiskInactiveUsers.length} مشارك قبل الحذف التلقائي`
+                : '✅ قائمة غير المتفاعلين (يوم 9 و 10)'}
             </span>
+            <button
+              type="button"
+              onClick={() => setShowInactivityPanel(false)}
+              aria-label="إغلاق قائمة غير المتفاعلين"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/80 text-ink-muted transition hover:bg-white hover:text-midnight"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
-          <div className="space-y-1.5">
-            {atRiskInactiveUsers.map((st) => {
-              const isDay15 = st.stage === 'warning_day_15';
-              return (
-                <div
-                  key={st.user.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-rose-200/80 bg-white px-2.5 py-1.5"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="truncate text-xs font-bold text-ink-deep">
-                        {st.user.fullName}
-                      </span>
-                      <span
-                        className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-extrabold text-white ${
-                          isDay15 ? 'bg-rose-600' : 'bg-amber-600'
-                        }`}
-                      >
-                        {isDay15 ? 'اليوم 15 — يُحذف آخر اليوم' : 'اليوم 14 بدون تفاعل'}
-                      </span>
-                    </div>
-                    <p className="text-[10px] text-ink-muted">
-                      آخر نشاط: {st.lastActivityIso}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!st.user.phone.trim()) {
-                        onNoPhoneFeedback();
-                      } else {
-                        openWhatsAppChat(st.user.phone, buildInactivityWhatsAppMessage(st));
-                      }
-                    }}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-whatsapp px-2.5 py-1.5 text-[10.5px] font-bold text-white transition hover:opacity-95"
+          {atRiskInactiveUsers.length === 0 ? (
+            <p className="text-[11px] font-semibold text-emerald-800">
+              لا يوجد مشاركون في مرحلة الخمول (يوم 9 أو 10 بدون تفاعل) حالياً — الجميع نشط! 🎉
+            </p>
+          ) : (
+            <div className="space-y-1.5">
+              {atRiskInactiveUsers.map((st) => {
+                const isDay10 = st.stage === 'warning_day_10';
+                return (
+                  <div
+                    key={st.user.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-rose-200/80 bg-white px-2.5 py-1.5"
                   >
-                    <MessageCircle className="h-3.5 w-3.5" />
-                    <span>تذكير واتساب</span>
-                  </button>
-                </div>
-              );
-            })}
-          </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-xs font-bold text-ink-deep">
+                          {st.user.fullName}
+                        </span>
+                        <span
+                          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-extrabold text-white ${
+                            isDay10 ? 'bg-rose-600' : 'bg-amber-600'
+                          }`}
+                        >
+                          {isDay10 ? 'اليوم 10 — يُحذف آخر اليوم' : 'اليوم 9 بدون تفاعل'}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-ink-muted">
+                        آخر نشاط: {st.lastActivityIso}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!st.user.phone.trim()) {
+                          onNoPhoneFeedback();
+                        } else {
+                          openWhatsAppChat(st.user.phone, buildInactivityWhatsAppMessage(st));
+                        }
+                      }}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-whatsapp px-2.5 py-1.5 text-[10.5px] font-bold text-white transition hover:opacity-95"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      <span>تذكير واتساب</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -1893,13 +1948,13 @@ const LeaderboardUsersTab: React.FC<{
         )}
       </div>
 
-      {/* Quick-Pick Task Filter Chips */}
+      {/* Quick-Pick Task Filter Chips (Compact Wrapped Rows — No Horizontal Scroll) */}
       {(activeTasks.length > 0 || referralBonusUsersCount > 0) && (
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={() => setSelectedTaskId(null)}
-            className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+            className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[10.5px] font-bold leading-snug transition ${
               selectedTaskId === null
                 ? 'border-midnight bg-midnight text-white'
                 : 'border-parchment-outline bg-white text-ink-muted hover:bg-parchment/70'
@@ -1913,13 +1968,13 @@ const LeaderboardUsersTab: React.FC<{
             onClick={() =>
               setSelectedTaskId(isReferralBonusFilter ? null : REFERRAL_BONUS_FILTER_ID)
             }
-            className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+            className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[10.5px] font-bold leading-snug transition ${
               isReferralBonusFilter
                 ? 'border-emerald-700 bg-emerald-600 text-white shadow-2xs'
                 : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
             }`}
           >
-            {REFERRAL_BONUS_FILTER_LABEL} ({referralBonusUsersCount})
+            {REFERRAL_BONUS_CHIP_SHORT_LABEL} ({referralBonusUsersCount})
           </button>
           {activeTasks.map((task) => {
             const active = selectedTaskId === task.id;
@@ -1929,7 +1984,7 @@ const LeaderboardUsersTab: React.FC<{
                 type="button"
                 data-testid={`task_filter_chip_${task.id}`}
                 onClick={() => setSelectedTaskId(active ? null : task.id)}
-                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+                className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[10.5px] font-bold leading-snug transition ${
                   active
                     ? 'border-midnight bg-midnight text-gold-bright shadow-2xs'
                     : 'border-gold-warm/50 bg-gold-warm/10 text-midnight hover:bg-gold-warm/20'
@@ -2085,17 +2140,17 @@ const LeaderboardUsersTab: React.FC<{
                       )}
                       {(() => {
                         const inact = inactivityByUserId.get(entry.user.id);
-                        if (!inact || (inact.stage !== 'warning_day_14' && inact.stage !== 'warning_day_15')) {
+                        if (!inact || (inact.stage !== 'warning_day_9' && inact.stage !== 'warning_day_10')) {
                           return null;
                         }
-                        const is15 = inact.stage === 'warning_day_15';
+                        const isDay10 = inact.stage === 'warning_day_10';
                         return (
                           <span
                             className={`shrink-0 rounded-full px-1.5 py-0 text-[9.5px] font-extrabold text-white ${
-                              is15 ? 'bg-rose-600' : 'bg-amber-600'
+                              isDay10 ? 'bg-rose-600' : 'bg-amber-600'
                             }`}
                           >
-                            {is15 ? '🚨 يوم 15 (آخر يوم)' : '⏰ 14 يوم خمول'}
+                            {isDay10 ? '🚨 يوم 10 (آخر يوم)' : '⏰ 9 أيام خمول'}
                           </span>
                         );
                       })()}

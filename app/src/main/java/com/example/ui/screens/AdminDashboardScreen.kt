@@ -10,6 +10,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -53,6 +55,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.WorkspacePremium
@@ -1200,6 +1203,7 @@ private data class RetryApprovalTarget(
     val requestedReason: String?
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AdminPendingQueueTab(
     pending: List<TaskSubmission>,
@@ -1378,14 +1382,13 @@ private fun AdminPendingQueueTab(
             )
         }
 
-        // 1b) Quick-Pick Task Filter Chips (Matching Champions Board)
+        // 1b) Quick-Pick Task Filter Chips (Compact Wrapped FlowRow — No Horizontal Scroll)
         if (filterTasks.isNotEmpty()) {
             item(key = "pending_task_filter_chips") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     val allSelected = selectedTaskId == null
                     Surface(
@@ -1402,10 +1405,14 @@ private fun AdminPendingQueueTab(
                     ) {
                         Text(
                             text = "الكل (${pending.size})",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.5.sp,
+                                lineHeight = 14.sp
+                            ),
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
                             color = if (allSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                         )
                     }
                     filterTasks.forEach { (taskId, taskTitle) ->
@@ -1438,14 +1445,18 @@ private fun AdminPendingQueueTab(
                         ) {
                             Text(
                                 text = chipLabel,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 14.sp
+                                ),
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
                                 color = when {
                                     active -> BrightGold
                                     taskPendingCount > 0 -> accentPointsColor
                                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 },
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                             )
                         }
                     }
@@ -2323,19 +2334,19 @@ private data class LeaderboardFilteredRow(
 )
 
 private fun shortAdminTaskChipLabel(title: String): String = when {
-    title.contains("قراءة الإنجيل") -> "الإنجيل اليومي"
-    title.contains("الأجبية") -> "صلاة الأجبية"
+    title.contains("قراءة الإنجيل") -> "الإنجيل"
+    title.contains("الأجبية") -> "الأجبية"
     title.contains("صلاة يسوع") -> "صلاة يسوع"
-    title.contains("الصوم الانقطاعي") && (title.contains("ميطان") || title.contains("مطان")) -> "الصوم والميطانيات"
-    title.contains("الصوم الانقطاعي") -> "الصوم الانقطاعي"
+    title.contains("الصوم الانقطاعي") && (title.contains("ميطان") || title.contains("مطان")) -> "الصوم"
+    title.contains("الصوم الانقطاعي") -> "الصوم"
     title.contains("ميطان") || title.contains("مطان") -> "المطانيات"
-    title.contains("القداس") -> "القداس والتناول"
-    title.contains("كيهك") -> "تسبحة كيهك"
+    title.contains("القداس") -> "القداس"
+    title.contains("كيهك") -> "كيهك"
     title.contains("الاجتماع") -> "الاجتماع"
-    title.contains("تجسد الكلمة") && title.contains("قراءة") -> "كتاب تجسد الكلمة"
-    title.contains("المسابقة") -> "المسابقة الأسبوعية"
-    title.contains("الاعتراف") -> "سر الاعتراف"
-    title.length > 20 -> title.take(19) + "…"
+    title.contains("تجسد الكلمة") && title.contains("قراءة") -> "الكتاب"
+    title.contains("المسابقة") -> "المسابقة"
+    title.contains("الاعتراف") -> "الاعتراف"
+    title.length > 14 -> title.take(13) + "…"
     else -> title
 }
 
@@ -2358,6 +2369,7 @@ private fun extractBonusDelta(sub: TaskSubmission): Int {
     return sub.points
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AdminLeaderboardAndUsersTab(
     entries: List<LeaderboardEntry>,
@@ -2508,6 +2520,8 @@ private fun AdminLeaderboardAndUsersTab(
     }
     val hasActiveFilter = normalizedQuery.isNotEmpty() || selectedTaskId != null
 
+    var showInactivityPanel by remember { mutableStateOf(false) }
+
     val atRiskInactiveUsers = remember(allUsers, allSubmissions) {
         InactivityEngine.findAtRiskInactiveUsers(allUsers, allSubmissions)
     }
@@ -2522,7 +2536,7 @@ private fun AdminLeaderboardAndUsersTab(
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Exclusive Admin Leaderboard Header + Add User Button
+        // Exclusive Admin Leaderboard Header + Action Buttons (1:1:2 proportions)
         item {
             Card(
                 shape = RoundedCornerShape(18.dp),
@@ -2543,41 +2557,113 @@ private fun AdminLeaderboardAndUsersTab(
                         text = if (FastCalendar.isTrialMode()) {
                             "الوضع التجريبي مفعل حالياً 🧪 • اضغط على أي اسم لفتح التفاصيل والإجراءات."
                         } else {
-                            "الترتيب الرسمي الحصري (30/11/2026 — 5/1/2027) • يُحذف تلقائياً من يتجاوز 15 يوماً بدون تفاعل بعد تنبيه يوم 14 و 15."
+                            "الترتيب الرسمي الحصري (30/11/2026 — 5/1/2027) • يُحذف تلقائياً من يتجاوز 10 أيام بدون تفاعل بعد تنبيه يوم 9 و 10."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.88f)
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        // Button 1 (1f): Add Participant
                         Button(
                             onClick = onAddUserClick,
                             colors = ButtonDefaults.buttonColors(containerColor = WarmGold),
                             shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
+                                .height(48.dp)
                                 .testTag("admin_add_new_user_button")
                         ) {
-                            Icon(
-                                Icons.Filled.PersonAdd,
-                                contentDescription = null,
-                                tint = MidnightTealDark,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = "إضافة مشارك +",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MidnightTealDark,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.PersonAdd,
+                                    contentDescription = null,
+                                    tint = MidnightTealDark,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "إضافة مشترك",
+                                    fontSize = 9.5.sp,
+                                    color = MidnightTealDark,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
+
+                        // Button 2 (1f — same size as Add Participant): Toggle Inactive Youth List (closed by default)
+                        val hasAtRisk = atRiskInactiveUsers.isNotEmpty()
+                        OutlinedButton(
+                            onClick = { showInactivityPanel = !showInactivityPanel },
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = when {
+                                    showInactivityPanel -> RejectedRed
+                                    hasAtRisk -> RejectedRed.copy(alpha = 0.85f)
+                                    else -> Color.White.copy(alpha = 0.3f)
+                                }
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = when {
+                                    showInactivityPanel -> RejectedRed
+                                    hasAtRisk -> RejectedRed.copy(alpha = 0.28f)
+                                    else -> Color.White.copy(alpha = 0.10f)
+                                },
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("admin_inactivity_toggle_button")
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Schedule,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Surface(
+                                        color = if (hasAtRisk) RejectedRed else Color.White.copy(alpha = 0.22f),
+                                        shape = RoundedCornerShape(50)
+                                    ) {
+                                        Text(
+                                            text = "${atRiskInactiveUsers.size}",
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 0.5.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "غير متفاعلين",
+                                    fontSize = 9.5.sp,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        // Button 3 (2f — equal to combined width of Buttons 1 + 2): Remind Late Youth
                         OutlinedButton(
                             onClick = onOpenReminderClick,
                             border = BorderStroke(1.2.dp, BrightGold.copy(alpha = 0.7f)),
@@ -2588,8 +2674,8 @@ private fun AdminLeaderboardAndUsersTab(
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                             modifier = Modifier
-                                .weight(1f)
-                                .height(46.dp)
+                                .weight(2f)
+                                .height(48.dp)
                                 .testTag("admin_open_reminder_button")
                         ) {
                             Icon(
@@ -2613,13 +2699,17 @@ private fun AdminLeaderboardAndUsersTab(
             }
         }
 
-        // Automatic Day 14 & Day 15 Inactivity Alert Panel
-        if (atRiskInactiveUsers.isNotEmpty()) {
+        // Automatic Day 9 & Day 10 Inactivity Alert Panel (closed by default; opens only when button is tapped)
+        if (showInactivityPanel) {
             item(key = "admin_inactivity_risk_panel") {
+                val hasAtRisk = atRiskInactiveUsers.isNotEmpty()
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = RejectedRedBg,
-                    border = BorderStroke(1.dp, RejectedRed.copy(alpha = 0.55f)),
+                    color = if (hasAtRisk) RejectedRedBg else ApprovedEmeraldBg,
+                    border = BorderStroke(
+                        1.dp,
+                        if (hasAtRisk) RejectedRed.copy(alpha = 0.55f) else ApprovedEmerald.copy(alpha = 0.5f)
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("admin_inactivity_risk_panel")
@@ -2628,92 +2718,121 @@ private fun AdminLeaderboardAndUsersTab(
                         modifier = Modifier.padding(11.dp),
                         verticalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        Text(
-                            text = "🚨 تنبيه خمول تلقائي (يوم 14 و 15) — ${atRiskInactiveUsers.size} مشارك قبل الحذف التلقائي",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = RejectedRed
-                        )
-                        atRiskInactiveUsers.forEach { st ->
-                            val isDay15 = st.stage == InactivityStage.WARNING_DAY_15
-                            val stageColor = if (isDay15) RejectedRed else PendingAmber
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(0.8.dp, stageColor.copy(alpha = 0.4f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 9.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (hasAtRisk) {
+                                    "🚨 غير المتفاعلين (يوم 9 و 10) — ${atRiskInactiveUsers.size} مشارك قبل الحذف التلقائي"
+                                } else {
+                                    "✅ قائمة غير المتفاعلين (يوم 9 و 10)"
+                                },
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (hasAtRisk) RejectedRed else ApprovedEmerald,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = { showInactivityPanel = false }) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "إغلاق قائمة غير المتفاعلين",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        if (!hasAtRisk) {
+                            Text(
+                                text = "لا يوجد مشاركون في مرحلة الخمول (يوم 9 أو 10 بدون تفاعل) حالياً — الجميع نشط! 🎉",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ApprovedEmerald
+                            )
+                        } else {
+                            atRiskInactiveUsers.forEach { st ->
+                                val isDay10 = st.stage == InactivityStage.WARNING_DAY_10
+                                val stageColor = if (isDay10) RejectedRed else PendingAmber
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(0.8.dp, stageColor.copy(alpha = 0.4f)),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            Text(
-                                                text = st.user.fullName,
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            Surface(
-                                                color = stageColor,
-                                                shape = RoundedCornerShape(50)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                                             ) {
                                                 Text(
-                                                    text = if (isDay15) "يوم 15 • يُحذف آخر اليوم" else "يوم 14 خمول",
-                                                    fontSize = 9.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    color = Color.White,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                    text = st.user.fullName,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
                                                 )
+                                                Surface(
+                                                    color = stageColor,
+                                                    shape = RoundedCornerShape(50)
+                                                ) {
+                                                    Text(
+                                                        text = if (isDay10) "يوم 10 • يُحذف آخر اليوم" else "يوم 9 خمول",
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = Color.White,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                    )
+                                                }
                                             }
+                                            Text(
+                                                text = "آخر نشاط: ${st.lastActivityIso}",
+                                                fontSize = 9.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
                                         }
-                                        Text(
-                                            text = "آخر نشاط: ${st.lastActivityIso}",
-                                            fontSize = 9.5.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Button(
-                                        onClick = {
-                                            if (st.user.phone.isBlank()) {
-                                                onNoPhoneFeedback()
-                                            } else {
-                                                openWhatsAppChat(
-                                                    context,
-                                                    st.user.phone,
-                                                    InactivityEngine.buildWhatsAppWarningMessage(st, APP_PUBLIC_SHARE_URL)
-                                                )
-                                            }
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = WhatsAppGreen),
-                                        shape = RoundedCornerShape(9.dp),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                        modifier = Modifier.testTag("admin_inactivity_wa_${st.user.id}")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Chat,
-                                            contentDescription = "تذكير واتساب",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "تذكير واتساب",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White
-                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Button(
+                                            onClick = {
+                                                if (st.user.phone.isBlank()) {
+                                                    onNoPhoneFeedback()
+                                                } else {
+                                                    openWhatsAppChat(
+                                                        context,
+                                                        st.user.phone,
+                                                        InactivityEngine.buildWhatsAppWarningMessage(st, APP_PUBLIC_SHARE_URL)
+                                                    )
+                                                }
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = WhatsAppGreen),
+                                            shape = RoundedCornerShape(9.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier.testTag("admin_inactivity_wa_${st.user.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Chat,
+                                                contentDescription = "تذكير واتساب",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "تذكير واتساب",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -2745,12 +2864,10 @@ private fun AdminLeaderboardAndUsersTab(
 
         if (activeTasks.isNotEmpty() || referralBonusUsersCount > 0) {
             item(key = "admin_task_filter_chips") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     val allSelected = selectedTaskId == null
                     Surface(
@@ -2766,38 +2883,41 @@ private fun AdminLeaderboardAndUsersTab(
                     ) {
                         Text(
                             text = "الكل (${entries.size})",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.5.sp,
+                                lineHeight = 14.sp
+                            ),
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
                             color = if (allSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                         )
                     }
-                    Box(
-                        contentAlignment = Alignment.Center,
+                    Surface(
+                        color = if (isReferralBonusFilter) ApprovedEmerald else ApprovedEmeraldBg,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isReferralBonusFilter) ApprovedEmerald else ApprovedEmerald.copy(alpha = 0.5f)
+                        ),
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(50))
                             .clickable {
                                 selectedTaskId = if (isReferralBonusFilter) null else referralBonusFilterId
                             }
                             .testTag("task_filter_chip_referral_bonus_150")
                     ) {
-                        Surface(
-                            color = if (isReferralBonusFilter) ApprovedEmerald else ApprovedEmeraldBg,
-                            shape = RoundedCornerShape(50),
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (isReferralBonusFilter) ApprovedEmerald else ApprovedEmerald.copy(alpha = 0.5f)
-                            )
-                        ) {
-                            Text(
-                                text = "$referralBonusFilterLabel ($referralBonusUsersCount)",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isReferralBonusFilter) Color.White else ApprovedEmerald,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
+                        Text(
+                            text = "🎁 دعوة ($referralBonusUsersCount)",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.5.sp,
+                                lineHeight = 14.sp
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            color = if (isReferralBonusFilter) Color.White else ApprovedEmerald,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                        )
                     }
                     activeTasks.forEach { task ->
                         val active = selectedTaskId == task.id
@@ -2815,10 +2935,14 @@ private fun AdminLeaderboardAndUsersTab(
                         ) {
                             Text(
                                 text = shortAdminTaskChipLabel(task.title),
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 14.sp
+                                ),
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
                                 color = if (active) BrightGold else pointsTextColor,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                             )
                         }
                     }
@@ -3059,16 +3183,16 @@ private fun AdminLeaderboardAndUsersTab(
                                     }
                                     val userInact = inactivityByUserId[entry.user.id]
                                     if (userInact != null &&
-                                        (userInact.stage == InactivityStage.WARNING_DAY_14 ||
-                                            userInact.stage == InactivityStage.WARNING_DAY_15)
+                                        (userInact.stage == InactivityStage.WARNING_DAY_9 ||
+                                            userInact.stage == InactivityStage.WARNING_DAY_10)
                                     ) {
-                                        val is15 = userInact.stage == InactivityStage.WARNING_DAY_15
+                                        val isDay10 = userInact.stage == InactivityStage.WARNING_DAY_10
                                         Surface(
-                                            color = if (is15) RejectedRed else PendingAmber,
+                                            color = if (isDay10) RejectedRed else PendingAmber,
                                             shape = RoundedCornerShape(50)
                                         ) {
                                             Text(
-                                                text = if (is15) "🚨 يوم 15" else "⏰ 14 يوم",
+                                                text = if (isDay10) "🚨 يوم 10" else "⏰ 9 أيام",
                                                 fontSize = 9.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = Color.White,
