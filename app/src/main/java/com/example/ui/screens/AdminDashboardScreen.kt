@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.app.DatePickerDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Chat
@@ -2331,6 +2333,26 @@ private fun matchesRegistrationDate(epochMillis: Long, parsed: ParsedRegistratio
     return true
 }
 
+private val ISO_DAILY_PERIOD_REGEX = Regex("^(\\d{4})-(\\d{2})-(\\d{2})$")
+
+private fun matchesSubmissionDate(sub: TaskSubmission, parsed: ParsedRegistrationDateQuery?): Boolean {
+    if (parsed == null) return false
+    // 1) Match ISO daily periodKey (YYYY-MM-DD) when present
+    ISO_DAILY_PERIOD_REGEX.matchEntire(sub.periodKey.trim())?.let { m ->
+        val pYear = m.groupValues[1].toIntOrNull()
+        val pMonth = m.groupValues[2].toIntOrNull()
+        val pDay = m.groupValues[3].toIntOrNull()
+        if (pYear != null && pMonth != null && pDay != null) {
+            val dayOk = parsed.day == null || pDay == parsed.day
+            val monthOk = parsed.month == null || pMonth == parsed.month
+            val yearOk = parsed.year == null || pYear == parsed.year
+            if (dayOk && monthOk && yearOk) return true
+        }
+    }
+    // 2) Match submission timestamp calendar date (covers weekly, once, and logged date)
+    return matchesRegistrationDate(sub.submittedAt, parsed)
+}
+
 private data class LeaderboardFilteredRow(
     val entry: LeaderboardEntry,
     val matchedTaskSubs: List<TaskSubmission>,
@@ -2493,6 +2515,18 @@ private fun AdminLeaderboardAndUsersTab(
                 )
             }
 
+            // Date query filters strictly by task execution date (NOT registration date)
+            if (parsedDateQuery != null) {
+                val datePool = if (selectedTaskId != null) chipMatchedSubs else validTaskSubs
+                val dateMatchedSubs = datePool.filter { matchesSubmissionDate(it, parsedDateQuery) }
+                if (dateMatchedSubs.isEmpty()) return@mapNotNull null
+                return@mapNotNull LeaderboardFilteredRow(
+                    entry = entry,
+                    matchedTaskSubs = dateMatchedSubs,
+                    matchedByDate = true
+                )
+            }
+
             val refCode = referralCodeByUserId[entry.user.id].orEmpty()
             val nameOrPhoneOrCodeMatch =
                 normalizeArabicSearch(entry.user.fullName).contains(normalizedQuery) ||
@@ -2501,8 +2535,6 @@ private fun AdminLeaderboardAndUsersTab(
                         normalizeSearchDigits(entry.user.phone).contains(digitsQ) ||
                             (refCode.isNotEmpty() && refCode.contains(digitsQ))
                         ))
-
-            val dateMatch = matchesRegistrationDate(entry.user.createdAt, parsedDateQuery)
 
             val queryPool = if (selectedTaskId != null) chipMatchedSubs else validTaskSubs
             val queryTaskSubs = queryPool.filter { s ->
@@ -2513,12 +2545,12 @@ private fun AdminLeaderboardAndUsersTab(
                     (isRefBonus && normalizeArabicSearch(s.note).contains(normalizedQuery))
             }
 
-            if (!nameOrPhoneOrCodeMatch && !dateMatch && queryTaskSubs.isEmpty()) return@mapNotNull null
+            if (!nameOrPhoneOrCodeMatch && queryTaskSubs.isEmpty()) return@mapNotNull null
 
             LeaderboardFilteredRow(
                 entry = entry,
                 matchedTaskSubs = if (queryTaskSubs.isNotEmpty()) queryTaskSubs else chipMatchedSubs,
-                matchedByDate = dateMatch
+                matchedByDate = false
             )
         }
     }
@@ -2850,12 +2882,44 @@ private fun AdminLeaderboardAndUsersTab(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                label = { Text("بحث بالاسم أو الموبايل أو كود الشير أو المهمة أو التاريخ...") },
+                label = { Text("بحث بالاسم أو الموبايل أو كود الشير أو المهمة أو تاريخ تنفيذ مهمة...") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Filled.Close, contentDescription = "مسح البحث")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Filled.Close, contentDescription = "مسح البحث")
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                val cal = Calendar.getInstance()
+                                val initYear = parsedDateQuery?.year ?: cal.get(Calendar.YEAR)
+                                val initMonth = (parsedDateQuery?.month?.minus(1)) ?: cal.get(Calendar.MONTH)
+                                val initDay = parsedDateQuery?.day ?: cal.get(Calendar.DAY_OF_MONTH)
+                                DatePickerDialog(
+                                    context,
+                                    { _, y, m, d ->
+                                        val dd = d.toString().padStart(2, '0')
+                                        val mm = (m + 1).toString().padStart(2, '0')
+                                        query = "$dd/$mm/$y"
+                                    },
+                                    initYear,
+                                    initMonth,
+                                    initDay
+                                ).show()
+                            },
+                            modifier = Modifier.testTag("admin_search_date_picker_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CalendarMonth,
+                                contentDescription = "اختيار تاريخ تنفيذ المهام",
+                                tint = if (parsedDateQuery != null) {
+                                    if (isDark) BrightGold else MidnightTeal
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
                         }
                     }
                 },
@@ -2971,12 +3035,16 @@ private fun AdminLeaderboardAndUsersTab(
                     ) {
                         Text(
                             text = when {
+                                parsedDateQuery != null && isReferralBonusFilter ->
+                                    "حاصلون على «$referralBonusFilterLabel» بتاريخ «${query.trim()}»: ${filteredWithMatches.size} من ${entries.size} مشارك"
+                                parsedDateQuery != null && selectedTask != null ->
+                                    "نفّذوا «${shortAdminTaskChipLabel(selectedTask.title)}» بتاريخ «${query.trim()}»: ${filteredWithMatches.size} من ${entries.size} مشارك"
+                                parsedDateQuery != null ->
+                                    "نفّذوا مهام بتاريخ «${query.trim()}»: ${filteredWithMatches.size} من ${entries.size} مشارك"
                                 isReferralBonusFilter ->
                                     "حاصلون على «$referralBonusFilterLabel»: ${filteredWithMatches.size} من ${entries.size} مشارك"
                                 selectedTask != null ->
                                     "أتمّوا «${shortAdminTaskChipLabel(selectedTask.title)}»: ${filteredWithMatches.size} من ${entries.size} مشارك"
-                                parsedDateQuery != null ->
-                                    "المشتركون في «${query.trim()}»: ${filteredWithMatches.size} من ${entries.size} مشارك"
                                 else ->
                                     "نتائج البحث: ${filteredWithMatches.size} من ${entries.size} مشارك"
                             },
@@ -3073,22 +3141,29 @@ private fun AdminLeaderboardAndUsersTab(
                             } else {
                                 expandedUserId = entry.user.id
                                 val rawSubs = submissionsByUser[entry.user.id].orEmpty()
+                                val dateScopedRaw = if (parsedDateQuery != null) {
+                                    rawSubs.filter { matchesSubmissionDate(it, parsedDateQuery) }
+                                } else {
+                                    rawSubs
+                                }
                                 val scopedSubs = when {
                                     isReferralBonusFilter ->
-                                        rawSubs.filter { ReferralEngine.isReferralBonusSubmission(it) }
+                                        dateScopedRaw.filter { ReferralEngine.isReferralBonusSubmission(it) }
                                     selectedTaskId != null ->
-                                        rawSubs.filter {
+                                        dateScopedRaw.filter {
                                             it.taskId == selectedTaskId &&
                                                 !ReferralEngine.isSystemOrBonusSubmission(it)
                                         }
+                                    parsedDateQuery != null ->
+                                        dateScopedRaw.filter { !ReferralEngine.isSystemOrBonusSubmission(it) }
                                     matchedTaskSubs.isNotEmpty() -> {
                                         val ids = matchedTaskSubs.map { it.taskId }.toSet()
-                                        rawSubs.filter {
+                                        dateScopedRaw.filter {
                                             it.taskId in ids &&
                                                 !ReferralEngine.isSystemOrBonusSubmission(it)
                                         }
                                     }
-                                    else -> rawSubs
+                                    else -> dateScopedRaw
                                 }
                                 statusFilter = if (scopedSubs.any { it.status == SubmissionStatus.APPROVED.key }) {
                                     "approved"
@@ -3162,8 +3237,8 @@ private fun AdminLeaderboardAndUsersTab(
                                         text = "اشتراك: $joinedShortDate",
                                         fontSize = 10.sp,
                                         lineHeight = 13.sp,
-                                        fontWeight = if (matchedByDate) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (matchedByDate) prizeAccentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.Normal,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.testTag("user_joined_date_${entry.user.id}")
@@ -3207,7 +3282,11 @@ private fun AdminLeaderboardAndUsersTab(
                                     }
                                     if (matchedTaskSummary != null) {
                                         Text(
-                                            text = "• ✓ $matchedTaskSummary",
+                                            text = if (matchedByDate) {
+                                                "• 📅 (${matchedTaskSubs.size}) $matchedTaskSummary"
+                                            } else {
+                                                "• ✓ $matchedTaskSummary"
+                                            },
                                             fontSize = 10.sp,
                                             lineHeight = 13.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -3792,13 +3871,25 @@ private fun AdminLeaderboardAndUsersTab(
 
                                 // Participant Submissions Breakdown & Single-Row Status Controls
                                 val rawUserSubs = submissionsByUser[entry.user.id].orEmpty()
+                                val dateScopedRaw = if (parsedDateQuery != null) {
+                                    rawUserSubs.filter { matchesSubmissionDate(it, parsedDateQuery) }
+                                } else {
+                                    rawUserSubs
+                                }
                                 val activeTaskFilterIds = when {
                                     isReferralBonusFilter -> null
                                     selectedTaskId != null -> setOf(selectedTaskId!!)
-                                    matchedTaskSubs.isNotEmpty() -> matchedTaskSubs.map { it.taskId }.toSet()
+                                    parsedDateQuery == null && matchedTaskSubs.isNotEmpty() ->
+                                        matchedTaskSubs.map { it.taskId }.toSet()
                                     else -> null
                                 }
                                 val activeTaskFilterLabel = when {
+                                    parsedDateQuery != null && isReferralBonusFilter ->
+                                        "تاريخ ${query.trim()} • $referralBonusFilterLabel"
+                                    parsedDateQuery != null && selectedTask != null ->
+                                        "تاريخ ${query.trim()} • ${shortAdminTaskChipLabel(selectedTask.title)}"
+                                    parsedDateQuery != null ->
+                                        "مهام تاريخ ${query.trim()} فقط"
                                     isReferralBonusFilter -> referralBonusFilterLabel
                                     selectedTask != null -> shortAdminTaskChipLabel(selectedTask.title)
                                     activeTaskFilterIds != null && matchedTaskSummary != null -> matchedTaskSummary
@@ -3807,13 +3898,15 @@ private fun AdminLeaderboardAndUsersTab(
                                 val userSubs = sortSubsGroupedByTask(
                                     when {
                                         isReferralBonusFilter ->
-                                            rawUserSubs.filter { ReferralEngine.isReferralBonusSubmission(it) }
+                                            dateScopedRaw.filter { ReferralEngine.isReferralBonusSubmission(it) }
                                         activeTaskFilterIds != null ->
-                                            rawUserSubs.filter {
+                                            dateScopedRaw.filter {
                                                 it.taskId in activeTaskFilterIds &&
                                                     !ReferralEngine.isSystemOrBonusSubmission(it)
                                             }
-                                        else -> rawUserSubs
+                                        parsedDateQuery != null ->
+                                            dateScopedRaw.filter { !ReferralEngine.isSystemOrBonusSubmission(it) }
+                                        else -> dateScopedRaw
                                     }
                                 )
                                 val approvedSubs = userSubs.filter { it.status == SubmissionStatus.APPROVED.key }
