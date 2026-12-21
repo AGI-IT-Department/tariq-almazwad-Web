@@ -52,8 +52,8 @@ object ReminderScheduler {
     const val ID_DAILY_ENCOURAGEMENT = 1005
     const val ID_DAILY_TASKS_ACHIEVEMENTS = 1006
     const val ID_BIBLE_CHAPTER_DAILY = 1007
-    const val ID_INACTIVITY_DAY_9 = 1088
-    const val ID_INACTIVITY_DAY_10 = 1089
+    const val ID_INACTIVITY_DAY_6 = 1088
+    const val ID_INACTIVITY_DAY_7 = 1089
     const val ID_INSTANT_BIBLE_TEST = 1098
     const val ID_INSTANT_TEST = 1099
     const val ID_POINTS_APPROVED_BASE = 2000
@@ -386,8 +386,8 @@ object ReminderScheduler {
         lastActivityDate: FastDate?
     ) {
         if (user == null || lastActivityDate == null || !InactivityEngine.isPolicyActive()) {
-            cancelReminder(context, ID_INACTIVITY_DAY_9)
-            cancelReminder(context, ID_INACTIVITY_DAY_10)
+            cancelReminder(context, ID_INACTIVITY_DAY_6)
+            cancelReminder(context, ID_INACTIVITY_DAY_7)
             return
         }
         ensureNotificationChannel(context)
@@ -428,14 +428,14 @@ object ReminderScheduler {
         }
 
         armOneShot(
-            requestCode = ID_INACTIVITY_DAY_9,
+            requestCode = ID_INACTIVITY_DAY_6,
             targetDate = lastActivityDate.plusDays(InactivityEngine.INACTIVITY_WARNING_DAY_1),
-            stage = InactivityStage.WARNING_DAY_9
+            stage = InactivityStage.WARNING_DAY_6
         )
         armOneShot(
-            requestCode = ID_INACTIVITY_DAY_10,
+            requestCode = ID_INACTIVITY_DAY_7,
             targetDate = lastActivityDate.plusDays(InactivityEngine.INACTIVITY_WARNING_DAY_2),
-            stage = InactivityStage.WARNING_DAY_10
+            stage = InactivityStage.WARNING_DAY_7
         )
     }
 

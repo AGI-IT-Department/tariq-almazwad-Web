@@ -1234,7 +1234,9 @@ private fun AdminPendingQueueTab(
     var selectedAttemptIdxBySub by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
 
     val activeTasks = remember(allTasks) {
-        allTasks.filter { it.isActive }.sortedBy { it.sortOrder }
+        allTasks
+            .filter { it.isActive }
+            .sortedWith(compareBy<ChallengeTask>({ taskFrequencySortRank(it.frequency) }, { it.sortOrder }))
     }
     val taskTitleById = remember(allTasks) { allTasks.associate { it.id to it.title } }
     val pendingCountByTaskId = remember(pending) { pending.groupingBy { it.taskId }.eachCount() }
@@ -1402,7 +1404,7 @@ private fun AdminPendingQueueTab(
                         shape = RoundedCornerShape(50),
                         border = BorderStroke(
                             width = 1.dp,
-                            color = if (allSelected) MidnightTeal else MaterialTheme.colorScheme.outlineVariant
+                            color = if (allSelected) WarmGold else MaterialTheme.colorScheme.outlineVariant
                         ),
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
@@ -1417,32 +1419,20 @@ private fun AdminPendingQueueTab(
                             ),
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
-                            color = if (allSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (allSelected) BrightGold else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                         )
                     }
                     filterTasks.forEach { (taskId, taskTitle) ->
                         val active = selectedTaskId == taskId
                         val taskPendingCount = pendingCountByTaskId[taskId] ?: 0
-                        val chipLabel = if (taskPendingCount > 0) {
-                            "${shortAdminTaskChipLabel(taskTitle)} ($taskPendingCount)"
-                        } else {
-                            shortAdminTaskChipLabel(taskTitle)
-                        }
+                        val chipLabel = "${shortAdminTaskChipLabel(taskTitle)} ($taskPendingCount)"
                         Surface(
-                            color = when {
-                                active -> MidnightTeal
-                                taskPendingCount > 0 -> WarmGold.copy(alpha = if (isDark) 0.20f else 0.16f)
-                                else -> WarmGold.copy(alpha = if (isDark) 0.12f else 0.09f)
-                            },
+                            color = if (active) MidnightTeal else MaterialTheme.colorScheme.surface,
                             shape = RoundedCornerShape(50),
                             border = BorderStroke(
                                 width = 1.dp,
-                                color = when {
-                                    active -> WarmGold
-                                    taskPendingCount > 0 -> WarmGold.copy(alpha = 0.65f)
-                                    else -> WarmGold.copy(alpha = 0.42f)
-                                }
+                                color = if (active) WarmGold else MaterialTheme.colorScheme.outlineVariant
                             ),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
@@ -1457,11 +1447,7 @@ private fun AdminPendingQueueTab(
                                 ),
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
-                                color = when {
-                                    active -> BrightGold
-                                    taskPendingCount > 0 -> accentPointsColor
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                },
+                                color = if (active) BrightGold else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                             )
                         }
@@ -2353,6 +2339,13 @@ private fun matchesSubmissionDate(sub: TaskSubmission, parsed: ParsedRegistratio
     return matchesRegistrationDate(sub.submittedAt, parsed)
 }
 
+private fun taskFrequencySortRank(frequency: String): Int = when (frequency.lowercase()) {
+    "daily" -> 0
+    "weekly" -> 1
+    "once" -> 2
+    else -> 3
+}
+
 private data class LeaderboardFilteredRow(
     val entry: LeaderboardEntry,
     val matchedTaskSubs: List<TaskSubmission>,
@@ -2428,7 +2421,9 @@ private fun AdminLeaderboardAndUsersTab(
     var statusFilter by remember { mutableStateOf("approved") }
 
     val activeTasks = remember(allTasks) {
-        allTasks.filter { it.isActive }.sortedBy { it.sortOrder }
+        allTasks
+            .filter { it.isActive }
+            .sortedWith(compareBy<ChallengeTask>({ taskFrequencySortRank(it.frequency) }, { it.sortOrder }))
     }
     val taskTitleById = remember(allTasks) { allTasks.associate { it.id to it.title } }
     val taskOrderById = remember(allTasks) { allTasks.associate { it.id to it.sortOrder } }
@@ -2468,7 +2463,7 @@ private fun AdminLeaderboardAndUsersTab(
     }
 
     val referralBonusFilterId = "__REFERRAL_BONUS_150__"
-    val referralBonusFilterLabel = "🎁 بونص دعوة +150"
+    val referralBonusFilterLabel = "بونص دعوة +150"
     val normalizedQuery = remember(query) { normalizeArabicSearch(query) }
     val parsedDateQuery = remember(query) { parseRegistrationDateQuery(query) }
     val isReferralBonusFilter = selectedTaskId == referralBonusFilterId
@@ -2479,14 +2474,40 @@ private fun AdminLeaderboardAndUsersTab(
             null
         }
     }
-    val referralBonusUsersCount = remember(entries, submissionsByUser) {
-        entries.count { entry ->
-            submissionsByUser[entry.user.id].orEmpty().any {
-                it.status == SubmissionStatus.APPROVED.key &&
-                    ReferralEngine.isReferralBonusSubmission(it)
+    val chipCounts = remember(entries, submissionsByUser, parsedDateQuery) {
+        var allCount = 0
+        var refCount = 0
+        val taskCounts = HashMap<String, Int>()
+        entries.forEach { entry ->
+            val userSubs = submissionsByUser[entry.user.id].orEmpty()
+            val validTaskSubs = userSubs.filter { s ->
+                s.status != SubmissionStatus.REJECTED.key &&
+                    !ReferralEngine.isSystemOrBonusSubmission(s) &&
+                    (parsedDateQuery == null || matchesSubmissionDate(s, parsedDateQuery))
+            }
+            if (parsedDateQuery == null || validTaskSubs.isNotEmpty()) {
+                allCount += 1
+            }
+            if (userSubs.any { s ->
+                    s.status == SubmissionStatus.APPROVED.key &&
+                        ReferralEngine.isReferralBonusSubmission(s) &&
+                        (parsedDateQuery == null || matchesSubmissionDate(s, parsedDateQuery))
+                }
+            ) {
+                refCount += 1
+            }
+            val seenForUser = HashSet<String>()
+            validTaskSubs.forEach { s ->
+                if (seenForUser.add(s.taskId)) {
+                    taskCounts[s.taskId] = (taskCounts[s.taskId] ?: 0) + 1
+                }
             }
         }
+        Triple(allCount, refCount, taskCounts)
     }
+    val allChipCount = chipCounts.first
+    val referralBonusUsersCount = chipCounts.second
+    val taskMatchedUsersCountById = chipCounts.third
 
     val filteredWithMatches = remember(entries, submissionsByUser, referralCodeByUserId, selectedTaskId, isReferralBonusFilter, normalizedQuery, parsedDateQuery, query, taskTitleById) {
         val rawQ = query.trim()
@@ -2593,7 +2614,7 @@ private fun AdminLeaderboardAndUsersTab(
                         text = if (FastCalendar.isTrialMode()) {
                             "الوضع التجريبي مفعل حالياً 🧪 • اضغط على أي اسم لفتح التفاصيل والإجراءات."
                         } else {
-                            "الترتيب الرسمي الحصري (30/11/2026 — 5/1/2027) • يُحذف تلقائياً من يتجاوز 10 أيام بدون تفاعل بعد تنبيه يوم 9 و 10."
+                            "الترتيب الرسمي الحصري (30/11/2026 — 5/1/2027) • يُحذف تلقائياً من يتجاوز 7 أيام بدون تفاعل بعد تنبيه يوم 6 و 7."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.88f)
@@ -2735,7 +2756,7 @@ private fun AdminLeaderboardAndUsersTab(
             }
         }
 
-        // Automatic Day 9 & Day 10 Inactivity Alert Panel (closed by default; opens only when button is tapped)
+        // Automatic Day 6 & Day 7 Inactivity Alert Panel (closed by default; opens only when button is tapped)
         if (showInactivityPanel) {
             item(key = "admin_inactivity_risk_panel") {
                 val hasAtRisk = atRiskInactiveUsers.isNotEmpty()
@@ -2761,9 +2782,9 @@ private fun AdminLeaderboardAndUsersTab(
                         ) {
                             Text(
                                 text = if (hasAtRisk) {
-                                    "🚨 غير المتفاعلين (يوم 9 و 10) — ${atRiskInactiveUsers.size} مشارك قبل الحذف التلقائي"
+                                    "🚨 غير المتفاعلين (يوم 6 و 7) — ${atRiskInactiveUsers.size} مشارك قبل الحذف التلقائي"
                                 } else {
-                                    "✅ قائمة غير المتفاعلين (يوم 9 و 10)"
+                                    "✅ قائمة غير المتفاعلين (يوم 6 و 7)"
                                 },
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
@@ -2782,15 +2803,15 @@ private fun AdminLeaderboardAndUsersTab(
 
                         if (!hasAtRisk) {
                             Text(
-                                text = "لا يوجد مشاركون في مرحلة الخمول (يوم 9 أو 10 بدون تفاعل) حالياً — الجميع نشط! 🎉",
+                                text = "لا يوجد مشاركون في مرحلة الخمول (يوم 6 أو 7 بدون تفاعل) حالياً — الجميع نشط! 🎉",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = ApprovedEmerald
                             )
                         } else {
                             atRiskInactiveUsers.forEach { st ->
-                                val isDay10 = st.stage == InactivityStage.WARNING_DAY_10
-                                val stageColor = if (isDay10) RejectedRed else PendingAmber
+                                val isDay7 = st.stage == InactivityStage.WARNING_DAY_7
+                                val stageColor = if (isDay7) RejectedRed else PendingAmber
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.surface,
@@ -2823,7 +2844,7 @@ private fun AdminLeaderboardAndUsersTab(
                                                     shape = RoundedCornerShape(50)
                                                 ) {
                                                     Text(
-                                                        text = if (isDay10) "يوم 10 • يُحذف آخر اليوم" else "يوم 9 خمول",
+                                                        text = if (isDay7) "يوم 7 • يُحذف آخر اليوم" else "يوم 6 خمول",
                                                         fontSize = 9.sp,
                                                         fontWeight = FontWeight.ExtraBold,
                                                         color = Color.White,
@@ -2943,30 +2964,30 @@ private fun AdminLeaderboardAndUsersTab(
                         shape = RoundedCornerShape(50),
                         border = BorderStroke(
                             width = 1.dp,
-                            color = if (allSelected) MidnightTeal else MaterialTheme.colorScheme.outlineVariant
+                            color = if (allSelected) WarmGold else MaterialTheme.colorScheme.outlineVariant
                         ),
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .clickable { selectedTaskId = null }
                     ) {
                         Text(
-                            text = "الكل (${entries.size})",
+                            text = "الكل ($allChipCount)",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 10.5.sp,
                                 lineHeight = 14.sp
                             ),
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
-                            color = if (allSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (allSelected) BrightGold else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                         )
                     }
                     Surface(
-                        color = if (isReferralBonusFilter) ApprovedEmerald else ApprovedEmeraldBg,
+                        color = if (isReferralBonusFilter) MidnightTeal else MaterialTheme.colorScheme.surface,
                         shape = RoundedCornerShape(50),
                         border = BorderStroke(
                             width = 1.dp,
-                            color = if (isReferralBonusFilter) ApprovedEmerald else ApprovedEmerald.copy(alpha = 0.5f)
+                            color = if (isReferralBonusFilter) WarmGold else MaterialTheme.colorScheme.outlineVariant
                         ),
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
@@ -2976,25 +2997,26 @@ private fun AdminLeaderboardAndUsersTab(
                             .testTag("task_filter_chip_referral_bonus_150")
                     ) {
                         Text(
-                            text = "🎁 دعوة ($referralBonusUsersCount)",
+                            text = "دعوة ($referralBonusUsersCount)",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 10.5.sp,
                                 lineHeight = 14.sp
                             ),
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
-                            color = if (isReferralBonusFilter) Color.White else ApprovedEmerald,
+                            color = if (isReferralBonusFilter) BrightGold else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                         )
                     }
                     activeTasks.forEach { task ->
                         val active = selectedTaskId == task.id
+                        val taskCount = taskMatchedUsersCountById[task.id] ?: 0
                         Surface(
-                            color = if (active) MidnightTeal else WarmGold.copy(alpha = if (isDark) 0.16f else 0.12f),
+                            color = if (active) MidnightTeal else MaterialTheme.colorScheme.surface,
                             shape = RoundedCornerShape(50),
                             border = BorderStroke(
                                 width = 1.dp,
-                                color = if (active) WarmGold else WarmGold.copy(alpha = 0.55f)
+                                color = if (active) WarmGold else MaterialTheme.colorScheme.outlineVariant
                             ),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
@@ -3002,14 +3024,14 @@ private fun AdminLeaderboardAndUsersTab(
                                 .testTag("task_filter_chip_${task.id}")
                         ) {
                             Text(
-                                text = shortAdminTaskChipLabel(task.title),
+                                text = "${shortAdminTaskChipLabel(task.title)} ($taskCount)",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 10.5.sp,
                                     lineHeight = 14.sp
                                 ),
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
-                                color = if (active) BrightGold else pointsTextColor,
+                                color = if (active) BrightGold else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                             )
                         }
@@ -3262,16 +3284,16 @@ private fun AdminLeaderboardAndUsersTab(
                                     }
                                     val userInact = inactivityByUserId[entry.user.id]
                                     if (userInact != null &&
-                                        (userInact.stage == InactivityStage.WARNING_DAY_9 ||
-                                            userInact.stage == InactivityStage.WARNING_DAY_10)
+                                        (userInact.stage == InactivityStage.WARNING_DAY_6 ||
+                                            userInact.stage == InactivityStage.WARNING_DAY_7)
                                     ) {
-                                        val isDay10 = userInact.stage == InactivityStage.WARNING_DAY_10
+                                        val isDay7 = userInact.stage == InactivityStage.WARNING_DAY_7
                                         Surface(
-                                            color = if (isDay10) RejectedRed else PendingAmber,
+                                            color = if (isDay7) RejectedRed else PendingAmber,
                                             shape = RoundedCornerShape(50)
                                         ) {
                                             Text(
-                                                text = if (isDay10) "🚨 يوم 10" else "⏰ 9 أيام",
+                                                text = if (isDay7) "🚨 يوم 7" else "⏰ 6 أيام",
                                                 fontSize = 9.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = Color.White,
@@ -5133,7 +5155,7 @@ private fun AdminExportAndSetupTab(
                         ) {
                             HorizontalDivider(color = RejectedRed.copy(alpha = 0.2f))
                             Text(
-                                text = "يُحفظ هنا تلقائياً كل مشترك يتم حذفه (سواءً حذف تلقائي بعد 10 أيام بدون تفاعل أو حذف يدوي من الأدمن) مع تاريخ ووقت الحذف وكامل بياناته ونقاطه وقت الحذف.",
+                                text = "يُحفظ هنا تلقائياً كل مشترك يتم حذفه (سواءً حذف تلقائي بعد 7 أيام بدون تفاعل أو حذف يدوي من الأدمن) مع تاريخ ووقت الحذف وكامل بياناته ونقاطه وقت الحذف.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -56,10 +56,10 @@ class ReminderReceiver : BroadcastReceiver() {
                 val prefs = PreferencesManager(appContext)
                 prefs.ensureOptInRemindersMigration()
 
-                // Account-protection inactivity alerts (Day 9 & Day 10) verify live activity in Room
+                // Account-protection inactivity alerts (Day 6 & Day 7) verify live activity in Room
                 if (reminderType == ReminderScheduler.TYPE_INACTIVITY_WARNING ||
-                    id == ReminderScheduler.ID_INACTIVITY_DAY_9 ||
-                    id == ReminderScheduler.ID_INACTIVITY_DAY_10
+                    id == ReminderScheduler.ID_INACTIVITY_DAY_6 ||
+                    id == ReminderScheduler.ID_INACTIVITY_DAY_7
                 ) {
                     val activeUid = prefs.activeUserIdFlow.first() ?: return@launch
                     val db = AppDatabase.getInstance(appContext)
@@ -67,8 +67,8 @@ class ReminderReceiver : BroadcastReceiver() {
                         ?: return@launch
                     val allSubs = db.taskSubmissionDao().observeAllSubmissions().first()
                     val status = InactivityEngine.evaluateUserInactivity(user, allSubs)
-                    if (status.stage == InactivityStage.WARNING_DAY_9 ||
-                        status.stage == InactivityStage.WARNING_DAY_10
+                    if (status.stage == InactivityStage.WARNING_DAY_6 ||
+                        status.stage == InactivityStage.WARNING_DAY_7
                     ) {
                         val (title, body) = InactivityEngine.buildWarningNotificationContent(
                             status.stage,

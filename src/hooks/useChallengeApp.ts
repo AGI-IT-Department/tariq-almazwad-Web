@@ -406,11 +406,11 @@ export function useChallengeApp() {
             setActiveUserId(null);
             localStore.setActiveUserId(null);
             showToast(
-              'تم حذف حسابك تلقائياً لمرور أكثر من 10 أيام متواصلة بدون تفاعل أو إكمال أي مهمة — يمكنك التسجيل من جديد والبدء الآن!'
+              'تم حذف حسابك تلقائياً لمرور أكثر من 7 أيام متواصلة بدون تفاعل أو إكمال أي مهمة — يمكنك التسجيل من جديد والبدء الآن!'
             );
           } else if (isAdminUnlockedRef.current) {
             showToast(
-              `تم حذف ${deletedIds.size} حساب غير نشط تلقائياً لمرور أكثر من 10 أيام بدون تفاعل`
+              `تم حذف ${deletedIds.size} حساب غير نشط تلقائياً لمرور أكثر من 7 أيام بدون تفاعل`
             );
           }
         }
@@ -733,7 +733,7 @@ export function useChallengeApp() {
   useEffect(() => {
     if (!activeUser || !activeUserInactivityStatus) return;
     const { stage } = activeUserInactivityStatus;
-    if (stage !== 'warning_day_9' && stage !== 'warning_day_10') return;
+    if (stage !== 'warning_day_6' && stage !== 'warning_day_7') return;
     const todayIso = toIsoString(todayFastDate());
     const key = `inactivity_${stage}_${activeUser.id}`;
     if (localStore.hasFiredReminderToday(todayIso, key)) return;

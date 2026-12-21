@@ -584,11 +584,11 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
         </div>
       </section>
 
-      {/* Automatic Day 9 / Day 10 Consecutive Inactivity Warning Banner */}
+      {/* Automatic Day 6 / Day 7 Consecutive Inactivity Warning Banner */}
       {inactivityStatus &&
-        (inactivityStatus.stage === 'warning_day_9' ||
-          inactivityStatus.stage === 'warning_day_10') && (() => {
-          const isFinalDay = inactivityStatus.stage === 'warning_day_10';
+        (inactivityStatus.stage === 'warning_day_6' ||
+          inactivityStatus.stage === 'warning_day_7') && (() => {
+          const isFinalDay = inactivityStatus.stage === 'warning_day_7';
           const { title, body } = buildInactivityWarningContent(
             inactivityStatus.stage,
             user.fullName
@@ -618,8 +618,8 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                       }`}
                     >
                       {isFinalDay
-                        ? 'اليوم 10 والأخير • الحذف نهاية اليوم'
-                        : 'اليوم 9 • متبقي يوم واحد فقط'}
+                        ? 'اليوم 7 والأخير • الحذف نهاية اليوم'
+                        : 'اليوم 6 • متبقي يوم واحد فقط'}
                     </span>
                     <span className="text-[10px] font-bold opacity-80">
                       آخر نشاط: {inactivityStatus.lastActivityIso}

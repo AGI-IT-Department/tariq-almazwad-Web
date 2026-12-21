@@ -76,8 +76,23 @@ import {
 } from '../lib/referral';
 
 const REFERRAL_BONUS_FILTER_ID = '__REFERRAL_BONUS_150__';
-const REFERRAL_BONUS_FILTER_LABEL = `🎁 بونص دعوة +${REFERRAL_BONUS_POINTS}`;
-const REFERRAL_BONUS_CHIP_SHORT_LABEL = '🎁 دعوة';
+const REFERRAL_BONUS_FILTER_LABEL = `بونص دعوة +${REFERRAL_BONUS_POINTS}`;
+const REFERRAL_BONUS_CHIP_SHORT_LABEL = 'دعوة';
+
+function taskFrequencySortRank(frequency: ChallengeTask['frequency']): number {
+  if (frequency === 'daily') return 0;
+  if (frequency === 'weekly') return 1;
+  if (frequency === 'once') return 2;
+  return 3;
+}
+
+function sortTasksInAppDisplayOrder(tasks: ChallengeTask[]): ChallengeTask[] {
+  return [...tasks].sort((a, b) => {
+    const freqDiff = taskFrequencySortRank(a.frequency) - taskFrequencySortRank(b.frequency);
+    if (freqDiff !== 0) return freqDiff;
+    return a.sortOrder - b.sortOrder;
+  });
+}
 
 interface AdminDashboardScreenProps {
   isUnlocked: boolean;
@@ -711,7 +726,7 @@ const PendingQueueTab: React.FC<{
   const [selectedAttemptIdxBySub, setSelectedAttemptIdxBySub] = useState<Record<string, number>>({});
 
   const activeTasks = useMemo(
-    () => allTasks.filter((t) => t.isActive).sort((a, b) => a.sortOrder - b.sortOrder),
+    () => sortTasksInAppDisplayOrder(allTasks.filter((t) => t.isActive)),
     [allTasks]
   );
 
@@ -942,7 +957,7 @@ const PendingQueueTab: React.FC<{
         )}
       </div>
 
-      {/* Quick-Pick Task Filter Chips (Compact Wrapped Rows — No Horizontal Scroll) */}
+      {/* Quick-Pick Task Filter Chips (Unified Color, App Order: Daily -> Weekly -> Once) */}
       {filterTasks.length > 0 && (
         <div className="flex flex-wrap items-center gap-1">
           <button
@@ -951,8 +966,8 @@ const PendingQueueTab: React.FC<{
             data-testid="pending_task_filter_chip_all"
             className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[10.5px] font-bold leading-snug transition ${
               selectedTaskId === null
-                ? 'border-midnight bg-midnight text-white'
-                : 'border-parchment-outline bg-white text-ink-muted hover:bg-parchment/70'
+                ? 'border-midnight bg-midnight text-gold-bright shadow-2xs'
+                : 'border-parchment-outline bg-white text-midnight hover:bg-parchment/70'
             }`}
           >
             الكل ({pending.length})
@@ -969,13 +984,10 @@ const PendingQueueTab: React.FC<{
                 className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[10.5px] font-bold leading-snug transition ${
                   active
                     ? 'border-midnight bg-midnight text-gold-bright shadow-2xs'
-                    : taskPendingCount > 0
-                      ? 'border-gold-warm/60 bg-gold-warm/15 text-midnight hover:bg-gold-warm/25'
-                      : 'border-gold-warm/40 bg-gold-warm/10 text-ink-muted hover:bg-gold-warm/20'
+                    : 'border-parchment-outline bg-white text-midnight hover:bg-parchment/70'
                 }`}
               >
-                {shortAdminTaskChipLabel(task.title)}
-                {taskPendingCount > 0 ? ` (${taskPendingCount})` : ''}
+                {shortAdminTaskChipLabel(task.title)} ({taskPendingCount})
               </button>
             );
           })}
@@ -1633,7 +1645,7 @@ const LeaderboardUsersTab: React.FC<{
   const [statusFilter, setStatusFilter] = useState<SubmissionFilterKey>('approved');
 
   const activeTasks = useMemo(
-    () => allTasks.filter((t) => t.isActive).sort((a, b) => a.sortOrder - b.sortOrder),
+    () => sortTasksInAppDisplayOrder(allTasks.filter((t) => t.isActive)),
     [allTasks]
   );
 
@@ -1706,16 +1718,50 @@ const LeaderboardUsersTab: React.FC<{
     [activeTasks, selectedTaskId, isReferralBonusFilter]
   );
 
-  const referralBonusUsersCount = useMemo(() => {
-    let count = 0;
+  const { allChipCount, referralBonusUsersCount, taskMatchedUsersCountById } = useMemo(() => {
+    let allCount = 0;
+    let refCount = 0;
+    const taskCounts = new Map<string, number>();
+
     for (const entry of entries) {
       const userSubs = submissionsByUser.get(entry.user.id) ?? [];
-      if (userSubs.some((s) => s.status === 'approved' && isReferralBonusSubmission(s))) {
-        count += 1;
+      const validTaskSubs = userSubs.filter(
+        (s) =>
+          s.status !== 'rejected' &&
+          !isSystemOrBonusSubmission(s) &&
+          (!parsedDateQuery || matchesSubmissionDate(s, parsedDateQuery))
+      );
+
+      if (!parsedDateQuery || validTaskSubs.length > 0) {
+        allCount += 1;
+      }
+
+      if (
+        userSubs.some(
+          (s) =>
+            s.status === 'approved' &&
+            isReferralBonusSubmission(s) &&
+            (!parsedDateQuery || matchesSubmissionDate(s, parsedDateQuery))
+        )
+      ) {
+        refCount += 1;
+      }
+
+      const seenTasksForUser = new Set<string>();
+      for (const s of validTaskSubs) {
+        if (!seenTasksForUser.has(s.taskId)) {
+          seenTasksForUser.add(s.taskId);
+          taskCounts.set(s.taskId, (taskCounts.get(s.taskId) ?? 0) + 1);
+        }
       }
     }
-    return count;
-  }, [entries, submissionsByUser]);
+
+    return {
+      allChipCount: allCount,
+      referralBonusUsersCount: refCount,
+      taskMatchedUsersCountById: taskCounts,
+    };
+  }, [entries, submissionsByUser, parsedDateQuery]);
 
   const filteredWithMatches = useMemo(() => {
     const rawQ = query.trim();
@@ -1835,7 +1881,7 @@ const LeaderboardUsersTab: React.FC<{
         <p className="text-xs leading-relaxed text-white/90">
           {FastCalendar.isTrialMode()
             ? 'الوضع التجريبي مفعل حالياً 🧪 • اضغط على أي اسم لفتح التفاصيل والإجراءات.'
-            : 'الترتيب الرسمي الحصري (30/11/2026 — 5/1/2027) • يُحذف تلقائياً من يتجاوز 10 أيام بدون تفاعل بعد تنبيه يوم 9 و 10.'}
+            : 'الترتيب الرسمي الحصري (30/11/2026 — 5/1/2027) • يُحذف تلقائياً من يتجاوز 7 أيام بدون تفاعل بعد تنبيه يوم 6 و 7.'}
         </p>
         <div className="grid grid-cols-4 gap-1.5">
           <button
@@ -1886,7 +1932,7 @@ const LeaderboardUsersTab: React.FC<{
         </div>
       </div>
 
-      {/* Automatic Day 9 & Day 10 Inactivity Alert Panel (closed by default; opens on button tap) */}
+      {/* Automatic Day 6 & Day 7 Inactivity Alert Panel (closed by default; opens on button tap) */}
       {showInactivityPanel && (
         <div
           data-testid="admin_inactivity_risk_panel"
@@ -1903,8 +1949,8 @@ const LeaderboardUsersTab: React.FC<{
               }`}
             >
               {atRiskInactiveUsers.length > 0
-                ? `🚨 غير المتفاعلين (يوم 9 و 10) — ${atRiskInactiveUsers.length} مشارك قبل الحذف التلقائي`
-                : '✅ قائمة غير المتفاعلين (يوم 9 و 10)'}
+                ? `🚨 غير المتفاعلين (يوم 6 و 7) — ${atRiskInactiveUsers.length} مشارك قبل الحذف التلقائي`
+                : '✅ قائمة غير المتفاعلين (يوم 6 و 7)'}
             </span>
             <button
               type="button"
@@ -1917,12 +1963,12 @@ const LeaderboardUsersTab: React.FC<{
           </div>
           {atRiskInactiveUsers.length === 0 ? (
             <p className="text-[11px] font-semibold text-emerald-800">
-              لا يوجد مشاركون في مرحلة الخمول (يوم 9 أو 10 بدون تفاعل) حالياً — الجميع نشط! 🎉
+              لا يوجد مشاركون في مرحلة الخمول (يوم 6 أو 7 بدون تفاعل) حالياً — الجميع نشط! 🎉
             </p>
           ) : (
             <div className="space-y-1.5">
               {atRiskInactiveUsers.map((st) => {
-                const isDay10 = st.stage === 'warning_day_10';
+                const isDay7 = st.stage === 'warning_day_7';
                 return (
                   <div
                     key={st.user.id}
@@ -1935,10 +1981,10 @@ const LeaderboardUsersTab: React.FC<{
                         </span>
                         <span
                           className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-extrabold text-white ${
-                            isDay10 ? 'bg-rose-600' : 'bg-amber-600'
+                            isDay7 ? 'bg-rose-600' : 'bg-amber-600'
                           }`}
                         >
-                          {isDay10 ? 'اليوم 10 — يُحذف آخر اليوم' : 'اليوم 9 بدون تفاعل'}
+                          {isDay7 ? 'اليوم 7 — يُحذف آخر اليوم' : 'اليوم 6 بدون تفاعل'}
                         </span>
                       </div>
                       <p className="text-[10px] text-ink-muted">
@@ -2029,7 +2075,7 @@ const LeaderboardUsersTab: React.FC<{
         </div>
       </div>
 
-      {/* Quick-Pick Task Filter Chips (Compact Wrapped Rows — No Horizontal Scroll) */}
+      {/* Quick-Pick Task Filter Chips (Unified Color, App Order: All -> Referral -> Daily -> Weekly -> Once) */}
       {(activeTasks.length > 0 || referralBonusUsersCount > 0) && (
         <div className="flex flex-wrap items-center gap-1">
           <button
@@ -2037,11 +2083,11 @@ const LeaderboardUsersTab: React.FC<{
             onClick={() => setSelectedTaskId(null)}
             className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[10.5px] font-bold leading-snug transition ${
               selectedTaskId === null
-                ? 'border-midnight bg-midnight text-white'
-                : 'border-parchment-outline bg-white text-ink-muted hover:bg-parchment/70'
+                ? 'border-midnight bg-midnight text-gold-bright shadow-2xs'
+                : 'border-parchment-outline bg-white text-midnight hover:bg-parchment/70'
             }`}
           >
-            الكل ({entries.length})
+            الكل ({allChipCount})
           </button>
           <button
             type="button"
@@ -2051,14 +2097,15 @@ const LeaderboardUsersTab: React.FC<{
             }
             className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[10.5px] font-bold leading-snug transition ${
               isReferralBonusFilter
-                ? 'border-emerald-700 bg-emerald-600 text-white shadow-2xs'
-                : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                ? 'border-midnight bg-midnight text-gold-bright shadow-2xs'
+                : 'border-parchment-outline bg-white text-midnight hover:bg-parchment/70'
             }`}
           >
             {REFERRAL_BONUS_CHIP_SHORT_LABEL} ({referralBonusUsersCount})
           </button>
           {activeTasks.map((task) => {
             const active = selectedTaskId === task.id;
+            const taskCount = taskMatchedUsersCountById.get(task.id) ?? 0;
             return (
               <button
                 key={task.id}
@@ -2068,10 +2115,10 @@ const LeaderboardUsersTab: React.FC<{
                 className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[10.5px] font-bold leading-snug transition ${
                   active
                     ? 'border-midnight bg-midnight text-gold-bright shadow-2xs'
-                    : 'border-gold-warm/50 bg-gold-warm/10 text-midnight hover:bg-gold-warm/20'
+                    : 'border-parchment-outline bg-white text-midnight hover:bg-parchment/70'
                 }`}
               >
-                {shortAdminTaskChipLabel(task.title)}
+                {shortAdminTaskChipLabel(task.title)} ({taskCount})
               </button>
             );
           })}
@@ -2226,17 +2273,17 @@ const LeaderboardUsersTab: React.FC<{
                       )}
                       {(() => {
                         const inact = inactivityByUserId.get(entry.user.id);
-                        if (!inact || (inact.stage !== 'warning_day_9' && inact.stage !== 'warning_day_10')) {
+                        if (!inact || (inact.stage !== 'warning_day_6' && inact.stage !== 'warning_day_7')) {
                           return null;
                         }
-                        const isDay10 = inact.stage === 'warning_day_10';
+                        const isDay7 = inact.stage === 'warning_day_7';
                         return (
                           <span
                             className={`shrink-0 rounded-full px-1.5 py-0 text-[9.5px] font-extrabold text-white ${
-                              isDay10 ? 'bg-rose-600' : 'bg-amber-600'
+                              isDay7 ? 'bg-rose-600' : 'bg-amber-600'
                             }`}
                           >
-                            {isDay10 ? '🚨 يوم 10 (آخر يوم)' : '⏰ 9 أيام خمول'}
+                            {isDay7 ? '🚨 يوم 7 (آخر يوم)' : '⏰ 6 أيام خمول'}
                           </span>
                         );
                       })()}
@@ -3313,7 +3360,7 @@ const ExportAndSetupTab: React.FC<{
         {deletedCardOpen && (
           <div className="space-y-3 border-t border-rose-100 px-4 pb-4 pt-3">
             <p className="text-xs leading-relaxed text-ink-muted">
-              يُحفظ هنا تلقائياً كل مشترك يتم حذفه (سواءً <strong>حذف تلقائي بعد 10 أيام بدون تفاعل</strong> أو <strong>حذف يدوي من الأدمن</strong>) مع تاريخ ووقت الحذف وكامل بياناته ونقاطه وقت الحذف.
+              يُحفظ هنا تلقائياً كل مشترك يتم حذفه (سواءً <strong>حذف تلقائي بعد 7 أيام بدون تفاعل</strong> أو <strong>حذف يدوي من الأدمن</strong>) مع تاريخ ووقت الحذف وكامل بياناته ونقاطه وقت الحذف.
             </p>
 
             {/* Export Deleted Users Excel Button */}

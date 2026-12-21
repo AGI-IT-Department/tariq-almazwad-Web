@@ -226,12 +226,12 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
 
-        // Listen for automatic Day 9 & Day 10 inactivity warnings
+        // Listen for automatic Day 6 & Day 7 inactivity warnings
         viewModelScope.launch {
             repository.inactivityWarningEvents.collect { (title, body) ->
                 ReminderScheduler.showNotificationNow(
                     context = appContext,
-                    notificationId = ReminderScheduler.ID_INACTIVITY_DAY_10,
+                    notificationId = ReminderScheduler.ID_INACTIVITY_DAY_7,
                     title = title,
                     message = body
                 )
@@ -239,7 +239,7 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
 
-        // Listen for automatic end-of-Day-10 removal notices
+        // Listen for automatic end-of-Day-7 removal notices
         viewModelScope.launch {
             repository.inactivityRemovalEvents.collect { msg ->
                 ReminderScheduler.scheduleInactivityWarnings(appContext, null, null)
