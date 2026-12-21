@@ -947,7 +947,8 @@ class ChallengeRepository(
         timedOut: Boolean = false,
         localScores: List<Int> = emptyList(),
         preferredTaskId: String = "task_weekly_exam_incarnation",
-        date: FastDate = FastDate.today()
+        date: FastDate = FastDate.today(),
+        answersTag: String? = null
     ): Result<String> {
         if (FastCalendar.isAfterEnd(date)) {
             return Result.failure(
@@ -1061,6 +1062,16 @@ class ChallengeRepository(
             else -> ""
         }
 
+        val prevAnswersTag = AutoContentBank.extractRawAutoQuizAnswersTag(existing?.note)
+        val cleanCurrentTag = answersTag?.trim()?.takeIf { it.isNotEmpty() }
+        val shouldUseNewAnswers = existing == null || safePoints >= existing!!.points || prevAnswersTag == null
+        val finalAnswersTag = if (shouldUseNewAnswers) {
+            cleanCurrentTag ?: prevAnswersTag
+        } else {
+            prevAnswersTag
+        }
+        val answersSuffix = if (finalAnswersTag != null) " • $finalAnswersTag" else ""
+
         val submission = TaskSubmission(
             id = existing?.id ?: UUID.randomUUID().toString(),
             userId = user.id,
@@ -1070,7 +1081,7 @@ class ChallengeRepository(
             points = bestPoints,
             periodKey = periodKey,
             submissionDate = date.toIsoString(),
-            note = "المحاولة $mergedAttemptCount/$maxAttempts: $correctCount/$totalItems (+$safePoints نقطة) • أعلى نتيجة: $bestPoints/$maxPoints • المحاولات: [${mergedScores.joinToString(", ")}]$retryReasonNote$timeoutLabel — بانتظار اعتماد الأدمن",
+            note = "المحاولة $mergedAttemptCount/$maxAttempts: $correctCount/$totalItems (+$safePoints نقطة) • أعلى نتيجة: $bestPoints/$maxPoints • المحاولات: [${mergedScores.joinToString(", ")}]$retryReasonNote$timeoutLabel — بانتظار اعتماد الأدمن$answersSuffix",
             status = SubmissionStatus.PENDING.key,
             adminNote = nextAdminNote,
             submittedAt = now,
@@ -1254,6 +1265,38 @@ class ChallengeRepository(
         return Result.success(successMsg)
     }
 
+    suspend fun setQuizReviewVisibility(
+        submissionId: String,
+        allowed: Boolean
+    ): Result<String> {
+        val existing = submissionDao.findById(submissionId)
+            ?: return Result.failure(IllegalStateException("المشاركة غير موجودة"))
+        if (existing.status != SubmissionStatus.APPROVED.key) {
+            return Result.failure(
+                IllegalStateException("يجب اعتماد المسابقة أولاً قبل إظهار مراجعة الإجابات للمشترك")
+            )
+        }
+        val nextAdminNote = AutoContentBank.withQuizReviewAllowedInAdminNote(
+            existing.adminNote,
+            allowed
+        )
+        val updated = existing.copy(adminNote = nextAdminNote)
+        if (supabase.isConfigured) {
+            supabase.upsertSubmission(updated).onFailure {
+                return Result.failure(
+                    IllegalStateException("تعذر تحديث صلاحية مراجعة الإجابات في Supabase")
+                )
+            }
+        }
+        submissionDao.upsert(updated)
+        val msg = if (allowed) {
+            "تم إظهار مراجعة إجابات «${existing.taskTitle}» للمشارك ${existing.userName} 👁️"
+        } else {
+            "تم إخفاء مراجعة إجابات «${existing.taskTitle}» عن المشارك ${existing.userName} 🙈"
+        }
+        return Result.success(msg)
+    }
+
     suspend fun reviewSubmission(
         submissionId: String,
         approve: Boolean,
@@ -1283,15 +1326,20 @@ class ChallengeRepository(
         } else {
             ""
         }
+        val wasReviewAllowed = AutoContentBank.isQuizReviewAllowedFromAdminNote(existing.adminNote)
+        val baseAdminNote = adminNote.trim().ifEmpty {
+            attemptNote.ifEmpty {
+                if (approve) "أحسنت! ربنا يبارك تعبك" else "يرجى مراجعة المهمة وإعادة الإرسال"
+            }
+        }
         val updated = existing.copy(
             taskTitle = updatedTitle,
             points = nextPoints,
             status = if (approve) SubmissionStatus.APPROVED.key else SubmissionStatus.REJECTED.key,
-            adminNote = adminNote.trim().ifEmpty {
-                attemptNote.ifEmpty {
-                    if (approve) "أحسنت! ربنا يبارك تعبك" else "يرجى مراجعة المهمة وإعادة الإرسال"
-                }
-            },
+            adminNote = AutoContentBank.withQuizReviewAllowedInAdminNote(
+                baseAdminNote,
+                approve && wasReviewAllowed
+            ),
             reviewedAt = System.currentTimeMillis()
         )
         if (supabase.isConfigured) {
@@ -1349,19 +1397,24 @@ class ChallengeRepository(
         } else {
             ""
         }
+        val wasReviewAllowed = AutoContentBank.isQuizReviewAllowedFromAdminNote(existing.adminNote)
+        val baseAdminNote = adminNote.trim().ifEmpty {
+            attemptNote.ifEmpty {
+                when (newStatus) {
+                    SubmissionStatus.APPROVED -> "أحسنت! ربنا يبارك تعبك"
+                    SubmissionStatus.PENDING -> "تمت إعادة المهمة لحالة قيد المراجعة بواسطة الخادم"
+                    SubmissionStatus.REJECTED -> "يرجى مراجعة المهمة وإعادة الإرسال"
+                }
+            }
+        }
         val updated = existing.copy(
             taskTitle = updatedTitle,
             points = nextPoints,
             status = newStatus.key,
-            adminNote = adminNote.trim().ifEmpty {
-                attemptNote.ifEmpty {
-                    when (newStatus) {
-                        SubmissionStatus.APPROVED -> "أحسنت! ربنا يبارك تعبك"
-                        SubmissionStatus.PENDING -> "تمت إعادة المهمة لحالة قيد المراجعة بواسطة الخادم"
-                        SubmissionStatus.REJECTED -> "يرجى مراجعة المهمة وإعادة الإرسال"
-                    }
-                }
-            },
+            adminNote = AutoContentBank.withQuizReviewAllowedInAdminNote(
+                baseAdminNote,
+                newStatus == SubmissionStatus.APPROVED && wasReviewAllowed
+            ),
             reviewedAt = if (newStatus == SubmissionStatus.PENDING) null else System.currentTimeMillis()
         )
         if (supabase.isConfigured) {

@@ -99,6 +99,98 @@ export function parseQuizRetryApprovalFromAdminNote(adminNote?: string): {
   return { approved: false, used: false, reason: null, grantedAttempt: null };
 }
 
+export const QUIZ_REVIEW_ALLOWED_TAG = '👁️ السماح بمراجعة الإجابات';
+
+export function isQuizReviewAllowedFromAdminNote(adminNote?: string | null): boolean {
+  if (!adminNote) return false;
+  return (
+    adminNote.includes(QUIZ_REVIEW_ALLOWED_TAG) ||
+    adminNote.includes('[[QUIZ_REVIEW_ON]]') ||
+    /السماح بمراجعة الإجابات/.test(adminNote)
+  );
+}
+
+export function stripQuizReviewTagFromAdminNote(adminNote?: string | null): string {
+  if (!adminNote) return '';
+  return adminNote
+    .replace(/\s*(?:•|\|)?\s*👁️?\s*السماح بمراجعة الإجابات/g, '')
+    .replace(/\s*\[\[QUIZ_REVIEW_ON\]\]/g, '')
+    .replace(/^\s*•\s*/, '')
+    .replace(/\s*•\s*$/, '')
+    .trim();
+}
+
+export function withQuizReviewAllowedInAdminNote(
+  adminNote: string | null | undefined,
+  allowed: boolean
+): string {
+  const clean = stripQuizReviewTagFromAdminNote(adminNote);
+  if (!allowed) return clean;
+  return clean ? `${clean} • ${QUIZ_REVIEW_ALLOWED_TAG}` : QUIZ_REVIEW_ALLOWED_TAG;
+}
+
+const QUIZ_ANSWERS_TAG_REGEX = /\s*(?:•\s*)?\[\[QA:([0-9-]*)\|([01-]*)\]\]/g;
+
+export function encodeAutoQuizAnswersTag(quiz: AutoWeeklyQuiz, draft: AutoQuizDraft): string {
+  const mcqPart = quiz.mcq
+    .map((q) => {
+      const picked = draft.mcqAnswers[q.id];
+      return typeof picked === 'number' && picked >= 0 && picked <= 9 ? String(picked) : '-';
+    })
+    .join('');
+  const tfPart = quiz.tf
+    .map((q) => {
+      const picked = draft.tfAnswers[q.id];
+      return typeof picked === 'boolean' ? (picked ? '1' : '0') : '-';
+    })
+    .join('');
+  return `[[QA:${mcqPart}|${tfPart}]]`;
+}
+
+export function extractRawAutoQuizAnswersTag(note?: string | null): string | null {
+  if (!note) return null;
+  const match = note.match(/\[\[QA:[0-9-]*\|[01-]*\]\]/);
+  return match ? match[0] : null;
+}
+
+export function stripAutoQuizAnswersTag(note?: string | null): string {
+  if (!note) return '';
+  return note.replace(QUIZ_ANSWERS_TAG_REGEX, '').trim();
+}
+
+export function parseAutoQuizAnswersFromNote(
+  quiz: AutoWeeklyQuiz,
+  note?: string | null
+): AutoQuizDraft | null {
+  if (!note) return null;
+  const match = note.match(/\[\[QA:([0-9-]*)\|([01-]*)\]\]/);
+  if (!match) return null;
+  const mcqStr = match[1] ?? '';
+  const tfStr = match[2] ?? '';
+  const mcqAnswers: Record<string, number> = {};
+  const tfAnswers: Record<string, boolean> = {};
+  quiz.mcq.forEach((q, idx) => {
+    const ch = mcqStr[idx];
+    if (ch && ch >= '0' && ch <= '9') {
+      const n = Number(ch);
+      if (n < q.o.length) {
+        mcqAnswers[q.id] = n;
+      }
+    }
+  });
+  quiz.tf.forEach((q, idx) => {
+    const ch = tfStr[idx];
+    if (ch === '1') tfAnswers[q.id] = true;
+    else if (ch === '0') tfAnswers[q.id] = false;
+  });
+  return {
+    mcqAnswers,
+    tfAnswers,
+    matchAnswers: {},
+    updatedAt: Date.now(),
+  };
+}
+
 export interface DailyDevotion {
   dayNumber: number;
   chapterLabel: string;
@@ -189,6 +281,7 @@ export interface UserAutoQuizState {
   retryApprovalReason: string | null;
   needsAdminApprovalForRetry: boolean;
   canAttempt: boolean;
+  reviewAllowedByAdmin: boolean;
   canReviewAnswers: boolean;
 }
 
@@ -484,7 +577,8 @@ export function getUserAutoQuizState(
       : null;
 
   const canAttempt = !isApproved && remainingAttempts > 0 && !needsAdminApprovalForRetry;
-  const canReviewAnswers = isApproved || (remainingAttempts === 0 && Boolean(submission));
+  const reviewAllowedByAdmin = isQuizReviewAllowedFromAdminNote(submission?.adminNote);
+  const canReviewAnswers = isApproved && reviewAllowedByAdmin;
 
   return {
     submission,
@@ -502,6 +596,7 @@ export function getUserAutoQuizState(
     retryApprovalReason: retryApproval.reason,
     needsAdminApprovalForRetry,
     canAttempt,
+    reviewAllowedByAdmin,
     canReviewAnswers,
   };
 }

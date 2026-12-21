@@ -97,7 +97,7 @@ interface DailyTasksScreenProps {
     totalItems: number,
     earnedPoints: number,
     preferredTaskId?: string,
-    options?: { attemptNumber?: number; timedOut?: boolean }
+    options?: { attemptNumber?: number; timedOut?: boolean; answersTag?: string }
   ) => Promise<boolean>;
   onRequestQuizRetry?: (
     weekNumber: number,
@@ -1113,81 +1113,103 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                               {activeWeek.incarnationBookAr}
                             </p>
 
-                            {enabledQuizWeeks.length === 0 ? (
-                              <div className="flex items-center gap-2 rounded-xl border border-parchment-outline bg-white/90 px-3 py-2.5 text-[11px] font-semibold text-ink-muted">
-                                <Lock className="h-4 w-4 shrink-0 text-gold-warm" />
-                                <span>
-                                  لا توجد مسابقة مفعّلة حالياً — ستظهر هنا تلقائياً فور تفعيلها من خدام التحدي
-                                </span>
-                              </div>
-                            ) : (
-                              <div className="space-y-2.5 pt-1">
-                                {/* Activated Quiz Rules Alert Banner */}
-                                <div className="rounded-xl border border-amber-300 bg-amber-50/90 p-3 text-[11px] leading-relaxed text-amber-950 space-y-1">
-                                  <div className="flex items-center gap-1.5 font-extrabold text-amber-900">
-                                    <AlertCircle className="h-4 w-4 shrink-0 text-amber-700" />
-                                    <span>تنبيهات هامة قبل بدء المسابقة (50 اختيار + 50 صح وخطأ):</span>
+                            {(() => {
+                              const reviewUnlockedWeeks = [1, 2, 3, 4, 5].filter((w) =>
+                                getUserAutoQuizState(userSubmissions, user.id, w, today).canReviewAnswers
+                              );
+                              const displayedQuizWeeks = Array.from(
+                                new Set([...enabledQuizWeeks, ...reviewUnlockedWeeks])
+                              ).sort((a, b) => a - b);
+
+                              if (displayedQuizWeeks.length === 0) {
+                                return (
+                                  <div className="flex items-center gap-2 rounded-xl border border-parchment-outline bg-white/90 px-3 py-2.5 text-[11px] font-semibold text-ink-muted">
+                                    <Lock className="h-4 w-4 shrink-0 text-gold-warm" />
+                                    <span>
+                                      لا توجد مسابقة مفعّلة حالياً — ستظهر هنا تلقائياً فور تفعيلها من خدام التحدي
+                                    </span>
                                   </div>
-                                  <p>
-                                    ⏱️ المدة <strong>45 دقيقة فقط</strong> من لحظة الضغط على «ابدأ» وتُغلق وتُرسل الإجابات تلقائياً عند انتهاء الوقت.
-                                  </p>
-                                  <p>
-                                    🚫 <strong>ممنوع عمل Refresh (تحديث)</strong> للصفحة حتى لا يغلق الامتحان وتُحتسب المحاولة. يُفضّل الفتح من رابط الويب على <strong>لابتوب أو كمبيوتر</strong>.
-                                  </p>
-                                  <p>
-                                    📖 <strong>امتحان مفتوح</strong> (الإنجيل + كتاب في تجسد الكلمة) لكن من خارج الجهاز الذي تمتحن عليه — وتُحتسب أعلى درجة بعد اعتماد الأدمن.
-                                  </p>
-                                  <p className="rounded-lg bg-burgundy/10 border border-burgundy/25 px-2 py-1 font-extrabold text-burgundy">
-                                    🔒 من الأسبوع الثاني: الحد الأقصى <strong>محاولتان فقط (2)</strong>، ولا يُسمح بالمحاولة الثانية إلا بعد الرجوع للأدمن وتوضيح سبب الإعادة والحصول على موافقته.
-                                  </p>
-                                </div>
+                                );
+                              }
 
-                                {enabledQuizWeeks.map((weekNum) => {
-                                  const quiz = getAutoWeeklyQuiz(weekNum);
-                                  const qState = getUserAutoQuizState(
-                                    userSubmissions,
-                                    user.id,
-                                    weekNum,
-                                    today
-                                  );
-                                  return (
-                                    <div
-                                      key={weekNum}
-                                      className="space-y-2 rounded-xl border border-burgundy/20 bg-white p-2.5 shadow-2xs"
-                                    >
-                                      <div className="flex flex-wrap items-center justify-between gap-1.5">
-                                        <span className="text-xs font-extrabold text-midnight">
-                                          {quiz.titleAr}
-                                        </span>
-                                        <span className="rounded-full bg-gold-warm/20 px-2 py-0.5 text-[10px] font-bold text-midnight">
-                                          50 اختيار + 50 ص/خ • 45 د • {qState.maxAttempts} محاولات
-                                        </span>
+                              return (
+                                <div className="space-y-2.5 pt-1">
+                                  {/* Activated Quiz Rules Alert Banner */}
+                                  {enabledQuizWeeks.length > 0 && (
+                                    <div className="rounded-xl border border-amber-300 bg-amber-50/90 p-3 text-[11px] leading-relaxed text-amber-950 space-y-1">
+                                      <div className="flex items-center gap-1.5 font-extrabold text-amber-900">
+                                        <AlertCircle className="h-4 w-4 shrink-0 text-amber-700" />
+                                        <span>تنبيهات هامة قبل بدء المسابقة (50 اختيار + 50 صح وخطأ):</span>
                                       </div>
-                                      <p className="text-[11px] text-ink-muted">{quiz.subtitleAr}</p>
+                                      <p>
+                                        ⏱️ المدة <strong>45 دقيقة فقط</strong> من لحظة الضغط على «ابدأ» وتُغلق وتُرسل الإجابات تلقائياً عند انتهاء الوقت.
+                                      </p>
+                                      <p>
+                                        🚫 <strong>ممنوع عمل Refresh (تحديث)</strong> للصفحة حتى لا يغلق الامتحان وتُحتسب المحاولة. يُفضّل الفتح من رابط الويب على <strong>لابتوب أو كمبيوتر</strong>.
+                                      </p>
+                                      <p>
+                                        📖 <strong>امتحان مفتوح</strong> (الإنجيل + كتاب في تجسد الكلمة) لكن من خارج الجهاز الذي تمتحن عليه — وتُحتسب أعلى درجة بعد اعتماد الأدمن.
+                                      </p>
+                                      <p className="rounded-lg bg-burgundy/10 border border-burgundy/25 px-2 py-1 font-extrabold text-burgundy">
+                                        🔒 من الأسبوع الثاني: الحد الأقصى <strong>محاولتان فقط (2)</strong>، ولا يُسمح بالمحاولة الثانية إلا بعد الرجوع للأدمن وتوضيح سبب الإعادة والحصول على موافقته.
+                                      </p>
+                                    </div>
+                                  )}
 
-                                      {qState.isApproved ? (
-                                        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                                          <span className="inline-flex items-center gap-1 rounded-full bg-status-approvedBg px-2.5 py-1 text-[11px] font-extrabold text-status-approved">
-                                            <CheckCircle2 className="h-3.5 w-3.5" />
-                                            <span>
-                                              تم الاعتماد: {qState.bestPoints ?? 0} / {quiz.maxPoints} نقطة
-                                            </span>
+                                  {displayedQuizWeeks.map((weekNum) => {
+                                    const quiz = getAutoWeeklyQuiz(weekNum);
+                                    const qState = getUserAutoQuizState(
+                                      userSubmissions,
+                                      user.id,
+                                      weekNum,
+                                      today
+                                    );
+                                    return (
+                                      <div
+                                        key={weekNum}
+                                        className="space-y-2 rounded-xl border border-burgundy/20 bg-white p-2.5 shadow-2xs"
+                                      >
+                                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                          <span className="text-xs font-extrabold text-midnight">
+                                            {quiz.titleAr}
                                           </span>
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              setActiveAutoQuiz({
-                                                weekNumber: weekNum,
-                                                taskId: task.id,
-                                              })
-                                            }
-                                            className="inline-flex h-9 items-center gap-1 rounded-xl border border-midnight/25 bg-parchment/50 px-3 text-[11px] font-bold text-midnight transition hover:bg-midnight hover:text-white"
-                                          >
-                                            <Eye className="h-3.5 w-3.5" />
-                                            <span>مراجعة الإجابات</span>
-                                          </button>
+                                          <span className="rounded-full bg-gold-warm/20 px-2 py-0.5 text-[10px] font-bold text-midnight">
+                                            50 اختيار + 50 ص/خ • 45 د • {qState.maxAttempts} محاولات
+                                          </span>
                                         </div>
-                                      ) : (
+                                        <p className="text-[11px] text-ink-muted">{quiz.subtitleAr}</p>
+
+                                        {qState.isApproved ? (
+                                          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                                            <span className="inline-flex items-center gap-1 rounded-full bg-status-approvedBg px-2.5 py-1 text-[11px] font-extrabold text-status-approved">
+                                              <CheckCircle2 className="h-3.5 w-3.5" />
+                                              <span>
+                                                تم الاعتماد: {qState.bestPoints ?? 0} / {quiz.maxPoints} نقطة
+                                              </span>
+                                            </span>
+                                            {qState.canReviewAnswers ? (
+                                              <button
+                                                type="button"
+                                                data-testid={`review_auto_quiz_w${weekNum}`}
+                                                onClick={() =>
+                                                  setActiveAutoQuiz({
+                                                    weekNumber: weekNum,
+                                                    taskId: task.id,
+                                                  })
+                                                }
+                                                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-midnight/25 bg-midnight px-3 text-[11px] font-bold text-white shadow-2xs transition hover:opacity-95"
+                                              >
+                                                <Eye className="h-3.5 w-3.5 text-gold-bright" />
+                                                <span>مراجعة إجاباتك النهائية</span>
+                                              </button>
+                                            ) : (
+                                              <span className="inline-flex items-center gap-1 rounded-xl border border-parchment-outline bg-parchment/50 px-2.5 py-1.5 text-[10.5px] font-semibold text-ink-muted">
+                                                <Lock className="h-3 w-3 text-gold-warm" />
+                                                <span>مراجعة الإجابات مغلقة من الأدمن</span>
+                                              </span>
+                                            )}
+                                          </div>
+                                        ) : (
                                         <div className="space-y-1.5 pt-0.5">
                                           {qState.isPending && (
                                             <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-status-pendingBg/80 px-2.5 py-1.5 text-[11px] font-extrabold text-status-pending">
@@ -1275,21 +1297,12 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                                               </span>
                                             </button>
                                           ) : (
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                setActiveAutoQuiz({
-                                                  weekNumber: weekNum,
-                                                  taskId: task.id,
-                                                })
-                                              }
-                                              className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-midnight/25 bg-parchment/50 px-3 text-xs font-bold text-midnight transition hover:bg-midnight hover:text-white"
-                                            >
-                                              <Eye className="h-4 w-4" />
+                                            <div className="flex items-center justify-center gap-1.5 rounded-xl border border-parchment-outline bg-parchment/50 px-3 py-2 text-[11px] font-bold text-ink-muted">
+                                              <Hourglass className="h-3.5 w-3.5 shrink-0 text-gold-warm" />
                                               <span>
-                                                مراجعة الإجابات (استُخدمت الـ {qState.maxAttempts} محاولات)
+                                                استُخدمت الـ {qState.maxAttempts} محاولات — بانتظار اعتماد الأدمن
                                               </span>
-                                            </button>
+                                            </div>
                                           )}
                                         </div>
                                       )}
@@ -1297,7 +1310,8 @@ export const DailyTasksScreen: React.FC<DailyTasksScreenProps> = ({
                                   );
                                 })}
                               </div>
-                            )}
+                            );
+                          })()}
                           </div>
                         )}
 

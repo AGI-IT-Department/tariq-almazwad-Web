@@ -15,6 +15,7 @@ import {
   toShortArabicLabel,
   todayFastDate,
 } from './fastCalendar';
+import { stripAutoQuizAnswersTag } from './autoContent';
 
 function formatFastDateDisplay(d: FastDate): string {
   const dd = String(d.day).padStart(2, '0');
@@ -2232,7 +2233,7 @@ function buildParticipantReportSheets(input: ParticipantExcelReportInput): strin
           strCell(`F${rowNum}`, textCenter, formatPeriodKeyFriendly(sub.periodKey)) +
           strCell(`G${rowNum}`, statusStyle, statusLabel) +
           numCell(`H${rowNum}`, numStyle, sub.points) +
-          strCell(`I${rowNum}`, textRight, sanitizeUserText(sub.note)) +
+          strCell(`I${rowNum}`, textRight, sanitizeUserText(stripAutoQuizAnswersTag(sub.note))) +
           strCell(`J${rowNum}`, textRight, sanitizeUserText(sub.adminNote)) +
           `</row>`
       );

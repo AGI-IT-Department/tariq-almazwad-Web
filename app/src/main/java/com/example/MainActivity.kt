@@ -213,6 +213,9 @@ fun TariqAlMazwadApp(
                             onComplete = onDone
                         )
                     },
+                    onSetQuizReviewVisibility = { subId, allowed ->
+                        viewModel.setQuizReviewVisibility(subId, allowed)
+                    },
                     onSendAdminReminder = viewModel::sendAdminReminder,
                     onExportCsv = viewModel::exportLeaderboardCsv,
                     onExportDeletedUsers = viewModel::exportDeletedUsersExcel,

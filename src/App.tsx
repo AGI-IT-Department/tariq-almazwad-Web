@@ -93,6 +93,7 @@ export const App: React.FC = () => {
           onUpdateConfig={app.updateAppConfig}
           onToggleQuizWeek={app.toggleQuizWeek}
           onApproveQuizRetry={app.approveQuizRetry}
+          onSetQuizReviewVisibility={app.setQuizReviewVisibility}
           onSendAdminReminder={app.sendAdminReminder}
           onExportCsv={app.exportLeaderboardCsv}
           deletedUsers={app.deletedUsers}

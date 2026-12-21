@@ -42,7 +42,7 @@ interface ReadingPlanScreenProps {
     totalItems: number,
     earnedPoints: number,
     preferredTaskId?: string,
-    options?: { attemptNumber?: number; timedOut?: boolean }
+    options?: { attemptNumber?: number; timedOut?: boolean; answersTag?: string }
   ) => Promise<boolean>;
   onRequestQuizRetry?: (
     weekNumber: number,
@@ -393,14 +393,22 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
                     معتمدة: {selectedQuizState.bestPoints ?? 0} / {selectedQuizData.maxPoints} نقطة
                   </span>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setActiveAutoQuizWeek(selectedWeek)}
-                  className="inline-flex h-9 items-center gap-1 rounded-xl border border-midnight/25 bg-white px-3 text-[11px] font-bold text-midnight transition hover:bg-midnight hover:text-white"
-                >
-                  <Eye className="h-3.5 w-3.5" />
-                  <span>مراجعة الإجابات</span>
-                </button>
+                {selectedQuizState.canReviewAnswers ? (
+                  <button
+                    type="button"
+                    data-testid={`plan_review_auto_quiz_w${selectedWeek}`}
+                    onClick={() => setActiveAutoQuizWeek(selectedWeek)}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-midnight/25 bg-midnight px-3 text-[11px] font-bold text-white shadow-2xs transition hover:opacity-95"
+                  >
+                    <Eye className="h-3.5 w-3.5 text-gold-bright" />
+                    <span>مراجعة إجاباتك النهائية</span>
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-xl border border-parchment-outline bg-white/85 px-2.5 py-1.5 text-[10.5px] font-semibold text-ink-muted">
+                    <Lock className="h-3 w-3 text-gold-warm" />
+                    <span>مراجعة الإجابات مغلقة من الأدمن</span>
+                  </span>
+                )}
               </div>
             ) : isSelectedWeekQuizEnabled ? (
               <div className="space-y-1.5">
@@ -476,16 +484,12 @@ export const ReadingPlanScreen: React.FC<ReadingPlanScreenProps> = ({
                     </span>
                   </button>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => setActiveAutoQuizWeek(selectedWeek)}
-                    className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-midnight/25 bg-white px-3 text-xs font-bold text-midnight transition hover:bg-midnight hover:text-white"
-                  >
-                    <Eye className="h-4 w-4" />
+                  <div className="flex items-center justify-center gap-1.5 rounded-xl border border-parchment-outline bg-white/85 px-3 py-2 text-[11px] font-bold text-ink-muted">
+                    <Hourglass className="h-3.5 w-3.5 shrink-0 text-gold-warm" />
                     <span>
-                      مراجعة الإجابات (استُخدمت الـ {selectedQuizState.maxAttempts} محاولات)
+                      استُخدمت الـ {selectedQuizState.maxAttempts} محاولات — بانتظار اعتماد الأدمن
                     </span>
-                  </button>
+                  </div>
                 )}
               </div>
             ) : (

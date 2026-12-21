@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
 import android.app.DatePickerDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -8,6 +12,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +49,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Download
@@ -59,7 +65,9 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -116,6 +124,7 @@ import com.example.data.FastCalendar
 import com.example.data.InactivityEngine
 import com.example.data.InactivityStage
 import com.example.data.LeaderboardEntry
+import com.example.data.LeaderboardShareFormatter
 import com.example.data.OfficialReadingPlan
 import com.example.data.ParticipantExcelReportInput
 import com.example.data.ReferralEngine
@@ -181,6 +190,7 @@ fun AdminDashboardScreen(
         targetAttempt: Int,
         onDone: (Boolean) -> Unit
     ) -> Unit,
+    onSetQuizReviewVisibility: (submissionId: String, allowed: Boolean) -> Unit = { _, _ -> },
     onSendAdminReminder: (
         OfficialReadingPlan.AdminReminderScope,
         List<String>,
@@ -1067,7 +1077,9 @@ fun AdminDashboardScreen(
                     },
                     onApproveQuizRetryClick = { sub, week, req ->
                         retryApprovalTarget = RetryApprovalTarget(sub, week, req)
-                    }
+                    },
+                    onSetQuizReviewVisibility = onSetQuizReviewVisibility,
+                    onFeedback = onFeedback
                 )
                 2 -> AdminSpiritualAnalyticsTab(
                     allSubmissions = uiState.allSubmissions,
@@ -1920,14 +1932,15 @@ private fun AdminPendingQueueTab(
                                                 }
                                             }
 
-                                            if (sub.note.isNotBlank()) {
+                                            val cleanPendingNote = AutoContentBank.stripAutoQuizAnswersTag(sub.note).trim()
+                                            if (cleanPendingNote.isNotBlank()) {
                                                 Surface(
                                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                                                     shape = RoundedCornerShape(8.dp),
                                                     modifier = Modifier.fillMaxWidth()
                                                 ) {
                                                     Text(
-                                                        text = "ملاحظة: ${sub.note}",
+                                                        text = "ملاحظة: $cleanPendingNote",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onSurface,
                                                         modifier = Modifier.padding(8.dp)
@@ -2388,6 +2401,12 @@ private fun extractBonusDelta(sub: TaskSubmission): Int {
     return sub.points
 }
 
+private data class QuizReviewPreviewTarget(
+    val userName: String,
+    val weekNumber: Int,
+    val submission: TaskSubmission
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AdminLeaderboardAndUsersTab(
@@ -2407,7 +2426,9 @@ private fun AdminLeaderboardAndUsersTab(
     onAdminUnlinkReferral: (String) -> Unit,
     onNoPhoneFeedback: () -> Unit,
     onExportParticipantExcel: (LeaderboardEntry) -> Unit,
-    onApproveQuizRetryClick: (TaskSubmission, Int, String?) -> Unit
+    onApproveQuizRetryClick: (TaskSubmission, Int, String?) -> Unit,
+    onSetQuizReviewVisibility: (String, Boolean) -> Unit,
+    onFeedback: (String) -> Unit
 ) {
     val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -2419,6 +2440,8 @@ private fun AdminLeaderboardAndUsersTab(
     var selectedTaskId by remember { mutableStateOf<String?>(null) }
     var expandedUserId by remember { mutableStateOf<String?>(null) }
     var statusFilter by remember { mutableStateOf("approved") }
+    var showTop50ShareDialog by remember { mutableStateOf(false) }
+    var reviewPreviewTarget by remember { mutableStateOf<QuizReviewPreviewTarget?>(null) }
 
     val activeTasks = remember(allTasks) {
         allTasks
@@ -2586,6 +2609,152 @@ private fun AdminLeaderboardAndUsersTab(
         allUsers.associate { u -> u.id to InactivityEngine.evaluateUserInactivity(u, allSubmissions) }
     }
 
+    reviewPreviewTarget?.let { preview ->
+        val previewQuiz = remember(preview.weekNumber) {
+            AutoContentBank.getAutoWeeklyQuiz(context, preview.weekNumber)
+        }
+        AutoWeeklyQuizDialog(
+            quiz = previewQuiz,
+            userId = preview.submission.userId,
+            adminPreview = true,
+            reviewParticipantName = preview.userName,
+            reviewSubmissionNote = preview.submission.note,
+            completedPoints = preview.submission.points,
+            onDismiss = { reviewPreviewTarget = null }
+        )
+    }
+
+    if (showTop50ShareDialog) {
+        val shareMessage = remember(entries) {
+            LeaderboardShareFormatter.buildTop50Message(entries, limit = 50)
+        }
+        AlertDialog(
+            onDismissRequest = { showTop50ShareDialog = false },
+            title = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "مشاركة قائمة الأبطال (1–50) 🏆",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isDark) BrightGold else MidnightTeal
+                    )
+                    Text(
+                        text = "المراكز فقط بدون درجات — جاهزة لجروب المتحدين",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "عدد الأبطال: ${minOf(entries.size, 50)} من ${entries.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Surface(
+                            color = ApprovedEmeraldBg,
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = "بدون درجات ✓",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = ApprovedEmerald,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .verticalScroll(rememberScrollState())
+                                .padding(10.dp)
+                        ) {
+                            Text(
+                                text = shareMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, shareMessage)
+                        }
+                        runCatching {
+                            context.startActivity(
+                                Intent.createChooser(sendIntent, "مشاركة قائمة الأبطال (1–50)")
+                            )
+                        }.onFailure {
+                            onFeedback("تعذّر فتح نافذة المشاركة — استخدم زر النسخ")
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ApprovedEmerald),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("share_top50_whatsapp_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Share,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "مشاركة على واتساب",
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("Top 50 Leaderboard", shareMessage))
+                        onFeedback("تم نسخ قائمة الأبطال (1–50) بدون درجات — جاهزة للصق على الجروب 📋")
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("copy_top50_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "نسخ القائمة",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier
             .widthIn(max = 640.dp)
@@ -2720,36 +2889,76 @@ private fun AdminLeaderboardAndUsersTab(
                             }
                         }
 
-                        // Button 3 (2f — equal to combined width of Buttons 1 + 2): Remind Late Youth
+                        // Button 3 (1f): Remind Late Youth
                         OutlinedButton(
                             onClick = onOpenReminderClick,
-                            border = BorderStroke(1.2.dp, BrightGold.copy(alpha = 0.7f)),
+                            border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.7f)),
                             colors = ButtonDefaults.outlinedButtonColors(
                                 containerColor = Color.White.copy(alpha = 0.10f),
                                 contentColor = BrightGold
                             ),
                             shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                             modifier = Modifier
-                                .weight(2f)
+                                .weight(1f)
                                 .height(48.dp)
                                 .testTag("admin_open_reminder_button")
                         ) {
-                            Icon(
-                                Icons.Filled.NotificationsActive,
-                                contentDescription = null,
-                                tint = BrightGold,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = "تذكير المتأخرين 🔔",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = BrightGold,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = BrightGold,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "تذكير المتأخرين",
+                                    fontSize = 9.5.sp,
+                                    color = BrightGold,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        // Button 4 (1f): Share Top 50 Leaderboard (No Scores)
+                        OutlinedButton(
+                            onClick = { showTop50ShareDialog = true },
+                            border = BorderStroke(1.dp, ApprovedEmerald.copy(alpha = 0.85f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = ApprovedEmerald.copy(alpha = 0.28f),
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("admin_share_top50_button")
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Share,
+                                    contentDescription = "مشاركة الترتيب",
+                                    tint = Color(0xFFA7F3D0),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "مشاركة الترتيب",
+                                    fontSize = 9.5.sp,
+                                    color = Color(0xFFECFDF5),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -3941,6 +4150,195 @@ private fun AdminLeaderboardAndUsersTab(
                                     else -> userSubs
                                 }
 
+                                // Approved Weekly Quizzes — Admin Per-User & Per-Week Review Visibility
+                                val approvedQuizzes = remember(rawUserSubs) {
+                                    rawUserSubs
+                                        .filter {
+                                            it.status == SubmissionStatus.APPROVED.key &&
+                                                AutoContentBank.extractQuizWeekFromPeriodKey(it.periodKey) != null
+                                        }
+                                        .sortedBy { AutoContentBank.extractQuizWeekFromPeriodKey(it.periodKey) ?: 0 }
+                                }
+                                if (approvedQuizzes.isNotEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            (if (isDark) BrightGold else MidnightTeal).copy(alpha = 0.35f)
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "👁️ مراجعة إجابات المسابقات المعتمدة (${approvedQuizzes.size})",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (isDark) BrightGold else MidnightTeal
+                                            )
+                                            Text(
+                                                text = "تحكم بإظهار أو إخفاء إجابات الصح والخطأ لهذا المشترك بعد الاعتماد",
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            approvedQuizzes.forEach { qSub ->
+                                                val weekNum = AutoContentBank.extractQuizWeekFromPeriodKey(qSub.periodKey) ?: 1
+                                                val quizMeta = remember(weekNum) {
+                                                    AutoContentBank.getAutoWeeklyQuiz(context, weekNum)
+                                                }
+                                                val reviewAllowed = AutoContentBank.isQuizReviewAllowedFromAdminNote(qSub.adminNote)
+                                                Surface(
+                                                    shape = RoundedCornerShape(9.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                                    border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("quiz_review_control_${qSub.id}")
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                                modifier = Modifier.weight(1f)
+                                                            ) {
+                                                                Text(
+                                                                    text = quizMeta.titleAr,
+                                                                    fontSize = 11.sp,
+                                                                    fontWeight = FontWeight.ExtraBold,
+                                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                                Surface(
+                                                                    color = WarmGold.copy(alpha = 0.22f),
+                                                                    shape = RoundedCornerShape(5.dp)
+                                                                ) {
+                                                                    Text(
+                                                                        text = "${qSub.points}/${quizMeta.maxPoints}",
+                                                                        fontSize = 9.5.sp,
+                                                                        fontWeight = FontWeight.ExtraBold,
+                                                                        color = pointsTextColor,
+                                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                            Surface(
+                                                                color = if (reviewAllowed) ApprovedEmeraldBg else MaterialTheme.colorScheme.surfaceVariant,
+                                                                shape = RoundedCornerShape(50)
+                                                            ) {
+                                                                Text(
+                                                                    text = if (reviewAllowed) "ظاهرة للمشترك 👁️" else "مخفية 🙈",
+                                                                    fontSize = 9.5.sp,
+                                                                    fontWeight = FontWeight.ExtraBold,
+                                                                    color = if (reviewAllowed) ApprovedEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            if (reviewAllowed) {
+                                                                OutlinedButton(
+                                                                    onClick = { onSetQuizReviewVisibility(qSub.id, false) },
+                                                                    border = BorderStroke(1.dp, deleteAccentColor.copy(alpha = 0.65f)),
+                                                                    shape = RoundedCornerShape(8.dp),
+                                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                                    modifier = Modifier
+                                                                        .weight(1f)
+                                                                        .heightIn(min = 48.dp)
+                                                                        .testTag("toggle_quiz_review_${qSub.id}")
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Filled.VisibilityOff,
+                                                                        contentDescription = null,
+                                                                        tint = deleteAccentColor,
+                                                                        modifier = Modifier.size(14.dp)
+                                                                    )
+                                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                                    Text(
+                                                                        text = "إخفاء الإجابات",
+                                                                        fontSize = 10.5.sp,
+                                                                        fontWeight = FontWeight.ExtraBold,
+                                                                        color = deleteAccentColor
+                                                                    )
+                                                                }
+                                                            } else {
+                                                                Button(
+                                                                    onClick = { onSetQuizReviewVisibility(qSub.id, true) },
+                                                                    colors = ButtonDefaults.buttonColors(containerColor = MidnightTeal),
+                                                                    shape = RoundedCornerShape(8.dp),
+                                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                                    modifier = Modifier
+                                                                        .weight(1f)
+                                                                        .heightIn(min = 48.dp)
+                                                                        .testTag("toggle_quiz_review_${qSub.id}")
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Filled.Visibility,
+                                                                        contentDescription = null,
+                                                                        tint = BrightGold,
+                                                                        modifier = Modifier.size(14.dp)
+                                                                    )
+                                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                                    Text(
+                                                                        text = "إظهار للمشترك",
+                                                                        fontSize = 10.5.sp,
+                                                                        fontWeight = FontWeight.ExtraBold,
+                                                                        color = BrightGold
+                                                                    )
+                                                                }
+                                                            }
+                                                            OutlinedButton(
+                                                                onClick = {
+                                                                    reviewPreviewTarget = QuizReviewPreviewTarget(
+                                                                        userName = entry.user.fullName,
+                                                                        weekNumber = weekNum,
+                                                                        submission = qSub
+                                                                    )
+                                                                },
+                                                                shape = RoundedCornerShape(8.dp),
+                                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                                modifier = Modifier
+                                                                    .heightIn(min = 48.dp)
+                                                                    .testTag("preview_user_quiz_${qSub.id}")
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Filled.MenuBook,
+                                                                    contentDescription = null,
+                                                                    modifier = Modifier.size(14.dp)
+                                                                )
+                                                                Spacer(modifier = Modifier.width(4.dp))
+                                                                Text(
+                                                                    text = "معاينة",
+                                                                    fontSize = 10.5.sp,
+                                                                    fontWeight = FontWeight.Bold
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = if (isDark) {
@@ -4167,11 +4565,12 @@ private fun AdminLeaderboardAndUsersTab(
                                                                         }
                                                                     }
 
+                                                                    val cleanSubNote = AutoContentBank.stripAutoQuizAnswersTag(sub.note).trim()
                                                                     val timeAndNote = buildString {
                                                                         append(formatTimestampArabic(sub.submittedAt))
-                                                                        if (sub.note.isNotBlank()) {
+                                                                        if (cleanSubNote.isNotBlank()) {
                                                                             append(" • «")
-                                                                            append(sub.note.trim())
+                                                                            append(cleanSubNote)
                                                                             append("»")
                                                                         }
                                                                     }

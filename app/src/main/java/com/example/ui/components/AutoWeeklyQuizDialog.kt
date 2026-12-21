@@ -80,6 +80,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.AutoContentBank
@@ -128,6 +129,8 @@ fun AutoWeeklyQuizDialog(
     quiz: AutoWeeklyQuiz,
     userId: String,
     adminPreview: Boolean = false,
+    reviewParticipantName: String? = null,
+    reviewSubmissionNote: String? = null,
     quizState: UserAutoQuizState? = null,
     completedPoints: Int? = null,
     onSubmitResult: ((
@@ -173,7 +176,8 @@ fun AutoWeeklyQuizDialog(
             retryApprovalReason = null,
             needsAdminApprovalForRetry = needsAdminApproval,
             canAttempt = !isApproved && rem > 0 && !needsAdminApproval,
-            canReviewAnswers = isApproved || (rem == 0 && !needsAdminApproval)
+            reviewAllowedByAdmin = false,
+            canReviewAnswers = false
         )
     }
 
@@ -209,11 +213,21 @@ fun AutoWeeklyQuizDialog(
         (maxAttempts - localAttemptsUsed).coerceAtLeast(0)
     }
 
+    val initialCanReview = adminPreview || resolvedState.canReviewAnswers
+    val initialReviewDraft = remember(quiz.weekNumber, userId, reviewSubmissionNote, resolvedState.submission?.note, initialCanReview) {
+        val noteSource = reviewSubmissionNote ?: resolvedState.submission?.note
+        AutoContentBank.parseAutoQuizAnswersFromNote(quiz, noteSource)
+            ?: if (!adminPreview && initialCanReview && userId.isNotBlank()) {
+                AutoContentBank.loadDraft(context, userId, quiz.weekNumber)
+            } else {
+                AutoQuizDraft()
+            }
+    }
+
     var phase by remember(quiz.weekNumber, userId, adminPreview) {
         mutableStateOf(
             when {
-                adminPreview -> AutoQuizPhase.REVIEW
-                resolvedState.canReviewAnswers -> AutoQuizPhase.REVIEW
+                initialCanReview -> AutoQuizPhase.REVIEW
                 resolvedState.needsAdminApprovalForRetry -> AutoQuizPhase.LOCKED_RETRY
                 else -> AutoQuizPhase.BRIEFING
             }
@@ -223,7 +237,10 @@ fun AutoWeeklyQuizDialog(
     var ackChecked by remember { mutableStateOf(false) }
     var section by remember { mutableStateOf(AutoQuizSectionTab.MCQ) }
     var onlyUnanswered by remember { mutableStateOf(false) }
-    var draft by remember(quiz.weekNumber, userId) { mutableStateOf(AutoQuizDraft()) }
+    var reviewFilter by remember { mutableStateOf("all") } // "all" | "wrong" | "correct"
+    var draft by remember(quiz.weekNumber, userId, initialReviewDraft) {
+        mutableStateOf(if (initialCanReview) initialReviewDraft else AutoQuizDraft())
+    }
     var activeAttemptNumber by remember { mutableIntStateOf((localAttemptsUsed + 1).coerceAtMost(maxAttempts)) }
     var endsAtMs by remember { mutableLongStateOf(0L) }
     var remainingSeconds by remember { mutableIntStateOf(AutoContentBank.QUIZ_DURATION_SECONDS) }
@@ -294,6 +311,7 @@ fun AutoWeeklyQuizDialog(
         showIncompleteConfirm = false
         showExitConfirm = false
         wasTimedOut = timedOut
+        AutoContentBank.saveDraft(context, userId, quiz.weekNumber, draft)
         val grade = AutoContentBank.gradeAutoQuiz(quiz, draft)
         submitCb(
             quiz.weekNumber,
@@ -1271,9 +1289,9 @@ fun AutoWeeklyQuizDialog(
                                     )
                                     Text(
                                         text = when {
-                                            needsAdminApprovalAfter -> "لإعادة المحاولة الثانية في مسابقة الأسبوع ${quiz.weekNumber} يجب الرجوع للأدمن وتوضيح سبب الإعادة للحصول على موافقته. تظل الإجابات الصحيحة مخفية لحين الاعتماد أو إتمام المحاولة الثانية."
-                                            remainingAfter > 0 -> "نموذج الإجابات الصحيحة يظل مخفياً طالما لديك محاولات متبقية، وسيتم الاحتفاظ بأعلى درجة تحققها في أي محاولة."
-                                            else -> "تم حفظ أعلى درجة حققتها ($bestSaved نقطة) للمراجعة والاعتماد من الأدمن. يمكنك الآن مراجعة الإجابات الصحيحة."
+                                            needsAdminApprovalAfter -> "لإعادة المحاولة الثانية في مسابقة الأسبوع ${quiz.weekNumber} يجب الرجوع للأدمن وتوضيح سبب الإعادة للحصول على موافقته. تظل الإجابات الصحيحة مخفية لحين الاعتماد وإتاحتها للمراجعة من الأدمن."
+                                            remainingAfter > 0 -> "تظل الإجابات الصحيحة مخفية لحين اعتماد الأدمن وإتاحتها للمراجعة من لوحة التحكم، وسيتم الاحتفاظ بأعلى درجة تحققها في أي محاولة."
+                                            else -> "تم حفظ أعلى درجة حققتها ($bestSaved نقطة) للمراجعة والاعتماد من الأدمن. ستُتاح مراجعة الإجابات (الصح والخطأ) بعد الاعتماد عند إتاحتها من الأدمن."
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1343,41 +1361,56 @@ fun AutoWeeklyQuizDialog(
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
-                                } else {
-                                    Button(
-                                        onClick = { phase = AutoQuizPhase.REVIEW },
-                                        colors = ButtonDefaults.buttonColors(containerColor = MidnightTeal),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .weight(1.3f)
-                                            .heightIn(min = 48.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Visibility,
-                                            contentDescription = null,
-                                            tint = BrightGold,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "مراجعة الإجابات",
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
                                 }
                             }
                         }
                     }
 
                     AutoQuizPhase.ACTIVE, AutoQuizPhase.REVIEW -> {
-                        val filteredMcq = remember(quiz.mcq, draft.mcqAnswers, onlyUnanswered, showAnswers) {
-                            if (onlyUnanswered && !showAnswers) quiz.mcq.filter { !draft.mcqAnswers.containsKey(it.id) }
-                            else quiz.mcq
+                        val hasRecordedAnswers = remember(draft) {
+                            draft.mcqAnswers.isNotEmpty() || draft.tfAnswers.isNotEmpty()
                         }
-                        val filteredTf = remember(quiz.tf, draft.tfAnswers, onlyUnanswered, showAnswers) {
-                            if (onlyUnanswered && !showAnswers) quiz.tf.filter { !draft.tfAnswers.containsKey(it.id) }
-                            else quiz.tf
+                        val reviewStats = remember(quiz, draft) {
+                            var correct = 0
+                            var wrong = 0
+                            var unanswered = 0
+                            quiz.mcq.forEach { q ->
+                                val p = draft.mcqAnswers[q.id]
+                                when {
+                                    p == null -> unanswered++
+                                    p == q.correctIndex -> correct++
+                                    else -> wrong++
+                                }
+                            }
+                            quiz.tf.forEach { q ->
+                                val p = draft.tfAnswers[q.id]
+                                when {
+                                    p == null -> unanswered++
+                                    p == q.correctAnswer -> correct++
+                                    else -> wrong++
+                                }
+                            }
+                            Triple(correct, wrong, unanswered)
+                        }
+                        val filteredMcq = remember(quiz.mcq, draft.mcqAnswers, onlyUnanswered, showAnswers, hasRecordedAnswers, reviewFilter) {
+                            when {
+                                onlyUnanswered && !showAnswers -> quiz.mcq.filter { !draft.mcqAnswers.containsKey(it.id) }
+                                showAnswers && hasRecordedAnswers && reviewFilter != "all" -> quiz.mcq.filter {
+                                    val isRight = draft.mcqAnswers[it.id] == it.correctIndex
+                                    if (reviewFilter == "correct") isRight else !isRight
+                                }
+                                else -> quiz.mcq
+                            }
+                        }
+                        val filteredTf = remember(quiz.tf, draft.tfAnswers, onlyUnanswered, showAnswers, hasRecordedAnswers, reviewFilter) {
+                            when {
+                                onlyUnanswered && !showAnswers -> quiz.tf.filter { !draft.tfAnswers.containsKey(it.id) }
+                                showAnswers && hasRecordedAnswers && reviewFilter != "all" -> quiz.tf.filter {
+                                    val isRight = draft.tfAnswers[it.id] == it.correctAnswer
+                                    if (reviewFilter == "correct") isRight else !isRight
+                                }
+                                else -> quiz.tf
+                            }
                         }
 
                         LazyColumn(
@@ -1389,27 +1422,81 @@ fun AutoWeeklyQuizDialog(
                         ) {
                             if (showAnswers) {
                                 item(key = "review_banner") {
-                                    Surface(
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = if (adminPreview) MidnightTeal else ApprovedEmeraldBg,
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (adminPreview) WarmGold else ApprovedEmerald
-                                        )
-                                    ) {
-                                        Text(
-                                            text = when {
-                                                adminPreview -> "وضع معاينة الخدام: جميع الأسئلة (${quiz.mcq.size} اختيار + ${quiz.tf.size} صح وخطأ) والإجابات الصحيحة معروضة للمراجعة."
-                                                resolvedState.isApproved -> "تم اعتماد نتيجتك (${localBestPoints ?: 0}/${quiz.maxPoints} نقطة ✅). يمكنك مراجعة نموذج الإجابات الصحيحة أدناه."
-                                                else -> "أعلى نتيجة محفوظة لك: ${localBestPoints ?: 0}/${quiz.maxPoints} نقطة (بانتظار اعتماد الأدمن). يمكنك الآن مراجعة الإجابات الصحيحة."
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = if (adminPreview) Color.White else ApprovedEmerald,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(12.dp)
-                                        )
+                                    val (revCorrect, revWrong, revUnanswered) = reviewStats
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = if (adminPreview && reviewParticipantName.isNullOrBlank()) MidnightTeal else ApprovedEmeraldBg,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (adminPreview && reviewParticipantName.isNullOrBlank()) WarmGold else ApprovedEmerald
+                                            )
+                                        ) {
+                                            Text(
+                                                text = when {
+                                                    adminPreview && !reviewParticipantName.isNullOrBlank() -> {
+                                                        val statsPart = if (hasRecordedAnswers) {
+                                                            " ($revCorrect صح ✅ • $revWrong خطأ ❌" +
+                                                                (if (revUnanswered > 0) " • $revUnanswered بدون إجابة" else "") + ")"
+                                                        } else {
+                                                            " — مسابقة سابقة بدون سجل إجابات فردي محفوظ (يظهر نموذج الإجابات الصحيحة)."
+                                                        }
+                                                        "👁️ مراجعة إجابات المشترك $reviewParticipantName — المعتمدة: ${localBestPoints ?: 0}/${quiz.maxPoints} نقطة$statsPart"
+                                                    }
+                                                    adminPreview -> "وضع معاينة الخدام: جميع الأسئلة (${quiz.mcq.size} اختيار + ${quiz.tf.size} صح وخطأ) والإجابات الصحيحة معروضة للمراجعة."
+                                                    hasRecordedAnswers -> "✅ تم اعتماد نتيجتك النهائية (${localBestPoints ?: 0}/${quiz.maxPoints} نقطة) وأتاح الأدمن لك مراجعة إجاباتك: $revCorrect صح ✅ • $revWrong خطأ ❌" +
+                                                        (if (revUnanswered > 0) " • $revUnanswered بدون إجابة." else ".")
+                                                    else -> "✅ تم اعتماد نتيجتك النهائية (${localBestPoints ?: 0}/${quiz.maxPoints} نقطة) وأتاح الأدمن لك مراجعة نموذج الإجابات الصحيحة أدناه."
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (adminPreview && reviewParticipantName.isNullOrBlank()) Color.White else ApprovedEmerald,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(12.dp)
+                                            )
+                                        }
+
+                                        if (hasRecordedAnswers) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                listOf(
+                                                    "all" to "الكل (${quiz.totalItems})",
+                                                    "wrong" to "الأخطاء ❌ (${revWrong + revUnanswered})",
+                                                    "correct" to "الصحيحة ✅ ($revCorrect)"
+                                                ).forEach { (key, label) ->
+                                                    val selected = reviewFilter == key
+                                                    Surface(
+                                                        shape = RoundedCornerShape(50),
+                                                        color = if (selected) MidnightTeal else MaterialTheme.colorScheme.surface,
+                                                        border = BorderStroke(
+                                                            1.dp,
+                                                            if (selected) MidnightTeal else MaterialTheme.colorScheme.outlineVariant
+                                                        ),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .clip(RoundedCornerShape(50))
+                                                            .clickable { reviewFilter = key }
+                                                    ) {
+                                                        Box(
+                                                            contentAlignment = Alignment.Center,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = label,
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.ExtraBold,
+                                                                color = if (selected) BrightGold else MidnightTeal,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1484,16 +1571,32 @@ fun AutoWeeklyQuizDialog(
                                 AutoQuizSectionTab.MCQ -> {
                                     if (filteredMcq.isEmpty()) {
                                         item(key = "mcq_done") {
-                                            AllAnsweredCard("أحسنت! أجبت على جميع أسئلة الاختيار من متعدد (${quiz.mcq.size}/${quiz.mcq.size}) ✅")
+                                            AllAnsweredCard(
+                                                if (showAnswers) {
+                                                    if (reviewFilter == "wrong") "ممتاز! لا توجد أي أخطاء في قسم الاختيار من متعدد 🎉"
+                                                    else "لا توجد أسئلة مطابقة لهذا الفلتر في قسم الاختيار من متعدد."
+                                                } else {
+                                                    "أحسنت! أجبت على جميع أسئلة الاختيار من متعدد (${quiz.mcq.size}/${quiz.mcq.size}) ✅"
+                                                }
+                                            )
                                         }
                                     } else {
                                         items(filteredMcq, key = { it.id }) { item ->
                                             val originalNum = quiz.mcq.indexOfFirst { it.id == item.id } + 1
                                             val picked = draft.mcqAnswers[item.id]
+                                            val answeredThis = picked != null
+                                            val gotRight = answeredThis && picked == item.correctIndex
                                             Card(
                                                 shape = RoundedCornerShape(16.dp),
                                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    when {
+                                                        showAnswers && hasRecordedAnswers && gotRight -> ApprovedEmerald.copy(alpha = 0.6f)
+                                                        showAnswers && hasRecordedAnswers -> RejectedRed.copy(alpha = 0.55f)
+                                                        else -> MaterialTheme.colorScheme.outlineVariant
+                                                    }
+                                                )
                                             ) {
                                                 Column(
                                                     modifier = Modifier
@@ -1517,13 +1620,43 @@ fun AutoWeeklyQuizDialog(
                                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                                             )
                                                         }
-                                                        Text(
-                                                            text = "${item.q}  (${quiz.pointsPerItem} نقطتان)",
-                                                            style = MaterialTheme.typography.bodyMedium,
-                                                            color = MaterialTheme.colorScheme.onSurface,
-                                                            fontWeight = FontWeight.Bold,
-                                                            modifier = Modifier.weight(1f)
-                                                        )
+                                                        Column(
+                                                            modifier = Modifier.weight(1f),
+                                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "${item.q}  (${quiz.pointsPerItem} نقطتان)",
+                                                                style = MaterialTheme.typography.bodyMedium,
+                                                                color = MaterialTheme.colorScheme.onSurface,
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                            if (showAnswers && hasRecordedAnswers) {
+                                                                Surface(
+                                                                    shape = RoundedCornerShape(50),
+                                                                    color = when {
+                                                                        gotRight -> ApprovedEmeraldBg
+                                                                        answeredThis -> RejectedRedBg
+                                                                        else -> MaterialTheme.colorScheme.surfaceVariant
+                                                                    }
+                                                                ) {
+                                                                    Text(
+                                                                        text = when {
+                                                                            gotRight -> "✅ إجابتك صحيحة"
+                                                                            answeredThis -> "❌ إجابتك خاطئة"
+                                                                            else -> "⚪ لم تُجب على هذا السؤال"
+                                                                        },
+                                                                        fontSize = 10.sp,
+                                                                        fontWeight = FontWeight.ExtraBold,
+                                                                        color = when {
+                                                                            gotRight -> ApprovedEmerald
+                                                                            answeredThis -> RejectedRed
+                                                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                                        },
+                                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                                         item.options.forEachIndexed { optIdx, optText ->
@@ -1565,13 +1698,14 @@ fun AutoWeeklyQuizDialog(
                                                                         .fillMaxWidth()
                                                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                                                     verticalAlignment = Alignment.CenterVertically,
-                                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                                 ) {
                                                                     Surface(
                                                                         shape = RoundedCornerShape(8.dp),
                                                                         color = when {
                                                                             !showAnswers && isPicked -> WarmGold
                                                                             showAnswers && isCorrect -> ApprovedEmerald
+                                                                            showAnswers && isPicked && !isCorrect -> RejectedRed
                                                                             else -> MaterialTheme.colorScheme.surface
                                                                         }
                                                                     ) {
@@ -1580,7 +1714,7 @@ fun AutoWeeklyQuizDialog(
                                                                             style = MaterialTheme.typography.labelMedium,
                                                                             color = when {
                                                                                 !showAnswers && isPicked -> MidnightTealDark
-                                                                                showAnswers && isCorrect -> Color.White
+                                                                                showAnswers && (isCorrect || isPicked) -> Color.White
                                                                                 else -> MaterialTheme.colorScheme.onSurface
                                                                             },
                                                                             fontWeight = FontWeight.ExtraBold,
@@ -1594,13 +1728,33 @@ fun AutoWeeklyQuizDialog(
                                                                         fontWeight = if (isPicked || (showAnswers && isCorrect)) FontWeight.Bold else FontWeight.Normal,
                                                                         modifier = Modifier.weight(1f)
                                                                     )
-                                                                    if (showAnswers && isCorrect) {
+                                                                    if (showAnswers && isPicked && isCorrect) {
+                                                                        Surface(color = ApprovedEmerald, shape = RoundedCornerShape(50)) {
+                                                                            Text(
+                                                                                text = "إجابتك ✓",
+                                                                                fontSize = 9.5.sp,
+                                                                                fontWeight = FontWeight.ExtraBold,
+                                                                                color = Color.White,
+                                                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                                            )
+                                                                        }
+                                                                    } else if (showAnswers && !isPicked && isCorrect) {
                                                                         Icon(
                                                                             imageVector = Icons.Filled.CheckCircle,
                                                                             contentDescription = "إجابة صحيحة",
                                                                             tint = ApprovedEmerald,
                                                                             modifier = Modifier.size(18.dp)
                                                                         )
+                                                                    } else if (showAnswers && isPicked && !isCorrect) {
+                                                                        Surface(color = RejectedRed, shape = RoundedCornerShape(50)) {
+                                                                            Text(
+                                                                                text = "إجابتك ✗",
+                                                                                fontSize = 9.5.sp,
+                                                                                fontWeight = FontWeight.ExtraBold,
+                                                                                color = Color.White,
+                                                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                                            )
+                                                                        }
                                                                     }
                                                                 }
                                                             }
@@ -1615,16 +1769,32 @@ fun AutoWeeklyQuizDialog(
                                 AutoQuizSectionTab.TF -> {
                                     if (filteredTf.isEmpty()) {
                                         item(key = "tf_done") {
-                                            AllAnsweredCard("أحسنت! أجبت على جميع أسئلة الصح والخطأ (${quiz.tf.size}/${quiz.tf.size}) ✅")
+                                            AllAnsweredCard(
+                                                if (showAnswers) {
+                                                    if (reviewFilter == "wrong") "ممتاز! لا توجد أي أخطاء في قسم الصح والخطأ 🎉"
+                                                    else "لا توجد أسئلة مطابقة لهذا الفلتر في قسم الصح والخطأ."
+                                                } else {
+                                                    "أحسنت! أجبت على جميع أسئلة الصح والخطأ (${quiz.tf.size}/${quiz.tf.size}) ✅"
+                                                }
+                                            )
                                         }
                                     } else {
                                         items(filteredTf, key = { it.id }) { item ->
                                             val originalNum = quiz.mcq.size + quiz.tf.indexOfFirst { it.id == item.id } + 1
                                             val picked = draft.tfAnswers[item.id]
+                                            val answeredThis = picked != null
+                                            val gotRight = answeredThis && picked == item.correctAnswer
                                             Card(
                                                 shape = RoundedCornerShape(18.dp),
                                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    when {
+                                                        showAnswers && hasRecordedAnswers && gotRight -> ApprovedEmerald.copy(alpha = 0.6f)
+                                                        showAnswers && hasRecordedAnswers -> RejectedRed.copy(alpha = 0.55f)
+                                                        else -> MaterialTheme.colorScheme.outlineVariant
+                                                    }
+                                                )
                                             ) {
                                                 Column(
                                                     modifier = Modifier
@@ -1648,19 +1818,53 @@ fun AutoWeeklyQuizDialog(
                                                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                                             )
                                                         }
-                                                        Column(modifier = Modifier.weight(1f)) {
+                                                        Column(
+                                                            modifier = Modifier.weight(1f),
+                                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                        ) {
                                                             Text(
                                                                 text = item.q,
                                                                 style = MaterialTheme.typography.bodyMedium,
                                                                 color = MaterialTheme.colorScheme.onSurface,
                                                                 fontWeight = FontWeight.Bold
                                                             )
-                                                            Text(
-                                                                text = "(${quiz.pointsPerItem} نقطتان)",
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                color = WarmGold,
-                                                                fontWeight = FontWeight.Bold
-                                                            )
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = "(${quiz.pointsPerItem} نقطتان)",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = WarmGold,
+                                                                    fontWeight = FontWeight.Bold
+                                                                )
+                                                                if (showAnswers && hasRecordedAnswers) {
+                                                                    Surface(
+                                                                        shape = RoundedCornerShape(50),
+                                                                        color = when {
+                                                                            gotRight -> ApprovedEmeraldBg
+                                                                            answeredThis -> RejectedRedBg
+                                                                            else -> MaterialTheme.colorScheme.surfaceVariant
+                                                                        }
+                                                                    ) {
+                                                                        Text(
+                                                                            text = when {
+                                                                                gotRight -> "✅ إجابتك صحيحة"
+                                                                                answeredThis -> "❌ إجابتك خاطئة"
+                                                                                else -> "⚪ بدون إجابة"
+                                                                            },
+                                                                            fontSize = 9.5.sp,
+                                                                            fontWeight = FontWeight.ExtraBold,
+                                                                            color = when {
+                                                                                gotRight -> ApprovedEmerald
+                                                                                answeredThis -> RejectedRed
+                                                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                                            },
+                                                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.5.dp)
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                     Row(
@@ -1702,8 +1906,8 @@ fun AutoWeeklyQuizDialog(
                                                                     }
                                                             ) {
                                                                 Row(
-                                                                    modifier = Modifier.padding(vertical = 12.dp),
-                                                                    horizontalArrangement = Arrangement.Center,
+                                                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                                                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
                                                                     verticalAlignment = Alignment.CenterVertically
                                                                 ) {
                                                                     Text(
@@ -1712,6 +1916,27 @@ fun AutoWeeklyQuizDialog(
                                                                         color = textColor,
                                                                         fontWeight = FontWeight.ExtraBold
                                                                     )
+                                                                    if (showAnswers && isPicked && isCorrect) {
+                                                                        Surface(color = ApprovedEmerald, shape = RoundedCornerShape(50)) {
+                                                                            Text(
+                                                                                text = "إجابتك",
+                                                                                fontSize = 9.sp,
+                                                                                fontWeight = FontWeight.ExtraBold,
+                                                                                color = Color.White,
+                                                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                                            )
+                                                                        }
+                                                                    } else if (showAnswers && isPicked && !isCorrect) {
+                                                                        Surface(color = RejectedRed, shape = RoundedCornerShape(50)) {
+                                                                            Text(
+                                                                                text = "إجابتك",
+                                                                                fontSize = 9.sp,
+                                                                                fontWeight = FontWeight.ExtraBold,
+                                                                                color = Color.White,
+                                                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                                            )
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                         }

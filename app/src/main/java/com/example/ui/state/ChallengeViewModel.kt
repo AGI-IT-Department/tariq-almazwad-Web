@@ -388,6 +388,13 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
             today = today,
             effectiveMaxAttempts = maxOf(quizState.maxAttempts, attemptNumber)
         )
+        val submittedDraft = AutoContentBank.loadDraft(appContext, user.id, weekNumber)
+        val hasDraftAnswers = submittedDraft.mcqAnswers.isNotEmpty() || submittedDraft.tfAnswers.isNotEmpty()
+        val answersTag = if (hasDraftAnswers) {
+            AutoContentBank.encodeAutoQuizAnswersTag(quiz, submittedDraft)
+        } else {
+            null
+        }
         viewModelScope.launch {
             val result = repository.submitAutoQuizResult(
                 user = user,
@@ -401,7 +408,8 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
                 timedOut = timedOut,
                 localScores = updatedAttempt.scores,
                 preferredTaskId = preferredTaskId,
-                date = today
+                date = today,
+                answersTag = answersTag
             )
             result.onSuccess { msg ->
                 AutoContentBank.clearDraft(appContext, user.id, weekNumber)
@@ -466,6 +474,23 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
                 onComplete(true)
             }.onFailure { err ->
                 emitMessage(err.message ?: "تعذر فتح المحاولة الإضافية")
+                onComplete(false)
+            }
+        }
+    }
+
+    fun setQuizReviewVisibility(
+        submissionId: String,
+        allowed: Boolean,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val result = repository.setQuizReviewVisibility(submissionId, allowed)
+            result.onSuccess { msg ->
+                emitMessage(msg)
+                onComplete(true)
+            }.onFailure { err ->
+                emitMessage(err.message ?: "تعذر تحديث صلاحية مراجعة الإجابات")
                 onComplete(false)
             }
         }

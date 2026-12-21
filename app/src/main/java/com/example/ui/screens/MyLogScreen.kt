@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.AutoContentBank
 import com.example.data.FastCalendar
 import com.example.data.SubmissionStatus
 import com.example.ui.components.formatTimestampArabic
@@ -196,7 +197,7 @@ fun MyLogScreen(
                 items(filtered, key = { it.id }) { sub ->
                     val status = SubmissionStatus.fromKey(sub.status)
                     val isTrialSub = FastCalendar.isTrialSubmission(sub)
-                    val userNote = sub.note.trim()
+                    val userNote = AutoContentBank.stripAutoQuizAnswersTag(sub.note).trim()
                     val adminNote = sub.adminNote.trim()
                     val combinedNote = buildList {
                         if (userNote.isNotEmpty()) add(userNote)

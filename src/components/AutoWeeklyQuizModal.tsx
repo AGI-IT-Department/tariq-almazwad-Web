@@ -28,9 +28,12 @@ import {
   type AutoWeeklyQuiz,
   type UserAutoQuizState,
   emptyAutoQuizDraft,
+  encodeAutoQuizAnswersTag,
   formatQuizCountdown,
   getMaxQuizAttempts,
   gradeAutoQuiz,
+  loadAutoQuizDraft,
+  parseAutoQuizAnswersFromNote,
   QUIZ_DURATION_SECONDS,
   recordAutoQuizAttemptStart,
   requiresAdminRetryApproval,
@@ -39,6 +42,7 @@ import {
 
 type QuizSectionTab = 'mcq' | 'tf';
 type QuizPhase = 'briefing' | 'active' | 'submitted' | 'review' | 'locked_retry';
+type ReviewFilter = 'all' | 'wrong' | 'correct';
 
 const RETRY_REASON_QUICK_CHIPS = [
   'فصل الإنترنت أثناء الحل',
@@ -51,6 +55,8 @@ interface AutoWeeklyQuizModalProps {
   quiz: AutoWeeklyQuiz;
   userId: string;
   adminPreview?: boolean;
+  reviewParticipantName?: string | null;
+  reviewSubmissionNote?: string | null;
   quizState?: UserAutoQuizState | null;
   completedPoints?: number | null;
   onSubmitResult?: (
@@ -58,7 +64,7 @@ interface AutoWeeklyQuizModalProps {
     correctCount: number,
     totalItems: number,
     earnedPoints: number,
-    options?: { attemptNumber?: number; timedOut?: boolean }
+    options?: { attemptNumber?: number; timedOut?: boolean; answersTag?: string }
   ) => Promise<boolean>;
   onRequestRetry?: (weekNumber: number, reason: string) => Promise<boolean>;
   onClose: () => void;
@@ -70,6 +76,8 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
   quiz,
   userId,
   adminPreview = false,
+  reviewParticipantName = null,
+  reviewSubmissionNote = null,
   quizState = null,
   completedPoints = null,
   onSubmitResult,
@@ -85,9 +93,17 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
   const initialNeedsAdminApproval =
     !adminPreview && !isApproved && Boolean(quizState?.needsAdminApprovalForRetry);
   const initialCanReview =
-    adminPreview ||
-    Boolean(quizState?.canReviewAnswers) ||
-    (!quizState && completedPoints !== null);
+    adminPreview || Boolean(quizState?.canReviewAnswers);
+
+  const initialReviewDraft = useMemo<AutoQuizDraft>(() => {
+    const noteSource = reviewSubmissionNote ?? quizState?.submission?.note ?? null;
+    const fromNote = parseAutoQuizAnswersFromNote(quiz, noteSource);
+    if (fromNote) return fromNote;
+    if (!adminPreview && initialCanReview && userId) {
+      return loadAutoQuizDraft(userId, quiz.weekNumber);
+    }
+    return emptyAutoQuizDraft();
+  }, [quiz, reviewSubmissionNote, quizState?.submission?.note, adminPreview, initialCanReview, userId]);
 
   const [phase, setPhase] = useState<QuizPhase>(() => {
     if (initialCanReview) return 'review';
@@ -97,7 +113,10 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
   const [acknowledgedRules, setAcknowledgedRules] = useState(false);
   const [section, setSection] = useState<QuizSectionTab>('mcq');
   const [onlyUnanswered, setOnlyUnanswered] = useState(false);
-  const [draft, setDraft] = useState<AutoQuizDraft>(() => emptyAutoQuizDraft());
+  const [reviewFilter, setReviewFilter] = useState<ReviewFilter>('all');
+  const [draft, setDraft] = useState<AutoQuizDraft>(() =>
+    initialCanReview ? initialReviewDraft : emptyAutoQuizDraft()
+  );
   const [currentAttemptNumber, setCurrentAttemptNumber] = useState<number>(initialAttemptsUsed);
   const [endsAtMs, setEndsAtMs] = useState<number | null>(null);
   const [remainingSeconds, setRemainingSeconds] = useState<number>(QUIZ_DURATION_SECONDS);
@@ -127,10 +146,33 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
   const remainingAfterRun = isApproved ? 0 : Math.max(0, maxAttempts - attemptsUsedAfterRun);
   const needsAdminApprovalAfterRun =
     needsAdminGate && !isApproved && remainingAfterRun > 0 && !retryApprovedByAdmin;
-  const canShowAnswers =
-    adminPreview ||
-    phase === 'review' ||
-    (phase === 'submitted' && (isApproved || remainingAfterRun === 0));
+  const canShowAnswers = adminPreview || (phase === 'review' && initialCanReview);
+
+  const hasRecordedAnswers = useMemo(() => {
+    return (
+      Object.keys(draft.mcqAnswers).length > 0 ||
+      Object.keys(draft.tfAnswers).length > 0
+    );
+  }, [draft]);
+
+  const reviewStats = useMemo(() => {
+    let correct = 0;
+    let wrong = 0;
+    let unanswered = 0;
+    for (const item of quiz.mcq) {
+      const picked = draft.mcqAnswers[item.id];
+      if (typeof picked !== 'number') unanswered++;
+      else if (picked === item.a) correct++;
+      else wrong++;
+    }
+    for (const item of quiz.tf) {
+      const picked = draft.tfAnswers[item.id];
+      if (typeof picked !== 'boolean') unanswered++;
+      else if (picked === item.a) correct++;
+      else wrong++;
+    }
+    return { correct, wrong, unanswered };
+  }, [quiz, draft]);
 
   const effectiveRetryRequested = retryRequestedLocal || Boolean(quizState?.retryRequested);
   const effectiveRetryReason = retryRequestedReasonLocal ?? quizState?.retryRequestReason ?? null;
@@ -174,13 +216,18 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
       setConfirmIncomplete(false);
       setConfirmEarlyExit(false);
       try {
-        const result = gradeAutoQuiz(quiz, draftRef.current);
+        const currentDraft = draftRef.current;
+        if (userId) {
+          saveAutoQuizDraft(userId, quiz.weekNumber, currentDraft);
+        }
+        const result = gradeAutoQuiz(quiz, currentDraft);
+        const answersTag = encodeAutoQuizAnswersTag(quiz, currentDraft);
         const ok = await onSubmitResult(
           quiz.weekNumber,
           result.correctCount,
           result.totalItems,
           result.earnedPoints,
-          { attemptNumber: currentAttemptNumber || 1, timedOut }
+          { attemptNumber: currentAttemptNumber || 1, timedOut, answersTag }
         );
         if (ok) {
           setWasTimedOut(timedOut);
@@ -290,21 +337,33 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
     }
   };
 
-  const filteredMcq = useMemo(
-    () =>
-      onlyUnanswered && phase === 'active'
-        ? quiz.mcq.filter((q) => typeof draft.mcqAnswers[q.id] !== 'number')
-        : quiz.mcq,
-    [quiz.mcq, onlyUnanswered, phase, draft.mcqAnswers]
-  );
+  const filteredMcq = useMemo(() => {
+    if (onlyUnanswered && phase === 'active') {
+      return quiz.mcq.filter((q) => typeof draft.mcqAnswers[q.id] !== 'number');
+    }
+    if (canShowAnswers && hasRecordedAnswers && reviewFilter !== 'all') {
+      return quiz.mcq.filter((q) => {
+        const picked = draft.mcqAnswers[q.id];
+        const isRight = typeof picked === 'number' && picked === q.a;
+        return reviewFilter === 'correct' ? isRight : !isRight;
+      });
+    }
+    return quiz.mcq;
+  }, [quiz.mcq, onlyUnanswered, phase, draft.mcqAnswers, canShowAnswers, hasRecordedAnswers, reviewFilter]);
 
-  const filteredTf = useMemo(
-    () =>
-      onlyUnanswered && phase === 'active'
-        ? quiz.tf.filter((q) => typeof draft.tfAnswers[q.id] !== 'boolean')
-        : quiz.tf,
-    [quiz.tf, onlyUnanswered, phase, draft.tfAnswers]
-  );
+  const filteredTf = useMemo(() => {
+    if (onlyUnanswered && phase === 'active') {
+      return quiz.tf.filter((q) => typeof draft.tfAnswers[q.id] !== 'boolean');
+    }
+    if (canShowAnswers && hasRecordedAnswers && reviewFilter !== 'all') {
+      return quiz.tf.filter((q) => {
+        const picked = draft.tfAnswers[q.id];
+        const isRight = typeof picked === 'boolean' && picked === q.a;
+        return reviewFilter === 'correct' ? isRight : !isRight;
+      });
+    }
+    return quiz.tf;
+  }, [quiz.tf, onlyUnanswered, phase, draft.tfAnswers, canShowAnswers, hasRecordedAnswers, reviewFilter]);
 
   const bestScoreDisplay = useMemo(() => {
     const prevBest = quizState?.bestPoints ?? completedPoints ?? 0;
@@ -795,10 +854,10 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
 
                 <p className="text-xs text-[#E4F0F4] mt-3 leading-relaxed">
                   {needsAdminApprovalAfterRun
-                    ? 'تم تسجيل نتيجتك في المحاولة الأولى وبانتظار اعتماد الأدمن. المحاولة الثانية مغلقة ولا تُفتح إلا بموافقة الأدمن بعد توضيح سبب الإعادة (وتبقى الإجابات الصحيحة مخفية حتى الاعتماد أو إتمام المحاولة الثانية).'
+                    ? 'تم تسجيل نتيجتك في المحاولة الأولى وبانتظار اعتماد الأدمن. المحاولة الثانية مغلقة ولا تُفتح إلا بموافقة الأدمن بعد توضيح سبب الإعادة (وتبقى الإجابات الصحيحة مخفية حتى الاعتماد وإتاحتها من الأدمن).'
                     : remainingAfterRun > 0
-                      ? `تُحتسب أعلى محاولة تلقائياً وتُضاف لرصيدك بعد اعتماد الأدمن. متبقي لك ${remainingAfterRun} محاولة إضافية إن أردت تحسين درجتك (تظهر الإجابات الصحيحة بعد استنفاد المحاولات أو بعد اعتماد الأدمن).`
-                      : `استنفدت جميع المحاولات (${maxAttempts}/${maxAttempts}) وتم حفظ أعلى نتيجة لك بانتظار اعتماد الأدمن. يمكنك الآن مراجعة الإجابات الصحيحة أدناه.`}
+                      ? `تُحتسب أعلى محاولة تلقائياً وتُضاف لرصيدك بعد اعتماد الأدمن. متبقي لك ${remainingAfterRun} محاولة إضافية إن أردت تحسين درجتك (تظل الإجابات مخفية حتى الاعتماد وإتاحتها للمراجعة من الأدمن).`
+                      : `استنفدت جميع المحاولات (${maxAttempts}/${maxAttempts}) وتم حفظ أعلى نتيجة لك بانتظار اعتماد الأدمن. ستُتاح مراجعة الإجابات (الصح والخطأ) بعد الاعتماد عند إتاحتها من الأدمن.`}
                 </p>
 
                 {remainingAfterRun > 0 && !isApproved && !needsAdminApprovalAfterRun && (
@@ -858,6 +917,74 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
             </div>
           )}
 
+          {/* REVIEW SUMMARY BANNER & FILTER CHIPS */}
+          {canShowAnswers && (
+            <div className="space-y-2">
+              <div
+                className={`rounded-2xl border p-3 text-xs font-bold leading-relaxed ${
+                  adminPreview && !reviewParticipantName
+                    ? 'bg-[#10323F] border-[#C99B3B] text-white'
+                    : 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                }`}
+              >
+                {adminPreview && reviewParticipantName ? (
+                  <span>
+                    👁️ مراجعة إجابات المشترك <strong>{reviewParticipantName}</strong> — النتيجة المعتمدة:{' '}
+                    <strong>
+                      {bestScoreDisplay} / {quiz.maxPoints} نقطة
+                    </strong>
+                    {hasRecordedAnswers
+                      ? ` (${reviewStats.correct} صح ✅ • ${reviewStats.wrong} خطأ ❌${
+                          reviewStats.unanswered > 0 ? ` • ${reviewStats.unanswered} بدون إجابة` : ''
+                        })`
+                      : ' — (مسابقة سابقة بدون سجل إجابات فردي محفوظ؛ يظهر نموذج الإجابات الصحيحة)'}
+                  </span>
+                ) : adminPreview ? (
+                  <span>
+                    وضع معاينة الخدام: جميع الأسئلة ({quiz.mcq.length} اختيار + {quiz.tf.length} صح وخطأ) والإجابات الصحيحة معروضة للمراجعة.
+                  </span>
+                ) : hasRecordedAnswers ? (
+                  <span>
+                    ✅ تم اعتماد نتيجتك النهائية ({bestScoreDisplay} / {quiz.maxPoints} نقطة) وأتاح الأدمن لك مراجعة إجاباتك: {reviewStats.correct} صح ✅ • {reviewStats.wrong} خطأ ❌
+                    {reviewStats.unanswered > 0 ? ` • ${reviewStats.unanswered} بدون إجابة` : ''}.
+                  </span>
+                ) : (
+                  <span>
+                    ✅ تم اعتماد نتيجتك النهائية ({bestScoreDisplay} / {quiz.maxPoints} نقطة) وأتاح الأدمن لك مراجعة نموذج الإجابات الصحيحة أدناه (إجاباتك التفصيلية تظهر تلقائياً للمسابقات المسجلة بعد التحديث أو على نفس الجهاز).
+                  </span>
+                )}
+              </div>
+
+              {hasRecordedAnswers && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { key: 'all', label: `الكل (${quiz.totalItems})` },
+                      { key: 'wrong', label: `الأخطاء فقط ❌ (${reviewStats.wrong + reviewStats.unanswered})` },
+                      { key: 'correct', label: `الصحيحة ✅ (${reviewStats.correct})` },
+                    ] as const
+                  ).map((chip) => {
+                    const active = reviewFilter === chip.key;
+                    return (
+                      <button
+                        key={chip.key}
+                        type="button"
+                        onClick={() => setReviewFilter(chip.key)}
+                        className={`rounded-full border px-3 py-1 text-[11px] font-extrabold transition ${
+                          active
+                            ? 'bg-[#10323F] border-[#10323F] text-[#F3DA9E]'
+                            : 'bg-white border-[#D8CEB8] text-[#10323F] hover:bg-[#F4EFE4]'
+                        }`}
+                      >
+                        {chip.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* QUESTIONS LIST (Active OR Allowed Review) */}
           {(phase === 'active' || canShowAnswers) && (
             <>
@@ -866,27 +993,58 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
                 <div className="space-y-2.5">
                   {filteredMcq.length === 0 ? (
                     <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-6 text-center text-sm font-bold text-emerald-800">
-                      أحسنت! أجبت على جميع أسئلة الاختيار من متعدد ({quiz.mcq.length}/{quiz.mcq.length}) ✅
+                      {canShowAnswers
+                        ? reviewFilter === 'wrong'
+                          ? 'ممتاز! لا توجد أي أخطاء في قسم الاختيار من متعدد 🎉'
+                          : 'لا توجد أسئلة مطابقة لهذا الفلتر في قسم الاختيار من متعدد.'
+                        : `أحسنت! أجبت على جميع أسئلة الاختيار من متعدد (${quiz.mcq.length}/${quiz.mcq.length}) ✅`}
                     </div>
                   ) : (
                     filteredMcq.map((item) => {
                       const originalNum = quiz.mcq.findIndex((q) => q.id === item.id) + 1;
                       const picked = draft.mcqAnswers[item.id];
+                      const answeredThis = typeof picked === 'number';
+                      const gotRight = answeredThis && picked === item.a;
                       return (
                         <div
                           key={item.id}
-                          className="rounded-2xl bg-white border border-[#E5DEC9] p-3 shadow-xs"
+                          className={`rounded-2xl bg-white border p-3 shadow-xs ${
+                            canShowAnswers && hasRecordedAnswers
+                              ? gotRight
+                                ? 'border-emerald-300'
+                                : 'border-rose-300'
+                              : 'border-[#E5DEC9]'
+                          }`}
                         >
                           <div className="flex items-start gap-2 mb-2">
                             <span className="w-6 h-6 rounded-lg bg-[#10323F] text-[#F3DA9E] text-[11px] font-black flex items-center justify-center shrink-0 mt-0.5">
                               {originalNum}
                             </span>
-                            <p className="flex-1 text-[13.5px] font-extrabold text-[#10323F] leading-snug">
-                              {item.q}{' '}
-                              <span className="text-[10.5px] font-bold text-[#A57A20] whitespace-nowrap">
-                                ({quiz.pointsPerItem} نقطتان)
-                              </span>
-                            </p>
+                            <div className="flex-1 min-w-0">
+                              <p className="text-[13.5px] font-extrabold text-[#10323F] leading-snug">
+                                {item.q}{' '}
+                                <span className="text-[10.5px] font-bold text-[#A57A20] whitespace-nowrap">
+                                  ({quiz.pointsPerItem} نقطتان)
+                                </span>
+                              </p>
+                              {canShowAnswers && hasRecordedAnswers && (
+                                <span
+                                  className={`mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                                    gotRight
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : answeredThis
+                                        ? 'bg-rose-100 text-rose-800'
+                                        : 'bg-slate-100 text-slate-700'
+                                  }`}
+                                >
+                                  {gotRight
+                                    ? '✅ إجابتك صحيحة'
+                                    : answeredThis
+                                      ? '❌ إجابتك خاطئة'
+                                      : '⚪ لم تُجب على هذا السؤال'}
+                                </span>
+                              )}
+                            </div>
                           </div>
                           <div className="space-y-1.5">
                             {item.o.map((opt, optIdx) => {
@@ -919,19 +1077,38 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
                                           ? 'bg-[#C99B3B] text-[#10323F]'
                                           : canShowAnswers && isCorrect
                                             ? 'bg-emerald-600 text-white'
-                                            : 'bg-[#ECE6D6] text-[#10323F]'
+                                            : canShowAnswers && isPicked && !isCorrect
+                                              ? 'bg-rose-600 text-white'
+                                              : 'bg-[#ECE6D6] text-[#10323F]'
                                       }`}
                                     >
                                       {ARABIC_OPTION_LETTERS[optIdx] ?? optIdx + 1}
                                     </span>
                                     <span className="leading-snug">{opt}</span>
                                   </div>
-                                  {canShowAnswers && isCorrect && (
-                                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                  )}
-                                  {canShowAnswers && isPicked && !isCorrect && (
-                                    <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                                  )}
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    {canShowAnswers && isPicked && isCorrect && (
+                                      <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[9.5px] font-extrabold text-white">
+                                        إجابتك ✓
+                                      </span>
+                                    )}
+                                    {canShowAnswers && !isPicked && isCorrect && (
+                                      <span className="rounded-full bg-emerald-100 border border-emerald-400 px-2 py-0.5 text-[9.5px] font-extrabold text-emerald-800">
+                                        الإجابة الصحيحة
+                                      </span>
+                                    )}
+                                    {canShowAnswers && isPicked && !isCorrect && (
+                                      <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[9.5px] font-extrabold text-white">
+                                        إجابتك ✗
+                                      </span>
+                                    )}
+                                    {canShowAnswers && isCorrect && (
+                                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                                    )}
+                                    {canShowAnswers && isPicked && !isCorrect && (
+                                      <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                                    )}
+                                  </div>
                                 </button>
                               );
                             })}
@@ -948,28 +1125,59 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
                 <div className="space-y-2.5">
                   {filteredTf.length === 0 ? (
                     <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-6 text-center text-sm font-bold text-emerald-800">
-                      أحسنت! أجبت على جميع أسئلة الصح والخطأ ({quiz.tf.length}/{quiz.tf.length}) ✅
+                      {canShowAnswers
+                        ? reviewFilter === 'wrong'
+                          ? 'ممتاز! لا توجد أي أخطاء في قسم الصح والخطأ 🎉'
+                          : 'لا توجد أسئلة مطابقة لهذا الفلتر في قسم الصح والخطأ.'
+                        : `أحسنت! أجبت على جميع أسئلة الصح والخطأ (${quiz.tf.length}/${quiz.tf.length}) ✅`}
                     </div>
                   ) : (
                     filteredTf.map((item) => {
                       const originalNum =
                         quiz.mcq.length + quiz.tf.findIndex((q) => q.id === item.id) + 1;
                       const picked = draft.tfAnswers[item.id];
+                      const answeredThis = typeof picked === 'boolean';
+                      const gotRight = answeredThis && picked === item.a;
                       return (
                         <div
                           key={item.id}
-                          className="rounded-2xl bg-white border border-[#E5DEC9] p-3 shadow-xs"
+                          className={`rounded-2xl bg-white border p-3 shadow-xs ${
+                            canShowAnswers && hasRecordedAnswers
+                              ? gotRight
+                                ? 'border-emerald-300'
+                                : 'border-rose-300'
+                              : 'border-[#E5DEC9]'
+                          }`}
                         >
                           <div className="flex items-start gap-2 mb-2">
                             <span className="w-6 h-6 rounded-lg bg-[#7A1E2C] text-white text-[11px] font-black flex items-center justify-center shrink-0 mt-0.5">
                               {originalNum}
                             </span>
-                            <p className="flex-1 text-[13.5px] font-extrabold text-[#10323F] leading-snug">
-                              {item.q}{' '}
-                              <span className="text-[10.5px] font-bold text-[#A57A20] whitespace-nowrap">
-                                ({quiz.pointsPerItem} نقطتان)
-                              </span>
-                            </p>
+                            <div className="flex-1 min-w-0">
+                              <p className="text-[13.5px] font-extrabold text-[#10323F] leading-snug">
+                                {item.q}{' '}
+                                <span className="text-[10.5px] font-bold text-[#A57A20] whitespace-nowrap">
+                                  ({quiz.pointsPerItem} نقطتان)
+                                </span>
+                              </p>
+                              {canShowAnswers && hasRecordedAnswers && (
+                                <span
+                                  className={`mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                                    gotRight
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : answeredThis
+                                        ? 'bg-rose-100 text-rose-800'
+                                        : 'bg-slate-100 text-slate-700'
+                                  }`}
+                                >
+                                  {gotRight
+                                    ? '✅ إجابتك صحيحة'
+                                    : answeredThis
+                                      ? '❌ إجابتك خاطئة'
+                                      : '⚪ لم تُجب على هذا السؤال'}
+                                </span>
+                              )}
+                            </div>
                           </div>
                           <div className="grid grid-cols-2 gap-2">
                             {[
@@ -998,11 +1206,21 @@ export const AutoWeeklyQuizModal: React.FC<AutoWeeklyQuizModalProps> = ({
                                   type="button"
                                   disabled={phase !== 'active'}
                                   onClick={() => handleSelectTf(item.id, choice.value)}
-                                  className={`rounded-xl border py-2.5 px-3 text-sm transition flex items-center justify-center gap-1.5 min-h-[44px] ${style}`}
+                                  className={`rounded-xl border py-2.5 px-3 text-sm transition flex flex-wrap items-center justify-center gap-1.5 min-h-[44px] ${style}`}
                                 >
                                   <span>{choice.label}</span>
-                                  {canShowAnswers && isCorrect && (
+                                  {canShowAnswers && isPicked && isCorrect && (
+                                    <span className="rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                                      إجابتك ✓
+                                    </span>
+                                  )}
+                                  {canShowAnswers && !isPicked && isCorrect && (
                                     <Check className="w-4 h-4 text-emerald-600" />
+                                  )}
+                                  {canShowAnswers && isPicked && !isCorrect && (
+                                    <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                                      إجابتك ✗
+                                    </span>
                                   )}
                                 </button>
                               );

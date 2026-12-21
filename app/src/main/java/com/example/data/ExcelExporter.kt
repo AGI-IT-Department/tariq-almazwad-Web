@@ -2083,7 +2083,7 @@ $sheetRels
                         strCell("F$rowNum", textCenter, formatPeriodKeyFriendly(sub.periodKey)) +
                         strCell("G$rowNum", statusStyle, statusLabel) +
                         numCell("H$rowNum", numStyle, sub.points) +
-                        strCell("I$rowNum", textRight, sanitizeUserText(sub.note)) +
+                        strCell("I$rowNum", textRight, sanitizeUserText(AutoContentBank.stripAutoQuizAnswersTag(sub.note))) +
                         strCell("J$rowNum", textRight, sanitizeUserText(sub.adminNote)) +
                         "</row>"
                 )

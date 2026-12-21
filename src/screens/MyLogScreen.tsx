@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { History } from 'lucide-react';
 import type { SubmissionStatus, TaskSubmission } from '../types';
 import { FastCalendar, formatTimestampArabic } from '../lib/fastCalendar';
+import { stripAutoQuizAnswersTag } from '../lib/autoContent';
 
 interface MyLogScreenProps {
   submissions: TaskSubmission[];
@@ -110,7 +111,7 @@ export const MyLogScreen: React.FC<MyLogScreenProps> = ({ submissions }) => {
           {filtered.map((sub) => {
             const isTrial = FastCalendar.isTrialSubmission(sub);
             const isExpanded = expandedId === sub.id;
-            const userNote = sub.note.trim();
+            const userNote = stripAutoQuizAnswersTag(sub.note).trim();
             const adminNote = sub.adminNote.trim();
             const hasDetails = Boolean(userNote || adminNote);
 

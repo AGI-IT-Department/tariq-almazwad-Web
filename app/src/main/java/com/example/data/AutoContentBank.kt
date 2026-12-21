@@ -103,6 +103,7 @@ data class UserAutoQuizState(
     val retryApprovalReason: String?,
     val needsAdminApprovalForRetry: Boolean,
     val canAttempt: Boolean,
+    val reviewAllowedByAdmin: Boolean = false,
     val canReviewAnswers: Boolean
 )
 
@@ -200,6 +201,82 @@ object AutoContentBank {
             )
         }
         return QuizRetryApprovalInfo()
+    }
+
+    const val QUIZ_REVIEW_ALLOWED_TAG: String = "👁️ السماح بمراجعة الإجابات"
+    private val QUIZ_ANSWERS_TAG_REGEX = Regex("""\s*(?:•\s*)?\[\[QA:([0-9-]*)\|([01-]*)\]\]""")
+
+    fun isQuizReviewAllowedFromAdminNote(adminNote: String?): Boolean {
+        if (adminNote.isNullOrBlank()) return false
+        return adminNote.contains(QUIZ_REVIEW_ALLOWED_TAG) ||
+            adminNote.contains("[[QUIZ_REVIEW_ON]]") ||
+            adminNote.contains("السماح بمراجعة الإجابات")
+    }
+
+    fun stripQuizReviewTagFromAdminNote(adminNote: String?): String {
+        if (adminNote.isNullOrBlank()) return ""
+        return adminNote
+            .replace(Regex("""\s*(?:•|\|)?\s*👁️?\s*السماح بمراجعة الإجابات"""), "")
+            .replace(Regex("""\s*\[\[QUIZ_REVIEW_ON\]\]"""), "")
+            .replace(Regex("""^\s*•\s*"""), "")
+            .replace(Regex("""\s*•\s*$"""), "")
+            .trim()
+    }
+
+    fun withQuizReviewAllowedInAdminNote(adminNote: String?, allowed: Boolean): String {
+        val clean = stripQuizReviewTagFromAdminNote(adminNote)
+        if (!allowed) return clean
+        return if (clean.isNotEmpty()) "$clean • $QUIZ_REVIEW_ALLOWED_TAG" else QUIZ_REVIEW_ALLOWED_TAG
+    }
+
+    fun encodeAutoQuizAnswersTag(quiz: AutoWeeklyQuiz, draft: AutoQuizDraft): String {
+        val mcqPart = quiz.mcq.joinToString(separator = "") { q ->
+            val picked = draft.mcqAnswers[q.id]
+            if (picked != null && picked in 0..9) picked.toString() else "-"
+        }
+        val tfPart = quiz.tf.joinToString(separator = "") { q ->
+            when (draft.tfAnswers[q.id]) {
+                true -> "1"
+                false -> "0"
+                null -> "-"
+            }
+        }
+        return "[[QA:$mcqPart|$tfPart]]"
+    }
+
+    fun extractRawAutoQuizAnswersTag(note: String?): String? {
+        if (note.isNullOrBlank()) return null
+        return Regex("""\[\[QA:[0-9-]*\|[01-]*\]\]""").find(note)?.value
+    }
+
+    fun stripAutoQuizAnswersTag(note: String?): String {
+        if (note.isNullOrBlank()) return ""
+        return note.replace(QUIZ_ANSWERS_TAG_REGEX, "").trim()
+    }
+
+    fun parseAutoQuizAnswersFromNote(quiz: AutoWeeklyQuiz, note: String?): AutoQuizDraft? {
+        if (note.isNullOrBlank()) return null
+        val match = Regex("""\[\[QA:([0-9-]*)\|([01-]*)\]\]""").find(note) ?: return null
+        val mcqStr = match.groupValues.getOrNull(1).orEmpty()
+        val tfStr = match.groupValues.getOrNull(2).orEmpty()
+        val mcqMap = mutableMapOf<String, Int>()
+        val tfMap = mutableMapOf<String, Boolean>()
+        quiz.mcq.forEachIndexed { idx, q ->
+            val ch = mcqStr.getOrNull(idx)
+            if (ch != null && ch in '0'..'9') {
+                val n = ch - '0'
+                if (n < q.options.size) {
+                    mcqMap[q.id] = n
+                }
+            }
+        }
+        quiz.tf.forEachIndexed { idx, q ->
+            when (tfStr.getOrNull(idx)) {
+                '1' -> tfMap[q.id] = true
+                '0' -> tfMap[q.id] = false
+            }
+        }
+        return AutoQuizDraft(mcqAnswers = mcqMap, tfAnswers = tfMap)
     }
 
     private const val PREFS_DRAFTS = "tariq_auto_quiz_drafts_v1"
@@ -519,7 +596,8 @@ object AutoContentBank {
         }
 
         val canAttempt = !isApproved && remainingAttempts > 0 && !needsAdminApprovalForRetry
-        val canReviewAnswers = isApproved || (sub != null && remainingAttempts == 0)
+        val reviewAllowedByAdmin = isQuizReviewAllowedFromAdminNote(sub?.adminNote)
+        val canReviewAnswers = isApproved && reviewAllowedByAdmin
 
         return UserAutoQuizState(
             submission = sub,
@@ -537,6 +615,7 @@ object AutoContentBank {
             retryApprovalReason = retryApproval.reason,
             needsAdminApprovalForRetry = needsAdminApprovalForRetry,
             canAttempt = canAttempt,
+            reviewAllowedByAdmin = reviewAllowedByAdmin,
             canReviewAnswers = canReviewAnswers
         )
     }

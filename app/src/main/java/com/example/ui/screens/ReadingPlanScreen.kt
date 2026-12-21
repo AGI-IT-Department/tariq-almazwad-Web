@@ -756,25 +756,55 @@ fun ReadingPlanScreen(
                                                     )
                                                 }
                                             }
-                                            OutlinedButton(
-                                                onClick = { activeAutoQuiz = PlanAutoQuizState(weekNumber = selectedWeek) },
-                                                shape = RoundedCornerShape(10.dp),
-                                                border = BorderStroke(1.dp, accentTeal.copy(alpha = 0.45f)),
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Visibility,
-                                                    contentDescription = null,
-                                                    tint = accentTeal,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text(
-                                                    text = "مراجعة الإجابات",
-                                                    fontSize = 11.sp,
-                                                    color = accentTeal,
-                                                    fontWeight = FontWeight.Bold
-                                                )
+                                            if (selectedQuizState.canReviewAnswers) {
+                                                Button(
+                                                    onClick = { activeAutoQuiz = PlanAutoQuizState(weekNumber = selectedWeek) },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    colors = ButtonDefaults.buttonColors(containerColor = MidnightTeal),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("plan_review_auto_quiz_w$selectedWeek")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Visibility,
+                                                        contentDescription = null,
+                                                        tint = BrightGold,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(
+                                                        text = "مراجعة إجاباتك النهائية",
+                                                        fontSize = 11.sp,
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            } else {
+                                                Surface(
+                                                    color = MaterialTheme.colorScheme.surface,
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Lock,
+                                                            contentDescription = null,
+                                                            tint = WarmGold,
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
+                                                        Text(
+                                                            text = "مراجعة الإجابات مغلقة",
+                                                            fontSize = 10.5.sp,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -894,27 +924,31 @@ fun ReadingPlanScreen(
                                                     }
                                                 }
                                                 else -> {
-                                                    OutlinedButton(
-                                                        onClick = { activeAutoQuiz = PlanAutoQuizState(weekNumber = selectedWeek) },
+                                                    Surface(
+                                                        color = MaterialTheme.colorScheme.surface,
                                                         shape = RoundedCornerShape(10.dp),
-                                                        border = BorderStroke(1.dp, accentTeal.copy(alpha = 0.45f)),
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .heightIn(min = 42.dp)
+                                                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                        modifier = Modifier.fillMaxWidth()
                                                     ) {
-                                                        Icon(
-                                                            imageVector = Icons.Filled.Visibility,
-                                                            contentDescription = null,
-                                                            tint = accentTeal,
-                                                            modifier = Modifier.size(15.dp)
-                                                        )
-                                                        Spacer(modifier = Modifier.width(6.dp))
-                                                        Text(
-                                                            text = "مراجعة الإجابات (${selectedQuizState.maxAttempts}/${selectedQuizState.maxAttempts})",
-                                                            fontSize = 11.5.sp,
-                                                            color = accentTeal,
-                                                            fontWeight = FontWeight.Bold
-                                                        )
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.Center
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Filled.HourglassTop,
+                                                                contentDescription = null,
+                                                                tint = WarmGold,
+                                                                modifier = Modifier.size(15.dp)
+                                                            )
+                                                            Spacer(modifier = Modifier.width(6.dp))
+                                                            Text(
+                                                                text = "استُخدمت الـ ${selectedQuizState.maxAttempts} محاولات — بانتظار اعتماد الأدمن",
+                                                                fontSize = 11.sp,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }

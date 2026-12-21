@@ -12,9 +12,11 @@ import {
   Clock,
   Cloud,
   CloudOff,
+  Copy,
   Download,
   Edit3,
   Eye,
+  EyeOff,
   FileSpreadsheet,
   Gift,
   Lock,
@@ -24,6 +26,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Share2,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -49,14 +52,18 @@ import {
   type AutoWeeklyQuiz,
   extractQuizWeekFromPeriodKey,
   getAllAutoWeeklyQuizzes,
+  getAutoWeeklyQuiz,
   getEnabledQuizWeeks,
   getMaxQuizAttempts,
   getTodayAutoDevotion,
+  isQuizReviewAllowedFromAdminNote,
   parseQuizAttemptsFromNote,
   parseQuizRetryApprovalFromAdminNote,
   parseQuizRetryRequestFromNote,
   requiresAdminRetryApproval,
+  stripAutoQuizAnswersTag,
 } from '../lib/autoContent';
+import { buildTop50LeaderboardShareMessage } from '../lib/leaderboardShare';
 import { AutoWeeklyQuizModal } from '../components/AutoWeeklyQuizModal';
 import { AdminAnalyticsTab } from '../components/AdminAnalyticsTab';
 import { AdminReminderModal } from '../components/AdminReminderModal';
@@ -148,6 +155,7 @@ interface AdminDashboardScreenProps {
     submissionId?: string,
     targetAttempt?: number
   ) => Promise<boolean>;
+  onSetQuizReviewVisibility: (submissionId: string, allowed: boolean) => Promise<boolean>;
   onSendAdminReminder: (
     scope: AdminReminderScope,
     targetUserIds: string[],
@@ -194,6 +202,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   onUpdateTask,
   onToggleQuizWeek,
   onApproveQuizRetry,
+  onSetQuizReviewVisibility,
   onSendAdminReminder,
   onExportCsv,
   deletedUsers = [],
@@ -370,6 +379,8 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             referralCodeByUserId={referralCodeByUserId}
             onAdminUnlinkReferral={onAdminUnlinkReferral}
             onUpdateSubmissionStatus={onUpdateSubmissionStatus}
+            onSetQuizReviewVisibility={onSetQuizReviewVisibility}
+            onFeedback={onFeedback}
             onApproveQuizRetryClick={(sub, weekNumber, requestedReason) =>
               setRetryApprovalTarget({ submission: sub, weekNumber, requestedReason })
             }
@@ -1267,11 +1278,15 @@ const PendingQueueTab: React.FC<{
                                       : `✓ تم استهلاك المحاولة ${retryApproval.grantedAttempt} (إضافية) — السبب: «${retryApproval.reason}»`}
                                   </div>
                                 )}
-                                {sub.note.trim() && (
-                                  <div className="rounded-lg bg-parchment-variant/65 px-2.5 py-1.5 text-[11px] text-ink-deep">
-                                    ملاحظة: {sub.note}
-                                  </div>
-                                )}
+                                {(() => {
+                                  const cleanNote = stripAutoQuizAnswersTag(sub.note).trim();
+                                  if (!cleanNote) return null;
+                                  return (
+                                    <div className="rounded-lg bg-parchment-variant/65 px-2.5 py-1.5 text-[11px] text-ink-deep">
+                                      ملاحظة: {cleanNote}
+                                    </div>
+                                  );
+                                })()}
 
                                 {(() => {
                                   const attemptScores = isQuizSubmission
@@ -1598,6 +1613,8 @@ const LeaderboardUsersTab: React.FC<{
     overridePoints?: number,
     selectedAttemptNumber?: number
   ) => void;
+  onSetQuizReviewVisibility: (submissionId: string, allowed: boolean) => Promise<boolean>;
+  onFeedback: (msg: string) => void;
   onApproveQuizRetryClick: (
     sub: TaskSubmission,
     weekNumber: number,
@@ -1628,6 +1645,8 @@ const LeaderboardUsersTab: React.FC<{
   referralCodeByUserId,
   onAdminUnlinkReferral,
   onUpdateSubmissionStatus,
+  onSetQuizReviewVisibility,
+  onFeedback,
   onApproveQuizRetryClick,
   onAddUserClick,
   onOpenReminderClick,
@@ -1643,6 +1662,13 @@ const LeaderboardUsersTab: React.FC<{
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<SubmissionFilterKey>('approved');
+  const [showTop50ShareModal, setShowTop50ShareModal] = useState(false);
+  const [copiedTop50, setCopiedTop50] = useState(false);
+  const [reviewPreviewTarget, setReviewPreviewTarget] = useState<{
+    userName: string;
+    weekNumber: number;
+    submission: TaskSubmission;
+  } | null>(null);
 
   const activeTasks = useMemo(
     () => sortTasksInAppDisplayOrder(allTasks.filter((t) => t.isActive)),
@@ -1872,8 +1898,126 @@ const LeaderboardUsersTab: React.FC<{
     return map;
   }, [allUsers, allSubmissions]);
 
+  const top50ShareMessage = useMemo(
+    () => buildTop50LeaderboardShareMessage(entries, 50),
+    [entries]
+  );
+
+  const handleCopyTop50 = async () => {
+    try {
+      await navigator.clipboard.writeText(top50ShareMessage);
+      setCopiedTop50(true);
+      onFeedback('تم نسخ قائمة الأبطال (1–50) بدون درجات — جاهزة للصق على الجروب 📋');
+      window.setTimeout(() => setCopiedTop50(false), 2400);
+    } catch {
+      onFeedback('تعذّر النسخ التلقائي — يمكنك نسخ النص مباشرة من الصندوق');
+    }
+  };
+
+  const handleShareTop50WhatsApp = () => {
+    const waUrl = `https://wa.me/?text=${encodeURIComponent(top50ShareMessage)}`;
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleShareTop50Native = async () => {
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: 'قائمة أبطال تحدي طريق المزود (1–50)',
+          text: top50ShareMessage,
+        });
+        return;
+      } catch {
+        // User canceled or native share unsupported; fall back to WhatsApp
+      }
+    }
+    handleShareTop50WhatsApp();
+  };
+
   return (
     <div className="space-y-2.5">
+      {reviewPreviewTarget && (
+        <AutoWeeklyQuizModal
+          quiz={getAutoWeeklyQuiz(reviewPreviewTarget.weekNumber)}
+          userId={reviewPreviewTarget.submission.userId}
+          adminPreview
+          completedPoints={reviewPreviewTarget.submission.points}
+          reviewParticipantName={reviewPreviewTarget.userName}
+          reviewSubmissionNote={reviewPreviewTarget.submission.note}
+          onClose={() => setReviewPreviewTarget(null)}
+        />
+      )}
+
+      {showTop50ShareModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-midnight-dark/70 p-3 backdrop-blur-xs"
+          onClick={() => setShowTop50ShareModal(false)}
+        >
+          <div
+            data-testid="admin_share_top50_modal"
+            className="flex max-h-[88dvh] w-full max-w-[540px] flex-col overflow-hidden rounded-[22px] border border-gold-warm/45 bg-parchment shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 bg-midnight px-4 py-3 text-white">
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-gold-bright">
+                  مشاركة قائمة الأبطال (1–50) 🏆
+                </h3>
+                <p className="text-[11px] text-white/85">
+                  الترتيب فقط بدون درجات — صيغة محمّسة جاهزة لجروب المتحدين
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowTop50ShareModal(false)}
+                aria-label="إغلاق"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3.5">
+              <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-bold text-ink-muted">
+                <span>
+                  عدد الأبطال في القائمة: {Math.min(entries.length, 50)} من {entries.length}
+                </span>
+                <span className="rounded-full bg-status-approvedBg px-2 py-0.5 text-[10px] font-extrabold text-status-approved">
+                  بدون ظهور درجات ✓
+                </span>
+              </div>
+              <pre
+                dir="rtl"
+                className="whitespace-pre-wrap rounded-2xl border border-parchment-outline bg-white p-3.5 font-sans text-xs leading-relaxed text-ink-deep shadow-2xs select-all"
+              >
+                {top50ShareMessage}
+              </pre>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 border-t border-parchment-border bg-white p-3">
+              <button
+                type="button"
+                data-testid="share_top50_whatsapp_button"
+                onClick={handleShareTop50Native}
+                className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-status-approved px-3 text-xs font-extrabold text-white shadow-xs transition hover:opacity-95 active:scale-[0.98]"
+              >
+                <Share2 className="h-4 w-4" />
+                <span>مشاركة على واتساب</span>
+              </button>
+              <button
+                type="button"
+                data-testid="copy_top50_button"
+                onClick={() => void handleCopyTop50()}
+                className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-midnight/30 bg-midnight px-3 text-xs font-extrabold text-gold-bright shadow-xs transition hover:opacity-95 active:scale-[0.98]"
+              >
+                {copiedTop50 ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                <span>{copiedTop50 ? 'تم النسخ ✓' : 'نسخ القائمة'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="space-y-2 rounded-[18px] bg-midnight p-3.5 text-white shadow-sm">
         <h2 className="text-base font-bold text-gold-bright">
           لوحة الأبطال الحصرية وإدارة الشباب 🏆
@@ -1924,10 +2068,19 @@ const LeaderboardUsersTab: React.FC<{
             type="button"
             onClick={onOpenReminderClick}
             data-testid="admin_open_reminder_button"
-            className="col-span-2 flex h-12 items-center justify-center gap-1.5 rounded-xl border border-gold-bright/55 bg-white/12 px-2.5 text-xs font-bold text-gold-bright transition hover:bg-white/20 active:scale-[0.99]"
+            className="col-span-1 flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl border border-gold-bright/55 bg-white/12 px-1 text-[10px] font-extrabold text-gold-bright transition hover:bg-white/20 active:scale-[0.99]"
           >
-            <BellRing className="h-4 w-4 shrink-0" />
-            <span className="truncate">تذكير المتأخرين 🔔</span>
+            <BellRing className="h-3.5 w-3.5 shrink-0" />
+            <span className="max-w-full truncate leading-tight">تذكير المتأخرين</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowTop50ShareModal(true)}
+            data-testid="admin_share_top50_button"
+            className="col-span-1 flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl border border-emerald-300/70 bg-emerald-500/25 px-1 text-[10px] font-extrabold text-emerald-100 transition hover:bg-emerald-500/35 active:scale-[0.99]"
+          >
+            <Share2 className="h-3.5 w-3.5 shrink-0 text-emerald-200" />
+            <span className="max-w-full truncate leading-tight">مشاركة الترتيب</span>
           </button>
         </div>
       </div>
@@ -2644,6 +2797,110 @@ const LeaderboardUsersTab: React.FC<{
                         );
                       })()}
 
+                      {/* Approved Weekly Quizzes — Admin Per-User & Per-Week Review Visibility */}
+                      {(() => {
+                        const approvedQuizzes = rawUserSubs
+                          .filter(
+                            (s) =>
+                              s.status === 'approved' &&
+                              extractQuizWeekFromPeriodKey(s.periodKey) !== null
+                          )
+                          .sort(
+                            (a, b) =>
+                              (extractQuizWeekFromPeriodKey(a.periodKey) ?? 0) -
+                              (extractQuizWeekFromPeriodKey(b.periodKey) ?? 0)
+                          );
+                        if (approvedQuizzes.length === 0) return null;
+
+                        return (
+                          <div className="space-y-1.5 rounded-xl border border-midnight/25 bg-white p-2">
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <p className="text-[11.5px] font-extrabold text-midnight">
+                                👁️ مراجعة إجابات المسابقات المعتمدة ({approvedQuizzes.length})
+                              </p>
+                              <span className="text-[10px] font-semibold text-ink-muted">
+                                تحكم بإظهار/إخفاء الصح والخطأ لهذا المشترك
+                              </span>
+                            </div>
+                            <div className="space-y-1">
+                              {approvedQuizzes.map((qSub) => {
+                                const w = extractQuizWeekFromPeriodKey(qSub.periodKey) ?? 1;
+                                const quizMeta = getAutoWeeklyQuiz(w);
+                                const reviewAllowed = isQuizReviewAllowedFromAdminNote(
+                                  qSub.adminNote
+                                );
+                                return (
+                                  <div
+                                    key={qSub.id}
+                                    data-testid={`quiz_review_control_${qSub.id}`}
+                                    className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-parchment-border bg-parchment/35 px-2 py-1.5"
+                                  >
+                                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                      <span className="text-[11px] font-extrabold text-midnight">
+                                        {quizMeta.titleAr}
+                                      </span>
+                                      <span className="rounded bg-gold-warm/20 px-1.5 py-0.5 text-[10px] font-extrabold text-midnight">
+                                        {qSub.points} / {quizMeta.maxPoints} ن
+                                      </span>
+                                      <span
+                                        className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                                          reviewAllowed
+                                            ? 'bg-status-approvedBg text-status-approved'
+                                            : 'bg-parchment-variant text-ink-muted'
+                                        }`}
+                                      >
+                                        {reviewAllowed ? 'ظاهرة للمشترك 👁️' : 'مخفية 🙈'}
+                                      </span>
+                                    </div>
+                                    <div className="flex shrink-0 items-center gap-1">
+                                      <button
+                                        type="button"
+                                        data-testid={`toggle_quiz_review_${qSub.id}`}
+                                        onClick={() =>
+                                          void onSetQuizReviewVisibility(qSub.id, !reviewAllowed)
+                                        }
+                                        className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-[10.5px] font-extrabold transition ${
+                                          reviewAllowed
+                                            ? 'border border-status-rejected/45 bg-white text-status-rejected hover:bg-status-rejectedBg'
+                                            : 'bg-midnight text-gold-bright hover:opacity-95'
+                                        }`}
+                                      >
+                                        {reviewAllowed ? (
+                                          <>
+                                            <EyeOff className="h-3 w-3" />
+                                            <span>إخفاء الإجابات</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Eye className="h-3 w-3" />
+                                            <span>إظهار للمشترك</span>
+                                          </>
+                                        )}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        data-testid={`preview_user_quiz_${qSub.id}`}
+                                        onClick={() =>
+                                          setReviewPreviewTarget({
+                                            userName: entry.user.fullName,
+                                            weekNumber: w,
+                                            submission: qSub,
+                                          })
+                                        }
+                                        className="inline-flex h-7 items-center gap-1 rounded-md border border-midnight/25 bg-white px-2 text-[10.5px] font-bold text-midnight hover:bg-parchment-variant"
+                                      >
+                                        <BookOpen className="h-3 w-3" />
+                                        <span>معاينة</span>
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })()}
+
                       {/* Participant Submissions Breakdown & Single-Row Controls */}
                       <div className="space-y-1.5 rounded-xl border border-parchment-border bg-white p-2">
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -2768,14 +3025,18 @@ const LeaderboardUsersTab: React.FC<{
                                       <span className="shrink-0 text-[10px] text-ink-muted">
                                         {formatTimestampArabic(sub.submittedAt)}
                                       </span>
-                                      {sub.note.trim() && (
-                                        <span
-                                          title={sub.note.trim()}
-                                          className="max-w-full truncate text-[10.5px] text-ink-muted sm:max-w-[260px]"
-                                        >
-                                          «{sub.note.trim()}»
-                                        </span>
-                                      )}
+                                      {(() => {
+                                        const cleanSubNote = stripAutoQuizAnswersTag(sub.note).trim();
+                                        if (!cleanSubNote) return null;
+                                        return (
+                                          <span
+                                            title={cleanSubNote}
+                                            className="max-w-full truncate text-[10.5px] text-ink-muted sm:max-w-[260px]"
+                                          >
+                                            «{cleanSubNote}»
+                                          </span>
+                                        );
+                                      })()}
                                     </div>
 
                                     <div className="flex shrink-0 items-center gap-1">

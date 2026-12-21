@@ -49,18 +49,23 @@ import {
   buildRetryRequestTag,
   buildRetryUsedAdminNote,
   clearAutoQuizDraft,
+  encodeAutoQuizAnswersTag,
   extractQuizWeekFromPeriodKey,
+  extractRawAutoQuizAnswersTag,
   findUserAutoQuizSubmission,
   getAutoWeeklyQuiz,
   getMaxQuizAttempts,
   getTodayAutoDevotion,
   getUserAutoQuizState,
+  isQuizReviewAllowedFromAdminNote,
+  loadAutoQuizDraft,
   parseQuizAttemptsFromNote,
   parseQuizRetryApprovalFromAdminNote,
   parseQuizRetryRequestFromNote,
   recordAutoQuizAttemptScore,
   requiresAdminRetryApproval,
   sanitizeQuizReason,
+  withQuizReviewAllowedInAdminNote,
   withToggledQuizWeek,
 } from '../lib/autoContent';
 import {
@@ -1343,7 +1348,7 @@ export function useChallengeApp() {
       totalItems: number,
       earnedPoints: number,
       preferredTaskId = 'task_weekly_exam_incarnation',
-      options?: { attemptNumber?: number; timedOut?: boolean }
+      options?: { attemptNumber?: number; timedOut?: boolean; answersTag?: string }
     ): Promise<boolean> => {
       if (!activeUser) return false;
       const today = todayFastDate();
@@ -1476,6 +1481,20 @@ export function useChallengeApp() {
             ? buildRetryUsedAdminNote(retryReasonUsed, attemptNum)
             : '';
 
+      const prevAnswersTag = extractRawAutoQuizAnswersTag(existing?.note);
+      const localDraft = loadAutoQuizDraft(activeUser.id, weekNumber);
+      const hasLocalDraftAnswers =
+        Object.keys(localDraft.mcqAnswers).length > 0 ||
+        Object.keys(localDraft.tfAnswers).length > 0;
+      const currentAnswersTag =
+        options?.answersTag?.trim() ||
+        (hasLocalDraftAnswers ? encodeAutoQuizAnswersTag(quiz, localDraft) : null);
+      const shouldUseNewAnswers = !existing || safePoints >= existing.points || !prevAnswersTag;
+      const finalAnswersTag = shouldUseNewAnswers
+        ? (currentAnswersTag ?? prevAnswersTag)
+        : prevAnswersTag;
+      const answersSuffix = finalAnswersTag ? ` • ${finalAnswersTag}` : '';
+
       const submission: TaskSubmission = {
         id: existing?.id ?? generateUuid(),
         userId: activeUser.id,
@@ -1485,7 +1504,7 @@ export function useChallengeApp() {
         points: bestPoints,
         periodKey,
         submissionDate: toIsoString(today),
-        note: `المحاولة ${attemptNum}/${maxAttempts} • أعلى نتيجة: ${bestPoints}/${quiz.maxPoints} (${bestCorrect}/${totalItems} صحيح) • هذه المحاولة: ${safePoints} نقطة${scoresSummary}${retryReasonNote}${timeoutLabel} • بانتظار اعتماد الأدمن`,
+        note: `المحاولة ${attemptNum}/${maxAttempts} • أعلى نتيجة: ${bestPoints}/${quiz.maxPoints} (${bestCorrect}/${totalItems} صحيح) • هذه المحاولة: ${safePoints} نقطة${scoresSummary}${retryReasonNote}${timeoutLabel} • بانتظار اعتماد الأدمن${answersSuffix}`,
         status: 'pending',
         adminNote: nextAdminNote,
         submittedAt: now,
@@ -1689,6 +1708,47 @@ export function useChallengeApp() {
     [users, submissions, tasks, showToast]
   );
 
+  const setQuizReviewVisibility = useCallback(
+    async (submissionId: string, allowed: boolean): Promise<boolean> => {
+      const existing = submissions.find((s) => s.id === submissionId);
+      if (!existing) {
+        showToast('المشاركة غير موجودة');
+        return false;
+      }
+      if (existing.status !== 'approved') {
+        showToast('يجب اعتماد المسابقة أولاً قبل إظهار مراجعة الإجابات للمشترك');
+        return false;
+      }
+      const nextAdminNote = withQuizReviewAllowedInAdminNote(existing.adminNote, allowed);
+      const updated: TaskSubmission = {
+        ...existing,
+        adminNote: nextAdminNote,
+      };
+
+      if (supabaseClient.isConfigured) {
+        try {
+          await supabaseClient.upsertSubmission(updated);
+        } catch (err) {
+          showToast(
+            `تعذر تحديث صلاحية مراجعة الإجابات في Supabase: ${err instanceof Error ? err.message : ''}`
+          );
+          return false;
+        }
+      }
+
+      const nextSubs = submissions.map((s) => (s.id === submissionId ? updated : s));
+      setSubmissions(nextSubs);
+      localStore.saveSubmissions(nextSubs);
+      showToast(
+        allowed
+          ? `تم إظهار مراجعة إجابات «${existing.taskTitle}» للمشارك ${existing.userName} 👁️`
+          : `تم إخفاء مراجعة إجابات «${existing.taskTitle}» عن المشارك ${existing.userName} 🙈`
+      );
+      return true;
+    },
+    [submissions, showToast]
+  );
+
   // Admin actions
   const openAdmin = useCallback(() => setIsAdminOpen(true), []);
   const closeAdmin = useCallback(() => setIsAdminOpen(false), []);
@@ -1768,15 +1828,17 @@ export function useChallengeApp() {
               (_m, total) => `(${Math.round(nextPoints / 2)}/${total})`
             )
           : existing.taskTitle;
+      const wasReviewAllowed = isQuizReviewAllowedFromAdminNote(existing.adminNote);
+      const baseAdminNote =
+        adminNote.trim() ||
+        attemptNote ||
+        (approve ? 'أحسنت! ربنا يبارك تعبك' : 'يرجى مراجعة المهمة وإعادة الإرسال');
       const updated: TaskSubmission = {
         ...existing,
         taskTitle: updatedTitle,
         points: nextPoints,
         status: approve ? 'approved' : 'rejected',
-        adminNote:
-          adminNote.trim() ||
-          attemptNote ||
-          (approve ? 'أحسنت! ربنا يبارك تعبك' : 'يرجى مراجعة المهمة وإعادة الإرسال'),
+        adminNote: withQuizReviewAllowedInAdminNote(baseAdminNote, approve && wasReviewAllowed),
         reviewedAt: Date.now(),
       };
 
@@ -1839,19 +1901,24 @@ export function useChallengeApp() {
             )
           : existing.taskTitle;
 
+      const wasReviewAllowed = isQuizReviewAllowedFromAdminNote(existing.adminNote);
+      const baseAdminNote =
+        adminNote.trim() ||
+        attemptNote ||
+        (newStatus === 'approved'
+          ? 'أحسنت! ربنا يبارك تعبك'
+          : newStatus === 'pending'
+            ? 'تمت إعادة المهمة لحالة قيد المراجعة بواسطة الخادم'
+            : 'يرجى مراجعة المهمة وإعادة الإرسال');
       const updated: TaskSubmission = {
         ...existing,
         taskTitle: updatedTitle,
         points: nextPoints,
         status: newStatus,
-        adminNote:
-          adminNote.trim() ||
-          attemptNote ||
-          (newStatus === 'approved'
-            ? 'أحسنت! ربنا يبارك تعبك'
-            : newStatus === 'pending'
-              ? 'تمت إعادة المهمة لحالة قيد المراجعة بواسطة الخادم'
-              : 'يرجى مراجعة المهمة وإعادة الإرسال'),
+        adminNote: withQuizReviewAllowedInAdminNote(
+          baseAdminNote,
+          newStatus === 'approved' && wasReviewAllowed
+        ),
         reviewedAt: newStatus === 'pending' ? null : Date.now(),
       };
 
@@ -2707,6 +2774,7 @@ export function useChallengeApp() {
     submitAutoQuizResult,
     requestQuizRetry,
     approveQuizRetry,
+    setQuizReviewVisibility,
     openAdmin,
     closeAdmin,
     unlockAdmin,
