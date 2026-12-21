@@ -111,6 +111,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -2790,17 +2791,17 @@ private fun AdminLeaderboardAndUsersTab(
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         // Button 1 (1f): Add Participant
                         Button(
                             onClick = onAddUserClick,
                             colors = ButtonDefaults.buttonColors(containerColor = WarmGold),
                             shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .heightIn(min = 50.dp)
                                 .testTag("admin_add_new_user_button")
                         ) {
                             Column(
@@ -2811,15 +2812,17 @@ private fun AdminLeaderboardAndUsersTab(
                                     Icons.Filled.PersonAdd,
                                     contentDescription = null,
                                     tint = MidnightTealDark,
-                                    modifier = Modifier.size(15.dp)
+                                    modifier = Modifier.size(14.dp)
                                 )
                                 Text(
                                     text = "إضافة مشترك",
-                                    fontSize = 9.5.sp,
+                                    fontSize = 8.sp,
+                                    lineHeight = 10.sp,
+                                    letterSpacing = (-0.15).sp,
                                     color = MidnightTealDark,
                                     fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2
                                 )
                             }
                         }
@@ -2845,10 +2848,10 @@ private fun AdminLeaderboardAndUsersTab(
                                 contentColor = Color.White
                             ),
                             shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .heightIn(min = 50.dp)
                                 .testTag("admin_inactivity_toggle_button")
                         ) {
                             Column(
@@ -2863,7 +2866,7 @@ private fun AdminLeaderboardAndUsersTab(
                                         Icons.Filled.Schedule,
                                         contentDescription = null,
                                         tint = Color.White,
-                                        modifier = Modifier.size(14.dp)
+                                        modifier = Modifier.size(13.dp)
                                     )
                                     Surface(
                                         color = if (hasAtRisk) RejectedRed else Color.White.copy(alpha = 0.22f),
@@ -2871,20 +2874,22 @@ private fun AdminLeaderboardAndUsersTab(
                                     ) {
                                         Text(
                                             text = "${atRiskInactiveUsers.size}",
-                                            fontSize = 8.5.sp,
+                                            fontSize = 8.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             color = Color.White,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 0.5.dp)
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
                                         )
                                     }
                                 }
                                 Text(
                                     text = "غير متفاعلين",
-                                    fontSize = 9.5.sp,
+                                    fontSize = 8.sp,
+                                    lineHeight = 10.sp,
+                                    letterSpacing = (-0.15).sp,
                                     color = Color.White,
                                     fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2
                                 )
                             }
                         }
@@ -2898,10 +2903,10 @@ private fun AdminLeaderboardAndUsersTab(
                                 contentColor = BrightGold
                             ),
                             shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .heightIn(min = 50.dp)
                                 .testTag("admin_open_reminder_button")
                         ) {
                             Column(
@@ -2912,15 +2917,17 @@ private fun AdminLeaderboardAndUsersTab(
                                     Icons.Filled.NotificationsActive,
                                     contentDescription = null,
                                     tint = BrightGold,
-                                    modifier = Modifier.size(15.dp)
+                                    modifier = Modifier.size(14.dp)
                                 )
                                 Text(
                                     text = "تذكير المتأخرين",
-                                    fontSize = 9.5.sp,
+                                    fontSize = 8.sp,
+                                    lineHeight = 10.sp,
+                                    letterSpacing = (-0.15).sp,
                                     color = BrightGold,
                                     fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2
                                 )
                             }
                         }
@@ -2934,10 +2941,10 @@ private fun AdminLeaderboardAndUsersTab(
                                 contentColor = Color.White
                             ),
                             shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .heightIn(min = 50.dp)
                                 .testTag("admin_share_top50_button")
                         ) {
                             Column(
@@ -2948,15 +2955,17 @@ private fun AdminLeaderboardAndUsersTab(
                                     Icons.Filled.Share,
                                     contentDescription = "مشاركة الترتيب",
                                     tint = Color(0xFFA7F3D0),
-                                    modifier = Modifier.size(15.dp)
+                                    modifier = Modifier.size(14.dp)
                                 )
                                 Text(
                                     text = "مشاركة الترتيب",
-                                    fontSize = 9.5.sp,
+                                    fontSize = 8.sp,
+                                    lineHeight = 10.sp,
+                                    letterSpacing = (-0.15).sp,
                                     color = Color(0xFFECFDF5),
                                     fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2
                                 )
                             }
                         }

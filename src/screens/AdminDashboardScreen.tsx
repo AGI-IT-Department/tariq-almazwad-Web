@@ -2027,22 +2027,22 @@ const LeaderboardUsersTab: React.FC<{
             ? 'الوضع التجريبي مفعل حالياً 🧪 • اضغط على أي اسم لفتح التفاصيل والإجراءات.'
             : 'الترتيب الرسمي الحصري (30/11/2026 — 5/1/2027) • يُحذف تلقائياً من يتجاوز 7 أيام بدون تفاعل بعد تنبيه يوم 6 و 7.'}
         </p>
-        <div className="grid grid-cols-4 gap-1.5">
+        <div className="grid grid-cols-4 gap-1 sm:gap-1.5">
           <button
             type="button"
             onClick={onAddUserClick}
             data-testid="admin_add_new_user_button"
-            className="col-span-1 flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl bg-gold-warm px-1 text-[10px] font-extrabold text-midnight-dark transition hover:bg-gold-bright active:scale-[0.99]"
+            className="col-span-1 flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl bg-gold-warm px-0.5 py-1 text-center text-[8.5px] font-extrabold leading-[1.15] text-midnight-dark transition hover:bg-gold-bright active:scale-[0.99] sm:px-1 sm:text-[10px]"
           >
             <UserPlus className="h-3.5 w-3.5 shrink-0" />
-            <span className="max-w-full truncate leading-tight">إضافة مشترك</span>
+            <span>إضافة مشترك</span>
           </button>
           <button
             type="button"
             onClick={() => setShowInactivityPanel((v) => !v)}
             data-testid="admin_inactivity_toggle_button"
             aria-expanded={showInactivityPanel}
-            className={`col-span-1 flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl border px-1 text-[10px] font-extrabold transition active:scale-[0.99] ${
+            className={`col-span-1 flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl border px-0.5 py-1 text-center text-[8.5px] font-extrabold leading-[1.15] transition active:scale-[0.99] sm:px-1 sm:text-[10px] ${
               showInactivityPanel
                 ? 'border-rose-300 bg-rose-600 text-white shadow-xs'
                 : atRiskInactiveUsers.length > 0
@@ -2053,7 +2053,7 @@ const LeaderboardUsersTab: React.FC<{
             <div className="flex items-center gap-1">
               <Clock className="h-3.5 w-3.5 shrink-0" />
               <span
-                className={`rounded-full px-1.5 py-0 text-[9px] font-extrabold ${
+                className={`rounded-full px-1 py-0 text-[8.5px] font-extrabold ${
                   atRiskInactiveUsers.length > 0
                     ? 'bg-rose-500 text-white'
                     : 'bg-white/20 text-white'
@@ -2062,25 +2062,25 @@ const LeaderboardUsersTab: React.FC<{
                 {atRiskInactiveUsers.length}
               </span>
             </div>
-            <span className="max-w-full truncate leading-tight">غير متفاعلين</span>
+            <span>غير متفاعلين</span>
           </button>
           <button
             type="button"
             onClick={onOpenReminderClick}
             data-testid="admin_open_reminder_button"
-            className="col-span-1 flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl border border-gold-bright/55 bg-white/12 px-1 text-[10px] font-extrabold text-gold-bright transition hover:bg-white/20 active:scale-[0.99]"
+            className="col-span-1 flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl border border-gold-bright/55 bg-white/12 px-0.5 py-1 text-center text-[8.5px] font-extrabold leading-[1.15] text-gold-bright transition hover:bg-white/20 active:scale-[0.99] sm:px-1 sm:text-[10px]"
           >
             <BellRing className="h-3.5 w-3.5 shrink-0" />
-            <span className="max-w-full truncate leading-tight">تذكير المتأخرين</span>
+            <span>تذكير المتأخرين</span>
           </button>
           <button
             type="button"
             onClick={() => setShowTop50ShareModal(true)}
             data-testid="admin_share_top50_button"
-            className="col-span-1 flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl border border-emerald-300/70 bg-emerald-500/25 px-1 text-[10px] font-extrabold text-emerald-100 transition hover:bg-emerald-500/35 active:scale-[0.99]"
+            className="col-span-1 flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl border border-emerald-300/70 bg-emerald-500/25 px-0.5 py-1 text-center text-[8.5px] font-extrabold leading-[1.15] text-emerald-100 transition hover:bg-emerald-500/35 active:scale-[0.99] sm:px-1 sm:text-[10px]"
           >
             <Share2 className="h-3.5 w-3.5 shrink-0 text-emerald-200" />
-            <span className="max-w-full truncate leading-tight">مشاركة الترتيب</span>
+            <span>مشاركة الترتيب</span>
           </button>
         </div>
       </div>
