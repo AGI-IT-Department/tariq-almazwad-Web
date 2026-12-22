@@ -98,6 +98,7 @@ export const App: React.FC = () => {
           onExportCsv={app.exportLeaderboardCsv}
           deletedUsers={app.deletedUsers}
           onExportDeletedUsers={app.exportDeletedUsersExcel}
+          onRestoreDeletedUser={app.adminRestoreDeletedUser}
           onChangeAdminPin={app.changeAdminPin}
           referralCodeByUserId={app.referralCodeByUserId}
           onAdminUnlinkReferral={app.adminUnlinkReferral}

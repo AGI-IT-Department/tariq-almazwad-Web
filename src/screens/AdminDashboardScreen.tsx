@@ -167,6 +167,7 @@ interface AdminDashboardScreenProps {
   onExportCsv: (excludeInactiveZeroPoints: boolean) => void;
   deletedUsers?: DeletedUserRecord[];
   onExportDeletedUsers?: (records?: DeletedUserRecord[]) => void;
+  onRestoreDeletedUser?: (record: DeletedUserRecord, overridePin?: string) => Promise<boolean>;
   onChangeAdminPin: (currentPin: string, newPin: string) => Promise<boolean>;
   referralCodeByUserId?: Map<string, string>;
   onAdminUnlinkReferral?: (linkSubmissionId: string) => void;
@@ -207,6 +208,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   onExportCsv,
   deletedUsers = [],
   onExportDeletedUsers,
+  onRestoreDeletedUser,
   onChangeAdminPin,
   referralCodeByUserId,
   onAdminUnlinkReferral,
@@ -441,6 +443,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                 onExportDeletedUsers(recs);
               }
             }}
+            onRestoreDeletedUser={onRestoreDeletedUser}
             onChangeAdminPin={onChangeAdminPin}
             onFeedback={onFeedback}
           />
@@ -3401,6 +3404,7 @@ const ExportAndSetupTab: React.FC<{
   deletedUsers: DeletedUserRecord[];
   onExportCsv: (excludeInactiveZeroPoints: boolean) => void;
   onExportDeletedUsers: (records?: DeletedUserRecord[]) => void;
+  onRestoreDeletedUser?: (record: DeletedUserRecord, overridePin?: string) => Promise<boolean>;
   onChangeAdminPin: (currentPin: string, newPin: string) => Promise<boolean>;
   onFeedback: (msg: string) => void;
 }> = ({
@@ -3412,6 +3416,7 @@ const ExportAndSetupTab: React.FC<{
   deletedUsers,
   onExportCsv,
   onExportDeletedUsers,
+  onRestoreDeletedUser,
   onChangeAdminPin,
   onFeedback,
 }) => {
@@ -3426,6 +3431,46 @@ const ExportAndSetupTab: React.FC<{
 
   const [deletedReasonFilter, setDeletedReasonFilter] = useState<'all' | 'auto' | 'manual'>('all');
   const [deletedQuery, setDeletedQuery] = useState('');
+  const [restoreTarget, setRestoreTarget] = useState<DeletedUserRecord | null>(null);
+  const [restorePin, setRestorePin] = useState('');
+  const [isRestoring, setIsRestoring] = useState(false);
+
+  const openRestoreDialog = (rec: DeletedUserRecord) => {
+    setRestoreTarget(rec);
+    if (rec.pinHash && rec.pinHash.trim()) {
+      setRestorePin('');
+    } else {
+      const digits = (rec.phone || '')
+        .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+        .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+        .replace(/\D/g, '');
+      setRestorePin(digits.length >= 4 ? digits.slice(-4) : '1234');
+    }
+  };
+
+  const handleConfirmRestore = async () => {
+    if (!restoreTarget || !onRestoreDeletedUser || isRestoring) return;
+    const cleanPin = restorePin
+      .trim()
+      .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+      .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+    const hasSavedPin = Boolean(restoreTarget.pinHash && restoreTarget.pinHash.trim());
+    if (!hasSavedPin && !/^\d{4}$/.test(cleanPin)) {
+      onFeedback('يرجى إدخال رقم سري مكوّن من 4 أرقام للمشترك');
+      return;
+    }
+    if (cleanPin && !/^\d{4}$/.test(cleanPin)) {
+      onFeedback('الرقم السري يجب أن يتكون من 4 أرقام');
+      return;
+    }
+    setIsRestoring(true);
+    const ok = await onRestoreDeletedUser(restoreTarget, cleanPin || undefined);
+    setIsRestoring(false);
+    if (ok) {
+      setRestoreTarget(null);
+      setRestorePin('');
+    }
+  };
 
   const activeStats = useMemo(() => {
     const isTrialNow = FastCalendar.isTrialMode();
@@ -3757,22 +3802,36 @@ const ExportAndSetupTab: React.FC<{
                                 تاريخ الحذف: {formatTimestampArabic(rec.deletedAt)}
                               </p>
                             </div>
-                            {rec.phone && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const ok = openWhatsAppChat(
-                                    rec.phone,
-                                    `سلام ونعمة يا ${rec.fullName} ✝️✨\nنفتقدك جداً في «تحدي طريق المزود»! تقدر تسجّل من جديد وتكمل معنا الرحلة دلوقتي 💛`
-                                  );
-                                  if (!ok) onFeedback('رقم الموبايل غير صالح للواتساب');
-                                }}
-                                title="مراسلة عبر واتساب"
-                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 transition hover:bg-emerald-100"
-                              >
-                                <MessageCircle className="h-4 w-4" />
-                              </button>
-                            )}
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {onRestoreDeletedUser && (
+                                <button
+                                  type="button"
+                                  onClick={() => openRestoreDialog(rec)}
+                                  data-testid={`admin_restore_deleted_user_${rec.id}`}
+                                  title="استرجاع المشترك للسجل بنفس نقاطه"
+                                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-midnight px-2.5 text-[11px] font-extrabold text-white shadow-xs transition hover:bg-midnight/90"
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" />
+                                  <span>استرجاع للسجل</span>
+                                </button>
+                              )}
+                              {rec.phone && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const ok = openWhatsAppChat(
+                                      rec.phone,
+                                      `سلام ونعمة يا ${rec.fullName} ✝️✨\nنفتقدك جداً في «تحدي طريق المزود»! تقدر ترجع تكمل معنا الرحلة بنفس نقاطك دلوقتي 💛`
+                                    );
+                                    if (!ok) onFeedback('رقم الموبايل غير صالح للواتساب');
+                                  }}
+                                  title="مراسلة عبر واتساب"
+                                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 transition hover:bg-emerald-100"
+                                >
+                                  <MessageCircle className="h-4 w-4" />
+                                </button>
+                              )}
+                            </div>
                           </div>
 
                           <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 rounded-xl bg-white/90 px-2.5 py-2 text-[11px] text-ink-muted">
@@ -3825,6 +3884,128 @@ const ExportAndSetupTab: React.FC<{
           </div>
         )}
       </div>
+
+      {/* Restore Deleted Participant Confirmation Modal */}
+      {restoreTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+          onClick={() => {
+            if (!isRestoring) setRestoreTarget(null);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl border border-parchment-border bg-white p-5 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700">
+                  <RotateCcw className="h-5 w-5" />
+                </span>
+                <div>
+                  <h4 className="text-sm font-extrabold text-midnight">
+                    استرجاع المشترك للسجل
+                  </h4>
+                  <p className="text-[11px] text-ink-muted">
+                    إعادة تفعيل الحساب بنفس النقاط وكود الشير
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isRestoring}
+                onClick={() => setRestoreTarget(null)}
+                aria-label="إغلاق"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-ink-muted hover:bg-parchment-variant"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-1.5 rounded-2xl border border-parchment-border bg-parchment/45 p-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-ink-muted">الاسم:</span>
+                <strong className="text-midnight">{restoreTarget.fullName}</strong>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-ink-muted">النقاط التي ستعود لحسابه:</span>
+                <strong className="text-emerald-700">
+                  {restoreTarget.totalApprovedPoints} نقطة
+                </strong>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-ink-muted">الموبايل:</span>
+                <strong dir="ltr" className="text-ink-deep">
+                  {restoreTarget.phone || 'غير مسجل'}
+                </strong>
+              </div>
+              {restoreTarget.referralCode && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-ink-muted">كود الشير:</span>
+                  <strong dir="ltr" className="text-ink-deep">
+                    #{restoreTarget.referralCode}
+                  </strong>
+                </div>
+              )}
+            </div>
+
+            <p className="mt-3 text-[11.5px] leading-relaxed text-ink-muted">
+              سيعود المشترك فوراً إلى <strong>لوحة الأبطال والشباب</strong> بنفس رصيده (
+              <strong>{restoreTarget.totalApprovedPoints} نقطة</strong>) وكود الشير الخاص به، مع منحه{' '}
+              <strong>مهلة 7 أيام جديدة</strong> للتفاعل حتى لا يُحذف تلقائياً.
+            </p>
+
+            <div className="mt-3">
+              <label className="mb-1 block text-xs font-bold text-midnight">
+                {restoreTarget.pinHash
+                  ? 'الرقم السري للدخول (اختياري لتغييره — 4 أرقام)'
+                  : 'الرقم السري للدخول (4 أرقام)'}
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={4}
+                dir="ltr"
+                value={restorePin}
+                onChange={(e) => setRestorePin(e.target.value.slice(0, 4))}
+                placeholder={
+                  restoreTarget.pinHash
+                    ? 'اتركه فارغاً للإبقاء على كلمة السر الأصلية'
+                    : 'مثال: 1234'
+                }
+                data-testid="admin_restore_pin_input"
+                className="h-11 w-full rounded-xl border border-parchment-outline bg-parchment/30 px-3 text-center text-sm font-bold tracking-widest text-midnight outline-none focus:border-midnight focus:bg-white"
+              />
+              <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">
+                {restoreTarget.pinHash
+                  ? 'كلمة السر الأصلية محفوظة — اترك الخانة فارغة لو عايز يدخل بنفس رقمه السري القديم.'
+                  : 'هذا الحساب حُذف قبل حفظ كلمة السر الأصلية — يمكنك تعديل الرقم السري هنا وإرساله للمشترك ليدخل به فوراً.'}
+              </p>
+            </div>
+
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={isRestoring}
+                onClick={() => setRestoreTarget(null)}
+                className="h-10 rounded-xl border border-parchment-outline px-4 text-xs font-bold text-ink-muted hover:bg-parchment/60"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={isRestoring}
+                onClick={handleConfirmRestore}
+                data-testid="admin_confirm_restore_user_button"
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-midnight px-4 text-xs font-extrabold text-white shadow transition hover:bg-midnight/90 disabled:opacity-50"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>{isRestoring ? 'جارٍ الاسترجاع...' : 'تأكيد الاسترجاع للسجل'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Card 3: Change Admin Password (Collapsed by Default) */}
       <div className="overflow-hidden rounded-[20px] border border-parchment-border bg-white shadow-xs">

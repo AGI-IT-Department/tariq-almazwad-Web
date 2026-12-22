@@ -79,6 +79,7 @@ export interface DeletedUserRecord {
   pendingTasksCount: number;
   bonusPoints: number;
   lastActivityDate: string;
+  pinHash?: string;
 }
 
 export interface AppConfig {

@@ -77,6 +77,19 @@ export function evaluateUserInactivity(
   for (const sub of allSubmissions) {
     if (sub.userId !== user.id) continue;
     if (sub.status === 'rejected') continue;
+    if (sub.periodKey.startsWith('BONUS_RESTORE_')) {
+      const fromIso = parseIsoFastDate(sub.submissionDate);
+      if (fromIso && compareFastDate(fromIso, anchor) > 0) {
+        anchor = fromIso;
+      }
+      if (sub.submittedAt > 0) {
+        const fromTs = fastDateFromMillis(sub.submittedAt);
+        if (compareFastDate(fromTs, today) <= 0 && compareFastDate(fromTs, anchor) > 0) {
+          anchor = fromTs;
+        }
+      }
+      continue;
+    }
     if (isSystemOrBonusSubmission(sub)) continue;
     if (!isTrialNow && FastCalendar.isTrialSubmission(sub)) continue;
 

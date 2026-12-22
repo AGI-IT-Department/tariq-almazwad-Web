@@ -203,6 +203,11 @@ fun AdminDashboardScreen(
     ) -> Unit,
     onExportCsv: (Boolean) -> Unit,
     onExportDeletedUsers: (List<OfficialReadingPlan.DeletedUserRecord>?) -> Unit = {},
+    onRestoreDeletedUser: (
+        OfficialReadingPlan.DeletedUserRecord,
+        String?,
+        (Boolean) -> Unit
+    ) -> Unit = { _, _, _ -> },
     onChangeAdminPin: (String, String) -> Unit,
     onAdminUnlinkReferral: (String) -> Unit = {},
     onFeedback: (String) -> Unit,
@@ -1103,6 +1108,7 @@ fun AdminDashboardScreen(
                     deletedUsers = uiState.deletedUsers,
                     onExportCsv = onExportCsv,
                     onExportDeletedUsers = onExportDeletedUsers,
+                    onRestoreDeletedUser = onRestoreDeletedUser,
                     onChangeAdminPin = onChangeAdminPin,
                     onFeedback = onFeedback
                 )
@@ -5261,6 +5267,11 @@ private fun AdminExportAndSetupTab(
     deletedUsers: List<OfficialReadingPlan.DeletedUserRecord>,
     onExportCsv: (Boolean) -> Unit,
     onExportDeletedUsers: (List<OfficialReadingPlan.DeletedUserRecord>?) -> Unit,
+    onRestoreDeletedUser: (
+        OfficialReadingPlan.DeletedUserRecord,
+        String?,
+        (Boolean) -> Unit
+    ) -> Unit,
     onChangeAdminPin: (String, String) -> Unit,
     onFeedback: (String) -> Unit
 ) {
@@ -5275,6 +5286,165 @@ private fun AdminExportAndSetupTab(
 
     var deletedReasonFilter by remember { mutableStateOf("all") }
     var deletedQuery by remember { mutableStateOf("") }
+    var restoreTarget by remember { mutableStateOf<OfficialReadingPlan.DeletedUserRecord?>(null) }
+    var restorePin by remember { mutableStateOf("") }
+    var isRestoring by remember { mutableStateOf(false) }
+
+    fun openRestoreDialog(rec: OfficialReadingPlan.DeletedUserRecord) {
+        restoreTarget = rec
+        restorePin = if (rec.pinHash.isNotBlank()) {
+            ""
+        } else {
+            val digits = rec.phone.filter { it.isDigit() }
+            if (digits.length >= 4) digits.takeLast(4) else "1234"
+        }
+    }
+
+    restoreTarget?.let { target ->
+        val hasSavedPin = target.pinHash.isNotBlank()
+        AlertDialog(
+            onDismissRequest = { if (!isRestoring) restoreTarget = null },
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Restore,
+                        contentDescription = null,
+                        tint = ApprovedEmerald
+                    )
+                    Text(
+                        text = "استرجاع المشترك للسجل",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MidnightTeal
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "الاسم: ${target.fullName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MidnightTeal
+                            )
+                            Text(
+                                text = "النقاط التي ستعود لحسابه: ${target.totalApprovedPoints} نقطة",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = ApprovedEmerald
+                            )
+                            Text(
+                                text = "الموبايل: ${target.phone.ifBlank { "غير مسجل" }}" +
+                                    if (target.referralCode.isNotBlank()) " • كود الشير: #${target.referralCode}" else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "سيعود المشترك فوراً إلى لوحة الأبطال والشباب بنفس رصيده (${target.totalApprovedPoints} نقطة) وكود الشير الخاص به، مع منحه مهلة 7 أيام جديدة للتفاعل حتى لا يُحذف تلقائياً.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    OutlinedTextField(
+                        value = restorePin,
+                        onValueChange = { next -> restorePin = next.take(4) },
+                        label = {
+                            Text(
+                                if (hasSavedPin) "الرقم السري للدخول (اختياري لتغييره — 4 أرقام)"
+                                else "الرقم السري للدخول (4 أرقام)"
+                            )
+                        },
+                        placeholder = {
+                            Text(
+                                if (hasSavedPin) "اتركه فارغاً للإبقاء على كلمة السر الأصلية"
+                                else "مثال: 1234"
+                            )
+                        },
+                        supportingText = {
+                            Text(
+                                if (hasSavedPin) "كلمة السر الأصلية محفوظة — اترك الخانة فارغة لو عايز يدخل بنفس رقمه السري القديم."
+                                else "هذا الحساب حُذف قبل حفظ كلمة السر الأصلية — يمكنك تعديل الرقم السري وإرساله للمشترك ليدخل به فوراً."
+                            )
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_restore_pin_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isRestoring,
+                    onClick = {
+                        val cleanPin = restorePin.trim().map { ch ->
+                            when (ch) {
+                                in '٠'..'٩' -> ('0'.code + (ch.code - '٠'.code)).toChar()
+                                in '۰'..'۹' -> ('0'.code + (ch.code - '۰'.code)).toChar()
+                                else -> ch
+                            }
+                        }.joinToString("")
+                        if (!hasSavedPin && (cleanPin.length != 4 || !cleanPin.all { it.isDigit() })) {
+                            onFeedback("يرجى إدخال رقم سري مكوّن من 4 أرقام للمشترك")
+                            return@Button
+                        }
+                        if (cleanPin.isNotEmpty() && (cleanPin.length != 4 || !cleanPin.all { it.isDigit() })) {
+                            onFeedback("الرقم السري يجب أن يتكون من 4 أرقام")
+                            return@Button
+                        }
+                        isRestoring = true
+                        onRestoreDeletedUser(target, cleanPin.ifBlank { null }) { ok ->
+                            isRestoring = false
+                            if (ok) {
+                                restoreTarget = null
+                                restorePin = ""
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MidnightTeal),
+                    modifier = Modifier.testTag("admin_confirm_restore_user_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Restore,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isRestoring) "جارٍ الاسترجاع..." else "تأكيد الاسترجاع للسجل",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isRestoring,
+                    onClick = { restoreTarget = null }
+                ) {
+                    Text("إلغاء")
+                }
+            }
+        )
+    }
 
     val activeCount = remember(users, leaderboard, allSubmissions) {
         val isTrialNow = FastCalendar.isTrialMode()
@@ -5738,22 +5908,57 @@ private fun AdminExportAndSetupTab(
                                                                 color = RejectedRed
                                                             )
                                                         }
-                                                        if (rec.phone.isNotBlank()) {
-                                                            IconButton(
-                                                                onClick = {
-                                                                    val ok = openWhatsAppChat(
-                                                                        context,
-                                                                        rec.phone,
-                                                                        "سلام ونعمة يا ${rec.fullName} ✝️✨\nنفتقدك جداً في «تحدي طريق المزود»! تقدر تسجّل من جديد وتكمل معنا الرحلة دلوقتي 💛"
-                                                                    )
-                                                                    if (!ok) onFeedback("رقم الموبايل غير صالح للواتساب")
-                                                                }
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Surface(
+                                                                color = MidnightTeal,
+                                                                shape = RoundedCornerShape(50),
+                                                                modifier = Modifier
+                                                                    .minimumInteractiveComponentSize()
+                                                                    .clip(RoundedCornerShape(50))
+                                                                    .clickable { openRestoreDialog(rec) }
+                                                                    .testTag("admin_restore_deleted_user_${rec.id}")
                                                             ) {
-                                                                Icon(
-                                                                    imageVector = Icons.Filled.Chat,
-                                                                    contentDescription = "مراسلة عبر واتساب",
-                                                                    tint = WhatsAppGreen
-                                                                )
+                                                                Row(
+                                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Filled.Restore,
+                                                                        contentDescription = "استرجاع للسجل",
+                                                                        tint = Color.White,
+                                                                        modifier = Modifier.size(14.dp)
+                                                                    )
+                                                                    Text(
+                                                                        text = "استرجاع للسجل",
+                                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        color = Color.White,
+                                                                        maxLines = 1,
+                                                                        softWrap = false
+                                                                    )
+                                                                }
+                                                            }
+                                                            if (rec.phone.isNotBlank()) {
+                                                                IconButton(
+                                                                    onClick = {
+                                                                        val ok = openWhatsAppChat(
+                                                                            context,
+                                                                            rec.phone,
+                                                                            "سلام ونعمة يا ${rec.fullName} ✝️✨\nنفتقدك جداً في «تحدي طريق المزود»! تقدر ترجع تكمل معنا الرحلة بنفس نقاطك دلوقتي 💛"
+                                                                        )
+                                                                        if (!ok) onFeedback("رقم الموبايل غير صالح للواتساب")
+                                                                    }
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Filled.Chat,
+                                                                        contentDescription = "مراسلة عبر واتساب",
+                                                                        tint = WhatsAppGreen
+                                                                    )
+                                                                }
                                                             }
                                                         }
                                                     }

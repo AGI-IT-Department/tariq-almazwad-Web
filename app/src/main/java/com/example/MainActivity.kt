@@ -219,6 +219,13 @@ fun TariqAlMazwadApp(
                     onSendAdminReminder = viewModel::sendAdminReminder,
                     onExportCsv = viewModel::exportLeaderboardCsv,
                     onExportDeletedUsers = viewModel::exportDeletedUsersExcel,
+                    onRestoreDeletedUser = { record, overridePin, onDone ->
+                        viewModel.adminRestoreDeletedUser(
+                            record = record,
+                            overridePin = overridePin,
+                            onComplete = onDone
+                        )
+                    },
                     onChangeAdminPin = viewModel::changeAdminPin,
                     onAdminUnlinkReferral = viewModel::adminUnlinkReferral,
                     onFeedback = { msg ->

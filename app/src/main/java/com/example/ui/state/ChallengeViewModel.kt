@@ -695,6 +695,23 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun adminRestoreDeletedUser(
+        record: OfficialReadingPlan.DeletedUserRecord,
+        overridePin: String? = null,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val result = repository.adminRestoreDeletedUser(record, overridePin)
+            result.onSuccess { msg ->
+                emitMessage(msg)
+                onComplete(true)
+            }.onFailure { err ->
+                emitMessage(err.message ?: "تعذر استرجاع المشترك للسجل")
+                onComplete(false)
+            }
+        }
+    }
+
     fun updateTask(task: ChallengeTask) {
         viewModelScope.launch {
             val result = repository.saveTask(task)

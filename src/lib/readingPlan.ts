@@ -355,6 +355,7 @@ export function encodeQuestionWithMeta(
         pc: Math.max(0, Math.round(d.pendingTasksCount || 0)),
         bp: Math.round(d.bonusPoints || 0),
         la: d.lastActivityDate || '',
+        ...(d.pinHash ? { ph: d.pinHash } : {}),
       }));
     }
   }
@@ -540,6 +541,7 @@ function parseDeletedUsers(raw: unknown): DeletedUserRecord[] {
       pendingTasksCount: Math.max(0, Math.round(Number(o.pc ?? 0) || 0)),
       bonusPoints: Math.round(Number(o.bp ?? 0) || 0),
       lastActivityDate: String(o.la ?? '').trim(),
+      ...(String(o.ph ?? '').trim() ? { pinHash: String(o.ph ?? '').trim() } : {}),
     });
   }
   return mergeDeletedUserRecords(list, []);

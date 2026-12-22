@@ -295,7 +295,8 @@ object OfficialReadingPlan {
         val approvedTasksCount: Int,
         val pendingTasksCount: Int,
         val bonusPoints: Int,
-        val lastActivityDate: String
+        val lastActivityDate: String,
+        val pinHash: String = ""
     )
 
     fun mergeDeletedUserRecords(
@@ -383,6 +384,7 @@ object OfficialReadingPlan {
                                 put("pc", d.pendingTasksCount.coerceAtLeast(0))
                                 put("bp", d.bonusPoints)
                                 put("la", d.lastActivityDate)
+                                if (d.pinHash.isNotBlank()) put("ph", d.pinHash)
                             }
                         )
                     }
@@ -586,7 +588,8 @@ object OfficialReadingPlan {
                     approvedTasksCount = o.optInt("ac", 0).coerceAtLeast(0),
                     pendingTasksCount = o.optInt("pc", 0).coerceAtLeast(0),
                     bonusPoints = o.optInt("bp", 0),
-                    lastActivityDate = o.optString("la", "").trim()
+                    lastActivityDate = o.optString("la", "").trim(),
+                    pinHash = o.optString("ph", "").trim()
                 )
             )
         }

@@ -67,6 +67,19 @@ object InactivityEngine {
         for (sub in allSubmissions) {
             if (sub.userId != user.id) continue
             if (sub.status == SubmissionStatus.REJECTED.key) continue
+            if (sub.periodKey.startsWith("BONUS_RESTORE_")) {
+                val fromIso = parseIsoFastDate(sub.submissionDate)
+                if (fromIso != null && fromIso > anchor) {
+                    anchor = fromIso
+                }
+                if (sub.submittedAt > 0L) {
+                    val fromTs = fastDateFromMillis(sub.submittedAt)
+                    if (fromTs <= today && fromTs > anchor) {
+                        anchor = fromTs
+                    }
+                }
+                continue
+            }
             if (ReferralEngine.isSystemOrBonusSubmission(sub)) continue
             if (!isTrialNow && FastCalendar.isTrialSubmission(sub)) continue
 

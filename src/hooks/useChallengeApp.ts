@@ -144,6 +144,7 @@ function buildDeletedUserRecord(params: {
     pendingTasksCount,
     bonusPoints: user.bonusPoints || 0,
     lastActivityDate: inactivity.hasAnyRealTask ? inactivity.lastActivityIso : '',
+    ...(user.pinHash ? { pinHash: user.pinHash } : {}),
   };
 }
 
@@ -2398,6 +2399,160 @@ export function useChallengeApp() {
     [users, submissions, activeUserId, appConfig, showToast]
   );
 
+  const adminRestoreDeletedUser = useCallback(
+    async (record: DeletedUserRecord, overridePin?: string): Promise<boolean> => {
+      const cleanName = record.fullName.trim();
+      const cleanPhone = normalizeDigitsToAscii(record.phone || '');
+      const cleanOverridePin = normalizeDigitsToAscii(overridePin || '');
+      if (cleanName.length < 2) {
+        showToast('بيانات المشترك غير مكتملة للاسترجاع');
+        return false;
+      }
+      if (cleanOverridePin && !/^\d{4}$/.test(cleanOverridePin)) {
+        showToast('الرقم السري (PIN) يجب أن يتكون من 4 أرقام');
+        return false;
+      }
+
+      let latestUsers = users;
+      if (supabaseClient.isConfigured) {
+        try {
+          const remoteUsers = await supabaseClient.fetchUsers();
+          latestUsers = remoteUsers;
+          setUsers(remoteUsers);
+          localStore.saveUsers(remoteUsers);
+        } catch {
+          // continue with cached users
+        }
+      }
+
+      const targetUserId = record.userId.trim() || generateUuid();
+      if (latestUsers.some((u) => u.id === targetUserId)) {
+        showToast(`المشترك «${cleanName}» موجود بالفعل في القائمة النشطة`);
+        return false;
+      }
+      const sameNameOwner = latestUsers.find(
+        (u) => u.fullName.trim().toLowerCase() === cleanName.toLowerCase()
+      );
+      if (sameNameOwner) {
+        showToast(`يوجد مشترك نشط بنفس الاسم «${sameNameOwner.fullName}» بالفعل`);
+        return false;
+      }
+      const phoneKey = canonicalPhoneKey(cleanPhone);
+      if (phoneKey) {
+        const phoneOwner = latestUsers.find(
+          (u) => canonicalPhoneKey(u.phone) === phoneKey
+        );
+        if (phoneOwner) {
+          showToast(`رقم الموبايل مسجل بالفعل لحساب نشط باسم «${phoneOwner.fullName}»`);
+          return false;
+        }
+      }
+
+      let resolvedPinHash = '';
+      let assignedPinNote = '';
+      if (cleanOverridePin) {
+        resolvedPinHash = await PinHasher.hashPin(cleanOverridePin);
+        assignedPinNote = ` • الرقم السري: ${cleanOverridePin}`;
+      } else if (record.pinHash && record.pinHash.trim()) {
+        resolvedPinHash = record.pinHash.trim();
+      } else {
+        const phoneDigits = cleanPhone.replace(/\D/g, '');
+        const fallbackPin = phoneDigits.length >= 4 ? phoneDigits.slice(-4) : '1234';
+        resolvedPinHash = await PinHasher.hashPin(fallbackPin);
+        assignedPinNote = ` • الرقم السري: ${fallbackPin}`;
+      }
+
+      const now = Date.now();
+      const restoredPoints = Math.round(record.totalApprovedPoints || 0);
+      const restoredUser: YouthUser = {
+        id: targetUserId,
+        fullName: cleanName,
+        phone: cleanPhone,
+        pinHash: resolvedPinHash,
+        bonusPoints: restoredPoints,
+        createdAt: record.createdAt > 0 ? record.createdAt : now,
+      };
+
+      const restoreSubmission: TaskSubmission = {
+        id: generateUuid(),
+        userId: restoredUser.id,
+        userName: restoredUser.fullName,
+        taskId: 'task_weekly_exam_incarnation',
+        taskTitle:
+          restoredPoints !== 0
+            ? `استرجاع رصيد سابق من سجل المحذوفين (${restoredPoints >= 0 ? `+${restoredPoints}` : restoredPoints})`
+            : 'استرجاع حساب من سجل المحذوفين',
+        points: 0, // Counted in user.bonusPoints so we never double-count
+        periodKey: `BONUS_RESTORE_${now}`,
+        submissionDate: toIsoString(todayFastDate()),
+        note: `تم استرجاع الحساب بنفس الرصيد (${restoredPoints} نقطة) وكود الشير مع منح مهلة 7 أيام جديدة للتفاعل`,
+        status: 'approved',
+        adminNote:
+          restoredPoints !== 0
+            ? `استرجاع من سجل المحذوفين (${restoredPoints >= 0 ? `+${restoredPoints}` : restoredPoints} نقطة) مع مهلة 7 أيام جديدة`
+            : 'استرجاع من سجل المحذوفين مع مهلة 7 أيام جديدة',
+        submittedAt: now,
+        reviewedAt: now,
+      };
+
+      if (supabaseClient.isConfigured) {
+        try {
+          await supabaseClient.upsertUser(restoredUser);
+          await supabaseClient.upsertSubmission(restoreSubmission);
+        } catch (err) {
+          showToast(
+            `تعذر استرجاع المشترك على Supabase: ${err instanceof Error ? err.message : ''}`
+          );
+          return false;
+        }
+      }
+
+      attemptedAutoDeleteIdsRef.current.delete(restoredUser.id);
+      const nextUsers = [...latestUsers, restoredUser];
+      const nextSubs = [restoreSubmission, ...submissions];
+      setUsers(nextUsers);
+      setSubmissions(nextSubs);
+      localStore.saveUsers(nextUsers);
+      localStore.saveSubmissions(nextSubs);
+
+      // Remove restored participant from shared deletedUsers archive
+      try {
+        const latestRemoteConfig = supabaseClient.isConfigured
+          ? await supabaseClient.fetchAppConfig().catch(() => null)
+          : null;
+        const baseConfig = latestRemoteConfig ?? appConfig;
+        const remainingDeleted = (baseConfig.deletedUsers ?? []).filter(
+          (d) => d.id !== record.id && d.userId !== record.userId
+        );
+        const nextConfig: AppConfig = {
+          ...baseConfig,
+          deletedUsers: remainingDeleted,
+        };
+        if (supabaseClient.isConfigured) {
+          await supabaseClient.upsertAppConfig(nextConfig);
+        }
+        setAppConfig(nextConfig);
+        localStore.saveAppConfig(nextConfig);
+      } catch {
+        const remainingDeleted = (appConfig.deletedUsers ?? []).filter(
+          (d) => d.id !== record.id && d.userId !== record.userId
+        );
+        const fallbackConfig: AppConfig = {
+          ...appConfig,
+          deletedUsers: remainingDeleted,
+        };
+        setAppConfig(fallbackConfig);
+        localStore.saveAppConfig(fallbackConfig);
+      }
+
+      showToast(
+        `تم استرجاع «${cleanName}» للسجل برصيد ${restoredPoints} نقطة ومهلة 7 أيام جديدة ✅${assignedPinNote}`
+      );
+      return true;
+    },
+    [users, submissions, appConfig, showToast]
+  );
+
   const updateTask = useCallback(
     async (task: ChallengeTask) => {
       if (supabaseClient.isConfigured) {
@@ -2789,6 +2944,7 @@ export function useChallengeApp() {
     adminAddUser,
     adminUpdateUser,
     adminDeleteUser,
+    adminRestoreDeletedUser,
     updateTask,
     updateAppConfig,
     toggleQuizWeek,

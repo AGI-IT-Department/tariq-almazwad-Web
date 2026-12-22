@@ -271,7 +271,8 @@ class ChallengeRepository(
             approvedTasksCount = approvedTasksCount,
             pendingTasksCount = pendingTasksCount,
             bonusPoints = user.bonusPoints,
-            lastActivityDate = if (status.hasAnyRealTask) status.lastActivityIso else ""
+            lastActivityDate = if (status.hasAnyRealTask) status.lastActivityIso else "",
+            pinHash = user.pinHash
         )
     }
 
@@ -1762,6 +1763,133 @@ class ChallengeRepository(
         configDao.upsert(updatedConfig)
 
         return Result.success("تم حذف المشارك «${existing.fullName}» وتوثيقه في سجل المحذوفين")
+    }
+
+    suspend fun adminRestoreDeletedUser(
+        record: OfficialReadingPlan.DeletedUserRecord,
+        overridePin: String? = null
+    ): Result<String> {
+        val cleanName = record.fullName.trim()
+        val cleanPhone = normalizeDigitsToAscii(record.phone)
+        val cleanOverridePin = normalizeDigitsToAscii(overridePin.orEmpty())
+        if (cleanName.length < 2) {
+            return Result.failure(IllegalArgumentException("بيانات المشترك غير مكتملة للاسترجاع"))
+        }
+        if (cleanOverridePin.isNotEmpty() && (cleanOverridePin.length != 4 || !cleanOverridePin.all { it.isDigit() })) {
+            return Result.failure(IllegalArgumentException("الرقم السري (PIN) يجب أن يتكون من 4 أرقام"))
+        }
+
+        if (supabase.isConfigured) {
+            syncFromSupabase()
+        }
+
+        val targetUserId = record.userId.trim().ifBlank { UUID.randomUUID().toString() }
+        val latestUsers = userDao.getAllUsersOnce()
+        if (latestUsers.any { it.id == targetUserId }) {
+            return Result.failure(IllegalArgumentException("المشترك «$cleanName» موجود بالفعل في القائمة النشطة"))
+        }
+        val sameNameOwner = latestUsers.firstOrNull {
+            it.fullName.trim().equals(cleanName, ignoreCase = true)
+        }
+        if (sameNameOwner != null) {
+            return Result.failure(
+                IllegalArgumentException("يوجد مشترك نشط بنفس الاسم «${sameNameOwner.fullName}» بالفعل")
+            )
+        }
+        val phoneKey = canonicalPhoneKey(cleanPhone)
+        if (phoneKey.isNotEmpty()) {
+            val phoneOwner = latestUsers.firstOrNull {
+                canonicalPhoneKey(it.phone) == phoneKey
+            }
+            if (phoneOwner != null) {
+                return Result.failure(
+                    IllegalArgumentException("رقم الموبايل مسجل بالفعل لحساب نشط باسم «${phoneOwner.fullName}»")
+                )
+            }
+        }
+
+        val resolvedPinHash: String
+        val assignedPinNote: String
+        when {
+            cleanOverridePin.isNotEmpty() -> {
+                resolvedPinHash = PinHasher.hashPin(cleanOverridePin)
+                assignedPinNote = " • الرقم السري: $cleanOverridePin"
+            }
+            record.pinHash.isNotBlank() -> {
+                resolvedPinHash = record.pinHash.trim()
+                assignedPinNote = ""
+            }
+            else -> {
+                val phoneDigits = cleanPhone.filter { it.isDigit() }
+                val fallbackPin = if (phoneDigits.length >= 4) phoneDigits.takeLast(4) else "1234"
+                resolvedPinHash = PinHasher.hashPin(fallbackPin)
+                assignedPinNote = " • الرقم السري: $fallbackPin"
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        val restoredPoints = record.totalApprovedPoints
+        val signedPts = if (restoredPoints >= 0) "+$restoredPoints" else "$restoredPoints"
+        val restoredUser = YouthUser(
+            id = targetUserId,
+            fullName = cleanName,
+            phone = cleanPhone,
+            pinHash = resolvedPinHash,
+            bonusPoints = restoredPoints,
+            createdAt = if (record.createdAt > 0L) record.createdAt else now
+        )
+        val restoreSubmission = TaskSubmission(
+            id = UUID.randomUUID().toString(),
+            userId = restoredUser.id,
+            userName = restoredUser.fullName,
+            taskId = "task_weekly_exam_incarnation",
+            taskTitle = if (restoredPoints != 0) {
+                "استرجاع رصيد سابق من سجل المحذوفين ($signedPts)"
+            } else {
+                "استرجاع حساب من سجل المحذوفين"
+            },
+            points = 0, // Counted in user.bonusPoints so we never double-count
+            periodKey = "BONUS_RESTORE_$now",
+            submissionDate = FastDate.today().toIsoString(),
+            note = "تم استرجاع الحساب بنفس الرصيد ($restoredPoints نقطة) وكود الشير مع منح مهلة 7 أيام جديدة للتفاعل",
+            status = SubmissionStatus.APPROVED.key,
+            adminNote = if (restoredPoints != 0) {
+                "استرجاع من سجل المحذوفين ($signedPts نقطة) مع مهلة 7 أيام جديدة"
+            } else {
+                "استرجاع من سجل المحذوفين مع مهلة 7 أيام جديدة"
+            },
+            submittedAt = now,
+            reviewedAt = now
+        )
+
+        if (supabase.isConfigured) {
+            supabase.upsertUser(restoredUser).onFailure {
+                return Result.failure(IllegalStateException("تعذر استرجاع المشترك على Supabase: ${it.message}"))
+            }
+            supabase.upsertSubmission(restoreSubmission).onFailure {
+                return Result.failure(IllegalStateException("تعذر حفظ سجل الاسترجاع على Supabase: ${it.message}"))
+            }
+        }
+
+        attemptedAutoDeleteIds.remove(restoredUser.id)
+        userDao.upsert(restoredUser)
+        submissionDao.upsert(restoreSubmission)
+
+        // Remove restored participant from shared deletedUsers archive
+        val baseConfig = if (supabase.isConfigured) {
+            supabase.fetchAppConfig().getOrNull() ?: configDao.getConfig() ?: AppConfigEntity()
+        } else {
+            configDao.getConfig() ?: AppConfigEntity()
+        }
+        val remainingDeleted = OfficialReadingPlan.getDeletedUsers(baseConfig)
+            .filterNot { it.id == record.id || it.userId == record.userId }
+        val updatedConfig = OfficialReadingPlan.withDeletedUsers(baseConfig, remainingDeleted)
+        if (supabase.isConfigured) {
+            supabase.upsertAppConfig(updatedConfig)
+        }
+        configDao.upsert(updatedConfig)
+
+        return Result.success("تم استرجاع «$cleanName» للسجل برصيد $restoredPoints نقطة ومهلة 7 أيام جديدة ✅$assignedPinNote")
     }
 
     suspend fun saveTask(task: ChallengeTask): Result<String> {
