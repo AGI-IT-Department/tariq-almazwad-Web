@@ -1899,7 +1899,7 @@ const LeaderboardUsersTab: React.FC<{
   }, [allUsers, allSubmissions]);
 
   const top50ShareMessage = useMemo(
-    () => buildTop50LeaderboardShareMessage(entries, 50),
+    () => buildTop50LeaderboardShareMessage(entries),
     [entries]
   );
 
@@ -1907,7 +1907,7 @@ const LeaderboardUsersTab: React.FC<{
     try {
       await navigator.clipboard.writeText(top50ShareMessage);
       setCopiedTop50(true);
-      onFeedback('تم نسخ قائمة الأبطال (1–50) بدون درجات — جاهزة للصق على الجروب 📋');
+      onFeedback('تم نسخ قائمة الأبطال الكاملة بإجمالي النقاط — جاهزة للصق على الجروب 📋');
       window.setTimeout(() => setCopiedTop50(false), 2400);
     } catch {
       onFeedback('تعذّر النسخ التلقائي — يمكنك نسخ النص مباشرة من الصندوق');
@@ -1923,7 +1923,7 @@ const LeaderboardUsersTab: React.FC<{
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         await navigator.share({
-          title: 'قائمة أبطال تحدي طريق المزود (1–50)',
+          title: 'قائمة أبطال تحدي طريق المزود الكاملة',
           text: top50ShareMessage,
         });
         return;
@@ -1961,10 +1961,10 @@ const LeaderboardUsersTab: React.FC<{
             <div className="flex items-center justify-between gap-2 bg-midnight px-4 py-3 text-white">
               <div className="min-w-0">
                 <h3 className="text-sm font-extrabold text-gold-bright">
-                  مشاركة قائمة الأبطال (1–50) 🏆
+                  مشاركة قائمة الأبطال الكاملة 🏆
                 </h3>
                 <p className="text-[11px] text-white/85">
-                  الترتيب فقط بدون درجات — صيغة محمّسة جاهزة لجروب المتحدين
+                  الترتيب الكامل مع إجمالي النقاط — صيغة محمّسة جاهزة لجروب المتحدين
                 </p>
               </div>
               <button
@@ -1980,10 +1980,10 @@ const LeaderboardUsersTab: React.FC<{
             <div className="flex-1 overflow-y-auto p-3.5">
               <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-bold text-ink-muted">
                 <span>
-                  عدد الأبطال في القائمة: {Math.min(entries.length, 50)} من {entries.length}
+                  عدد الأبطال في القائمة: {entries.length} بطل
                 </span>
                 <span className="rounded-full bg-status-approvedBg px-2 py-0.5 text-[10px] font-extrabold text-status-approved">
-                  بدون ظهور درجات ✓
+                  شامل إجمالي النقاط ✓
                 </span>
               </div>
               <pre

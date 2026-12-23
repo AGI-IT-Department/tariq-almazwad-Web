@@ -28,39 +28,40 @@ object LeaderboardShareFormatter {
     }
 
     /**
-     * Builds an exciting, WhatsApp-ready Arabic Top-50 leaderboard share message
-     * strictly WITHOUT showing any scores/points — only ranks 1..50 and names.
+     * Builds an exciting, WhatsApp-ready Arabic full leaderboard share message
+     * showing ranks, names, and total approved points for all participants.
      */
     fun buildTop50Message(
         entries: List<LeaderboardEntry>,
-        limit: Int = TOP_SHARE_LIMIT
+        limit: Int? = null
     ): String {
-        val topEntries = entries.take(limit)
+        val listedEntries = if (limit != null && limit > 0) entries.take(limit) else entries
         val stamp = formatNowArabic()
         val lines = mutableListOf(
-            "🔥🏆 *تحديث أبطال تحدي طريق المذود (أفضل 50 مركز)* 🏆🔥",
+            "🔥🏆 *تحديث أبطال تحدي طريق المذود (القائمة الكاملة)* 🏆🔥",
             "✨ *اجتماع أبو سيفين للشباب الخريجين* ✨",
             "📅 لقطة لحظية: $stamp",
             "",
             "⚡ *خليكم مستعدين ومصحصحين!*",
             "الترتيب مولّع 🔥 وبيتغيّر *كذا مرة في اليوم الواحد* مع كل مهمة يومية أو أسبوعية بتتعتمد!",
-            "🎯 الدرجات سرّية والمنافسة مفتوحة للجميع — كل مهمة بتعملها النهاردة ممكن ترفعك كذا مركز لفوق! 💪✨",
+            "🎯 المنافسة مشتعلة بين الكل — كل مهمة بتعملها النهاردة ممكن ترفعك كذا مركز لفوق وتقرّبك من القمة! 💪✨",
             ""
         )
 
-        if (topEntries.isEmpty()) {
+        if (listedEntries.isEmpty()) {
             lines.add("لا يوجد مشاركون في القائمة بعد — كن أول بطل يبدأ اليوم! 🌟")
         } else {
-            lines.add("🏅 *ترتيب المراكز (1 — ${topEntries.size}) بدون درجات:*")
+            lines.add("🏅 *ترتيب جميع الأبطال (${listedEntries.size} بطل) بإجمالي النقاط:*")
             lines.add("━━━━━━━━━━━━━━━")
-            for (entry in topEntries) {
+            for (entry in listedEntries) {
                 val badge = rankBadge(entry.rank)
                 val tieTag = if (entry.isTied) " (مكرر)" else ""
                 val name = entry.user.fullName.trim()
+                val pts = entry.totalApprovedPoints
                 if (entry.rank <= 3) {
-                    lines.add("$badge *المركز ${entry.rank}$tieTag: $name*")
+                    lines.add("$badge *المركز ${entry.rank}$tieTag: $name* — *$pts نقطة*")
                 } else {
-                    lines.add("$badge ${entry.rank}.$tieTag $name")
+                    lines.add("$badge ${entry.rank}.$tieTag $name — $pts نقطة")
                 }
             }
             lines.add("━━━━━━━━━━━━━━━")
@@ -68,7 +69,7 @@ object LeaderboardShareFormatter {
 
         lines.add("")
         lines.add("🚀 *يلا يا أبطال — محدش يقف!*")
-        lines.add("اللي جوه الـ 50 يحافظ على مكانه ويطلع للقمة، واللي لسه برّه الفرصة قدامه كبيرة جداً ومفيش حاجة مستحيلة! 🙌🔥")
+        lines.add("اللي في المقدمة يحافظ على مكانه ويطلع للقمة، واللي لسه تحت شوية الفرصة قدامه كبيرة جداً ومفيش حاجة مستحيلة! 🙌🔥")
         lines.add("شدّوا حيلكم، كمّلوا مهامكم اليومية والأسبوعية، واجمعوا نقاط أكتر — التحديث الجاي ممكن يكون اسمك فوق! 🌟")
         lines.add("")
         lines.add("📖 *«كُلُّ شَيْءٍ أَسْتَطِيعُهُ فِي الْمَسِيحِ الَّذِي يُقَوِّينِي»*")

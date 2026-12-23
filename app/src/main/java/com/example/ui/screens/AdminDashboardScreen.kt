@@ -2631,20 +2631,20 @@ private fun AdminLeaderboardAndUsersTab(
 
     if (showTop50ShareDialog) {
         val shareMessage = remember(entries) {
-            LeaderboardShareFormatter.buildTop50Message(entries, limit = 50)
+            LeaderboardShareFormatter.buildTop50Message(entries)
         }
         AlertDialog(
             onDismissRequest = { showTop50ShareDialog = false },
             title = {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "مشاركة قائمة الأبطال (1–50) 🏆",
+                        text = "مشاركة قائمة الأبطال الكاملة 🏆",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold,
                         color = if (isDark) BrightGold else MidnightTeal
                     )
                     Text(
-                        text = "المراكز فقط بدون درجات — جاهزة لجروب المتحدين",
+                        text = "الترتيب الكامل مع إجمالي النقاط — جاهزة لجروب المتحدين",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2658,7 +2658,7 @@ private fun AdminLeaderboardAndUsersTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "عدد الأبطال: ${minOf(entries.size, 50)} من ${entries.size}",
+                            text = "عدد الأبطال في القائمة: ${entries.size} بطل",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = FontWeight.Bold
@@ -2668,7 +2668,7 @@ private fun AdminLeaderboardAndUsersTab(
                             shape = RoundedCornerShape(50)
                         ) {
                             Text(
-                                text = "بدون درجات ✓",
+                                text = "شامل إجمالي النقاط ✓",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = ApprovedEmerald,
@@ -2707,7 +2707,7 @@ private fun AdminLeaderboardAndUsersTab(
                         }
                         runCatching {
                             context.startActivity(
-                                Intent.createChooser(sendIntent, "مشاركة قائمة الأبطال (1–50)")
+                                Intent.createChooser(sendIntent, "مشاركة قائمة الأبطال الكاملة")
                             )
                         }.onFailure {
                             onFeedback("تعذّر فتح نافذة المشاركة — استخدم زر النسخ")
@@ -2737,8 +2737,8 @@ private fun AdminLeaderboardAndUsersTab(
                 OutlinedButton(
                     onClick = {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("Top 50 Leaderboard", shareMessage))
-                        onFeedback("تم نسخ قائمة الأبطال (1–50) بدون درجات — جاهزة للصق على الجروب 📋")
+                        cm?.setPrimaryClip(ClipData.newPlainText("Full Leaderboard", shareMessage))
+                        onFeedback("تم نسخ قائمة الأبطال الكاملة بإجمالي النقاط — جاهزة للصق على الجروب 📋")
                     },
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier

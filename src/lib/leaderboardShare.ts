@@ -30,40 +30,41 @@ function rankBadge(rank: number): string {
 }
 
 /**
- * Builds an exciting, WhatsApp-ready Arabic Top-50 leaderboard share message
- * strictly WITHOUT showing any scores/points — only ranks 1..50 and names.
+ * Builds an exciting, WhatsApp-ready Arabic full leaderboard share message
+ * showing ranks, names, and total approved points for all participants.
  */
 export function buildTop50LeaderboardShareMessage(
   entries: LeaderboardEntry[],
-  limit = LEADERBOARD_SHARE_LIMIT
+  limit?: number
 ): string {
-  const topEntries = entries.slice(0, limit);
+  const listedEntries = typeof limit === 'number' && limit > 0 ? entries.slice(0, limit) : entries;
   const stamp = formatNowArabicEgypt();
 
   const lines: string[] = [
-    '🔥🏆 *تحديث أبطال تحدي طريق المذود (أفضل 50 مركز)* 🏆🔥',
+    '🔥🏆 *تحديث أبطال تحدي طريق المذود (القائمة الكاملة)* 🏆🔥',
     '✨ *اجتماع أبو سيفين للشباب الخريجين* ✨',
     `📅 لقطة لحظية: ${stamp}`,
     '',
     '⚡ *خليكم مستعدين ومصحصحين!*',
     'الترتيب مولّع 🔥 وبيتغيّر *كذا مرة في اليوم الواحد* مع كل مهمة يومية أو أسبوعية بتتعتمد!',
-    '🎯 الدرجات سرّية والمنافسة مفتوحة للجميع — كل مهمة بتعملها النهاردة ممكن ترفعك كذا مركز لفوق! 💪✨',
+    '🎯 المنافسة مشتعلة بين الكل — كل مهمة بتعملها النهاردة ممكن ترفعك كذا مركز لفوق وتقرّبك من القمة! 💪✨',
     '',
   ];
 
-  if (topEntries.length === 0) {
+  if (listedEntries.length === 0) {
     lines.push('لا يوجد مشاركون في القائمة بعد — كن أول بطل يبدأ اليوم! 🌟');
   } else {
-    lines.push(`🏅 *ترتيب المراكز (1 — ${topEntries.length}) بدون درجات:*`);
+    lines.push(`🏅 *ترتيب جميع الأبطال (${listedEntries.length} بطل) بإجمالي النقاط:*`);
     lines.push('━━━━━━━━━━━━━━━');
-    topEntries.forEach((entry) => {
+    listedEntries.forEach((entry) => {
       const badge = rankBadge(entry.rank);
       const tieTag = entry.isTied ? ' (مكرر)' : '';
       const name = entry.user.fullName.trim();
+      const pts = entry.totalApprovedPoints;
       if (entry.rank <= 3) {
-        lines.push(`${badge} *المركز ${entry.rank}${tieTag}: ${name}*`);
+        lines.push(`${badge} *المركز ${entry.rank}${tieTag}: ${name}* — *${pts} نقطة*`);
       } else {
-        lines.push(`${badge} ${entry.rank}.${tieTag} ${name}`);
+        lines.push(`${badge} ${entry.rank}.${tieTag} ${name} — ${pts} نقطة`);
       }
     });
     lines.push('━━━━━━━━━━━━━━━');
@@ -72,7 +73,7 @@ export function buildTop50LeaderboardShareMessage(
   lines.push(
     '',
     '🚀 *يلا يا أبطال — محدش يقف!*',
-    'اللي جوه الـ 50 يحافظ على مكانه ويطلع للقمة، واللي لسه برّه الفرصة قدامه كبيرة جداً ومفيش حاجة مستحيلة! 🙌🔥',
+    'اللي في المقدمة يحافظ على مكانه ويطلع للقمة، واللي لسه تحت شوية الفرصة قدامه كبيرة جداً ومفيش حاجة مستحيلة! 🙌🔥',
     'شدّوا حيلكم، كمّلوا مهامكم اليومية والأسبوعية، واجمعوا نقاط أكتر — التحديث الجاي ممكن يكون اسمك فوق! 🌟',
     '',
     '📖 *«كُلُّ شَيْءٍ أَسْتَطِيعُهُ فِي الْمَسِيحِ الَّذِي يُقَوِّينِي»*'
