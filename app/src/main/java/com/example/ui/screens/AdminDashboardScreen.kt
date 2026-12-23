@@ -2790,7 +2790,7 @@ private fun AdminLeaderboardAndUsersTab(
                         text = if (FastCalendar.isTrialMode()) {
                             "الوضع التجريبي مفعل حالياً 🧪 • اضغط على أي اسم لفتح التفاصيل والإجراءات."
                         } else {
-                            "الترتيب الرسمي الحصري (30/11/2026 — 5/1/2027) • يُحذف تلقائياً من يتجاوز 7 أيام بدون تفاعل بعد تنبيه يوم 6 و 7."
+                            "الترتيب الرسمي الحصري (30/11/2026 — 5/1/2027) • يُحذف تلقائياً من يتجاوز 5 أيام بدون تفاعل بعد تنبيه يوم 4 و 5."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.88f)
@@ -2980,7 +2980,7 @@ private fun AdminLeaderboardAndUsersTab(
             }
         }
 
-        // Automatic Day 6 & Day 7 Inactivity Alert Panel (closed by default; opens only when button is tapped)
+        // Automatic Day 4 & Day 5 Inactivity Alert Panel (closed by default; opens only when button is tapped)
         if (showInactivityPanel) {
             item(key = "admin_inactivity_risk_panel") {
                 val hasAtRisk = atRiskInactiveUsers.isNotEmpty()
@@ -3006,9 +3006,9 @@ private fun AdminLeaderboardAndUsersTab(
                         ) {
                             Text(
                                 text = if (hasAtRisk) {
-                                    "🚨 غير المتفاعلين (يوم 6 و 7) — ${atRiskInactiveUsers.size} مشارك قبل الحذف التلقائي"
+                                    "🚨 غير المتفاعلين (يوم 4 و 5) — ${atRiskInactiveUsers.size} مشارك قبل الحذف التلقائي"
                                 } else {
-                                    "✅ قائمة غير المتفاعلين (يوم 6 و 7)"
+                                    "✅ قائمة غير المتفاعلين (يوم 4 و 5)"
                                 },
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
@@ -3027,15 +3027,15 @@ private fun AdminLeaderboardAndUsersTab(
 
                         if (!hasAtRisk) {
                             Text(
-                                text = "لا يوجد مشاركون في مرحلة الخمول (يوم 6 أو 7 بدون تفاعل) حالياً — الجميع نشط! 🎉",
+                                text = "لا يوجد مشاركون في مرحلة الخمول (يوم 4 أو 5 بدون تفاعل) حالياً — الجميع نشط! 🎉",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = ApprovedEmerald
                             )
                         } else {
                             atRiskInactiveUsers.forEach { st ->
-                                val isDay7 = st.stage == InactivityStage.WARNING_DAY_7
-                                val stageColor = if (isDay7) RejectedRed else PendingAmber
+                                val isDay5 = st.stage == InactivityStage.WARNING_DAY_5
+                                val stageColor = if (isDay5) RejectedRed else PendingAmber
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.surface,
@@ -3068,7 +3068,7 @@ private fun AdminLeaderboardAndUsersTab(
                                                     shape = RoundedCornerShape(50)
                                                 ) {
                                                     Text(
-                                                        text = if (isDay7) "يوم 7 • يُحذف آخر اليوم" else "يوم 6 خمول",
+                                                        text = if (isDay5) "يوم 5 • يُحذف آخر اليوم" else "يوم 4 خمول",
                                                         fontSize = 9.sp,
                                                         fontWeight = FontWeight.ExtraBold,
                                                         color = Color.White,
@@ -3508,16 +3508,16 @@ private fun AdminLeaderboardAndUsersTab(
                                     }
                                     val userInact = inactivityByUserId[entry.user.id]
                                     if (userInact != null &&
-                                        (userInact.stage == InactivityStage.WARNING_DAY_6 ||
-                                            userInact.stage == InactivityStage.WARNING_DAY_7)
+                                        (userInact.stage == InactivityStage.WARNING_DAY_4 ||
+                                            userInact.stage == InactivityStage.WARNING_DAY_5)
                                     ) {
-                                        val isDay7 = userInact.stage == InactivityStage.WARNING_DAY_7
+                                        val isDay5 = userInact.stage == InactivityStage.WARNING_DAY_5
                                         Surface(
-                                            color = if (isDay7) RejectedRed else PendingAmber,
+                                            color = if (isDay5) RejectedRed else PendingAmber,
                                             shape = RoundedCornerShape(50)
                                         ) {
                                             Text(
-                                                text = if (isDay7) "🚨 يوم 7" else "⏰ 6 أيام",
+                                                text = if (isDay5) "🚨 يوم 5" else "⏰ 4 أيام",
                                                 fontSize = 9.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = Color.White,
@@ -5355,7 +5355,7 @@ private fun AdminExportAndSetupTab(
                     }
 
                     Text(
-                        text = "سيعود المشترك فوراً إلى لوحة الأبطال والشباب بنفس رصيده (${target.totalApprovedPoints} نقطة) وكود الشير الخاص به، مع منحه مهلة 7 أيام جديدة للتفاعل حتى لا يُحذف تلقائياً.",
+                        text = "سيعود المشترك فوراً إلى لوحة الأبطال والشباب بنفس رصيده (${target.totalApprovedPoints} نقطة) وكود الشير الخاص به، مع منحه مهلة 5 أيام جديدة للتفاعل حتى لا يُحذف تلقائياً.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -5733,7 +5733,7 @@ private fun AdminExportAndSetupTab(
                         ) {
                             HorizontalDivider(color = RejectedRed.copy(alpha = 0.2f))
                             Text(
-                                text = "يُحفظ هنا تلقائياً كل مشترك يتم حذفه (سواءً حذف تلقائي بعد 7 أيام بدون تفاعل أو حذف يدوي من الأدمن) مع تاريخ ووقت الحذف وكامل بياناته ونقاطه وقت الحذف.",
+                                text = "يُحفظ هنا تلقائياً كل مشترك يتم حذفه (سواءً حذف تلقائي بعد 5 أيام بدون تفاعل أو حذف يدوي من الأدمن) مع تاريخ ووقت الحذف وكامل بياناته ونقاطه وقت الحذف.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

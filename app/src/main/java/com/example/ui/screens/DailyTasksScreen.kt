@@ -752,12 +752,12 @@ fun DailyTasksScreen(
                 }
             }
 
-            // Automatic Day 6 / Day 7 Consecutive Inactivity Warning Banner
+            // Automatic Day 4 / Day 5 Consecutive Inactivity Warning Banner
             uiState.activeUserInactivityStatus?.let { inact ->
-                if (inact.stage == InactivityStage.WARNING_DAY_6 ||
-                    inact.stage == InactivityStage.WARNING_DAY_7
+                if (inact.stage == InactivityStage.WARNING_DAY_4 ||
+                    inact.stage == InactivityStage.WARNING_DAY_5
                 ) {
-                    val isFinalDay = inact.stage == InactivityStage.WARNING_DAY_7
+                    val isFinalDay = inact.stage == InactivityStage.WARNING_DAY_5
                     val (warnTitle, warnBody) = InactivityEngine.buildWarningNotificationContent(
                         inact.stage,
                         user.fullName
@@ -809,9 +809,9 @@ fun DailyTasksScreen(
                                         ) {
                                             Text(
                                                 text = if (isFinalDay) {
-                                                    "اليوم 7 والأخير • الحذف نهاية اليوم"
+                                                    "اليوم 5 والأخير • الحذف نهاية اليوم"
                                                 } else {
-                                                    "اليوم 6 • متبقي يوم واحد فقط"
+                                                    "اليوم 4 • متبقي يوم واحد فقط"
                                                 },
                                                 fontSize = 9.5.sp,
                                                 fontWeight = FontWeight.ExtraBold,

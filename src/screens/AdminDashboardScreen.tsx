@@ -2028,7 +2028,7 @@ const LeaderboardUsersTab: React.FC<{
         <p className="text-xs leading-relaxed text-white/90">
           {FastCalendar.isTrialMode()
             ? 'الوضع التجريبي مفعل حالياً 🧪 • اضغط على أي اسم لفتح التفاصيل والإجراءات.'
-            : 'الترتيب الرسمي الحصري (30/11/2026 — 5/1/2027) • يُحذف تلقائياً من يتجاوز 7 أيام بدون تفاعل بعد تنبيه يوم 6 و 7.'}
+            : 'الترتيب الرسمي الحصري (30/11/2026 — 5/1/2027) • يُحذف تلقائياً من يتجاوز 5 أيام بدون تفاعل بعد تنبيه يوم 4 و 5.'}
         </p>
         <div className="grid grid-cols-4 gap-1 sm:gap-1.5">
           <button
@@ -2088,7 +2088,7 @@ const LeaderboardUsersTab: React.FC<{
         </div>
       </div>
 
-      {/* Automatic Day 6 & Day 7 Inactivity Alert Panel (closed by default; opens on button tap) */}
+      {/* Automatic Day 4 & Day 5 Inactivity Alert Panel (closed by default; opens on button tap) */}
       {showInactivityPanel && (
         <div
           data-testid="admin_inactivity_risk_panel"
@@ -2105,8 +2105,8 @@ const LeaderboardUsersTab: React.FC<{
               }`}
             >
               {atRiskInactiveUsers.length > 0
-                ? `🚨 غير المتفاعلين (يوم 6 و 7) — ${atRiskInactiveUsers.length} مشارك قبل الحذف التلقائي`
-                : '✅ قائمة غير المتفاعلين (يوم 6 و 7)'}
+                ? `🚨 غير المتفاعلين (يوم 4 و 5) — ${atRiskInactiveUsers.length} مشارك قبل الحذف التلقائي`
+                : '✅ قائمة غير المتفاعلين (يوم 4 و 5)'}
             </span>
             <button
               type="button"
@@ -2119,12 +2119,12 @@ const LeaderboardUsersTab: React.FC<{
           </div>
           {atRiskInactiveUsers.length === 0 ? (
             <p className="text-[11px] font-semibold text-emerald-800">
-              لا يوجد مشاركون في مرحلة الخمول (يوم 6 أو 7 بدون تفاعل) حالياً — الجميع نشط! 🎉
+              لا يوجد مشاركون في مرحلة الخمول (يوم 4 أو 5 بدون تفاعل) حالياً — الجميع نشط! 🎉
             </p>
           ) : (
             <div className="space-y-1.5">
               {atRiskInactiveUsers.map((st) => {
-                const isDay7 = st.stage === 'warning_day_7';
+                const isDay5 = st.stage === 'warning_day_5';
                 return (
                   <div
                     key={st.user.id}
@@ -2137,10 +2137,10 @@ const LeaderboardUsersTab: React.FC<{
                         </span>
                         <span
                           className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-extrabold text-white ${
-                            isDay7 ? 'bg-rose-600' : 'bg-amber-600'
+                            isDay5 ? 'bg-rose-600' : 'bg-amber-600'
                           }`}
                         >
-                          {isDay7 ? 'اليوم 7 — يُحذف آخر اليوم' : 'اليوم 6 بدون تفاعل'}
+                          {isDay5 ? 'اليوم 5 — يُحذف آخر اليوم' : 'اليوم 4 بدون تفاعل'}
                         </span>
                       </div>
                       <p className="text-[10px] text-ink-muted">
@@ -2429,17 +2429,17 @@ const LeaderboardUsersTab: React.FC<{
                       )}
                       {(() => {
                         const inact = inactivityByUserId.get(entry.user.id);
-                        if (!inact || (inact.stage !== 'warning_day_6' && inact.stage !== 'warning_day_7')) {
+                        if (!inact || (inact.stage !== 'warning_day_4' && inact.stage !== 'warning_day_5')) {
                           return null;
                         }
-                        const isDay7 = inact.stage === 'warning_day_7';
+                        const isDay5 = inact.stage === 'warning_day_5';
                         return (
                           <span
                             className={`shrink-0 rounded-full px-1.5 py-0 text-[9.5px] font-extrabold text-white ${
-                              isDay7 ? 'bg-rose-600' : 'bg-amber-600'
+                              isDay5 ? 'bg-rose-600' : 'bg-amber-600'
                             }`}
                           >
-                            {isDay7 ? '🚨 يوم 7 (آخر يوم)' : '⏰ 6 أيام خمول'}
+                            {isDay5 ? '🚨 يوم 5 (آخر يوم)' : '⏰ 4 أيام خمول'}
                           </span>
                         );
                       })()}
@@ -3666,7 +3666,7 @@ const ExportAndSetupTab: React.FC<{
         {deletedCardOpen && (
           <div className="space-y-3 border-t border-rose-100 px-4 pb-4 pt-3">
             <p className="text-xs leading-relaxed text-ink-muted">
-              يُحفظ هنا تلقائياً كل مشترك يتم حذفه (سواءً <strong>حذف تلقائي بعد 7 أيام بدون تفاعل</strong> أو <strong>حذف يدوي من الأدمن</strong>) مع تاريخ ووقت الحذف وكامل بياناته ونقاطه وقت الحذف.
+              يُحفظ هنا تلقائياً كل مشترك يتم حذفه (سواءً <strong>حذف تلقائي بعد 5 أيام بدون تفاعل</strong> أو <strong>حذف يدوي من الأدمن</strong>) مع تاريخ ووقت الحذف وكامل بياناته ونقاطه وقت الحذف.
             </p>
 
             {/* Export Deleted Users Excel Button */}
@@ -3952,7 +3952,7 @@ const ExportAndSetupTab: React.FC<{
             <p className="mt-3 text-[11.5px] leading-relaxed text-ink-muted">
               سيعود المشترك فوراً إلى <strong>لوحة الأبطال والشباب</strong> بنفس رصيده (
               <strong>{restoreTarget.totalApprovedPoints} نقطة</strong>) وكود الشير الخاص به، مع منحه{' '}
-              <strong>مهلة 7 أيام جديدة</strong> للتفاعل حتى لا يُحذف تلقائياً.
+              <strong>مهلة 5 أيام جديدة</strong> للتفاعل حتى لا يُحذف تلقائياً.
             </p>
 
             <div className="mt-3">

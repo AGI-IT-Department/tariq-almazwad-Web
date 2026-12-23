@@ -4,8 +4,8 @@ import java.util.Calendar
 
 enum class InactivityStage {
     ACTIVE,
-    WARNING_DAY_6,
-    WARNING_DAY_7,
+    WARNING_DAY_4,
+    WARNING_DAY_5,
     EXPIRED_REMOVE
 }
 
@@ -20,9 +20,9 @@ data class UserInactivityStatus(
 )
 
 object InactivityEngine {
-    const val INACTIVITY_WARNING_DAY_1 = 6
-    const val INACTIVITY_WARNING_DAY_2 = 7
-    const val INACTIVITY_DELETE_AFTER_DAYS = 7
+    const val INACTIVITY_WARNING_DAY_1 = 4
+    const val INACTIVITY_WARNING_DAY_2 = 5
+    const val INACTIVITY_DELETE_AFTER_DAYS = 5
 
     private val ISO_DATE_REGEX = Regex("""^\d{4}-\d{2}-\d{2}$""")
 
@@ -102,8 +102,8 @@ object InactivityEngine {
         val stage = when {
             !policyActive -> InactivityStage.ACTIVE
             inactiveDays > INACTIVITY_DELETE_AFTER_DAYS -> InactivityStage.EXPIRED_REMOVE
-            inactiveDays == INACTIVITY_WARNING_DAY_2 -> InactivityStage.WARNING_DAY_7
-            inactiveDays == INACTIVITY_WARNING_DAY_1 -> InactivityStage.WARNING_DAY_6
+            inactiveDays == INACTIVITY_WARNING_DAY_2 -> InactivityStage.WARNING_DAY_5
+            inactiveDays == INACTIVITY_WARNING_DAY_1 -> InactivityStage.WARNING_DAY_4
             else -> InactivityStage.ACTIVE
         }
 
@@ -147,7 +147,7 @@ object InactivityEngine {
         if (!isPolicyActive(today)) return emptyList()
         return users
             .map { evaluateUserInactivity(it, submissions, today) }
-            .filter { it.stage == InactivityStage.WARNING_DAY_6 || it.stage == InactivityStage.WARNING_DAY_7 }
+            .filter { it.stage == InactivityStage.WARNING_DAY_4 || it.stage == InactivityStage.WARNING_DAY_5 }
             .sortedByDescending { it.inactiveDays }
     }
 
@@ -156,24 +156,24 @@ object InactivityEngine {
         userFullName: String
     ): Pair<String, String> {
         val firstName = userFullName.trim().split(Regex("""\s+""")).firstOrNull().orEmpty().ifEmpty { "بطل" }
-        return if (stage == InactivityStage.WARNING_DAY_7) {
-            "🚨 إنذار أخير — اليوم الـ 7 بدون تفاعل!" to
-                "يا $firstName، اليوم هو اليوم الـ 7 والأخير بدون إكمال أي مهمة في تحدي طريق المزود! لازم تبدأ وتسجّل أي مهمة قبل نهاية اليوم، وإلا هيتم حذف حسابك تلقائياً من قاعدة بيانات البرنامج آخر اليوم وهتحتاج تسجّل من جديد."
+        return if (stage == InactivityStage.WARNING_DAY_5) {
+            "🚨 إنذار أخير — اليوم الـ 5 بدون تفاعل!" to
+                "يا $firstName، اليوم هو اليوم الـ 5 والأخير بدون إكمال أي مهمة في تحدي طريق المزود! لازم تبدأ وتسجّل أي مهمة قبل نهاية اليوم، وإلا هيتم حذف حسابك تلقائياً من قاعدة بيانات البرنامج آخر اليوم وهتحتاج تسجّل من جديد."
         } else {
-            "⏰ تنبيه هام — مرّ 6 أيام بدون تفاعل!" to
-                "يا $firstName، مرّ 6 أيام متواصلة بدون تفاعل أو إكمال أي مهمة في تحدي طريق المزود. لازم تبدأ وتسجّل مهمة النهاردة أو بكرة، وإلا هيتم حذف حسابك تلقائياً من قاعدة بيانات البرنامج بنهاية اليوم الـ 7 وهتحتاج تسجّل من جديد."
+            "⏰ تنبيه هام — مرّ 4 أيام بدون تفاعل!" to
+                "يا $firstName، مرّ 4 أيام متواصلة بدون تفاعل أو إكمال أي مهمة في تحدي طريق المزود. لازم تبدأ وتسجّل مهمة النهاردة أو بكرة، وإلا هيتم حذف حسابك تلقائياً من قاعدة بيانات البرنامج بنهاية اليوم الـ 5 وهتحتاج تسجّل من جديد."
         }
     }
 
     fun buildWhatsAppWarningMessage(status: UserInactivityStatus, publicUrl: String): String {
         val name = status.user.fullName.trim()
         val cleanUrl = publicUrl.trimEnd('/')
-        return if (status.stage == InactivityStage.WARNING_DAY_7) {
+        return if (status.stage == InactivityStage.WARNING_DAY_5) {
             buildString {
                 appendLine("سلام ونعمة يا $name ⛪✨")
                 appendLine()
-                appendLine("🚨 *إنذار أخير (اليوم الـ 7 بدون تفاعل)* في *تحدي طريق المزود*:")
-                appendLine("مرّ 7 أيام متواصلة بدون إكمال أي مهمة على التطبيق. لازم تبدأ وتسجّل أي مهمة النهاردة قبل نهاية اليوم، وإلا هيتم حذف حسابك تلقائياً من قاعدة بيانات البرنامج آخر اليوم وهتحتاج تسجّل من جديد.")
+                appendLine("🚨 *إنذار أخير (اليوم الـ 5 بدون تفاعل)* في *تحدي طريق المزود*:")
+                appendLine("مرّ 5 أيام متواصلة بدون إكمال أي مهمة على التطبيق. لازم تبدأ وتسجّل أي مهمة النهاردة قبل نهاية اليوم، وإلا هيتم حذف حسابك تلقائياً من قاعدة بيانات البرنامج آخر اليوم وهتحتاج تسجّل من جديد.")
                 appendLine()
                 appendLine("مستنيينك تبدأ معانا النهاردة 🙌🏻🔥")
                 append(cleanUrl)
@@ -182,8 +182,8 @@ object InactivityEngine {
             buildString {
                 appendLine("سلام ونعمة يا $name ⛪✨")
                 appendLine()
-                appendLine("⏰ *تنبيه هام (اليوم الـ 6 بدون تفاعل)* في *تحدي طريق المزود*:")
-                appendLine("مرّ 6 أيام متواصلة بدون إكمال أي مهمة على التطبيق. لازم تبدأ وتسجّل أول مهمة النهاردة أو بكرة، وإلا هيتم حذف حسابك تلقائياً من قاعدة بيانات البرنامج بنهاية اليوم الـ 7 وهتحتاج تسجّل من جديد.")
+                appendLine("⏰ *تنبيه هام (اليوم الـ 4 بدون تفاعل)* في *تحدي طريق المزود*:")
+                appendLine("مرّ 4 أيام متواصلة بدون إكمال أي مهمة على التطبيق. لازم تبدأ وتسجّل أول مهمة النهاردة أو بكرة، وإلا هيتم حذف حسابك تلقائياً من قاعدة بيانات البرنامج بنهاية اليوم الـ 5 وهتحتاج تسجّل من جديد.")
                 appendLine()
                 appendLine("يلا ابدأ معانا النهاردة وربنا يبارك جهادك 🙌🏻✨")
                 append(cleanUrl)

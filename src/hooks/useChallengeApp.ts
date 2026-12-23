@@ -412,11 +412,11 @@ export function useChallengeApp() {
             setActiveUserId(null);
             localStore.setActiveUserId(null);
             showToast(
-              'تم حذف حسابك تلقائياً لمرور أكثر من 7 أيام متواصلة بدون تفاعل أو إكمال أي مهمة — يمكنك التسجيل من جديد والبدء الآن!'
+              'تم حذف حسابك تلقائياً لمرور أكثر من 5 أيام متواصلة بدون تفاعل أو إكمال أي مهمة — يمكنك التسجيل من جديد والبدء الآن!'
             );
           } else if (isAdminUnlockedRef.current) {
             showToast(
-              `تم حذف ${deletedIds.size} حساب غير نشط تلقائياً لمرور أكثر من 7 أيام بدون تفاعل`
+              `تم حذف ${deletedIds.size} حساب غير نشط تلقائياً لمرور أكثر من 5 أيام بدون تفاعل`
             );
           }
         }
@@ -735,11 +735,11 @@ export function useChallengeApp() {
     return evaluateUserInactivity(activeUser, submissions);
   }, [activeUser, submissions]);
 
-  // Automatically notify the participant once on Day 9 and once on Day 10 of consecutive inactivity
+  // Automatically notify the participant once on Day 4 and once on Day 5 of consecutive inactivity
   useEffect(() => {
     if (!activeUser || !activeUserInactivityStatus) return;
     const { stage } = activeUserInactivityStatus;
-    if (stage !== 'warning_day_6' && stage !== 'warning_day_7') return;
+    if (stage !== 'warning_day_4' && stage !== 'warning_day_5') return;
     const todayIso = toIsoString(todayFastDate());
     const key = `inactivity_${stage}_${activeUser.id}`;
     if (localStore.hasFiredReminderToday(todayIso, key)) return;
@@ -2485,12 +2485,12 @@ export function useChallengeApp() {
         points: 0, // Counted in user.bonusPoints so we never double-count
         periodKey: `BONUS_RESTORE_${now}`,
         submissionDate: toIsoString(todayFastDate()),
-        note: `تم استرجاع الحساب بنفس الرصيد (${restoredPoints} نقطة) وكود الشير مع منح مهلة 7 أيام جديدة للتفاعل`,
+        note: `تم استرجاع الحساب بنفس الرصيد (${restoredPoints} نقطة) وكود الشير مع منح مهلة 5 أيام جديدة للتفاعل`,
         status: 'approved',
         adminNote:
           restoredPoints !== 0
-            ? `استرجاع من سجل المحذوفين (${restoredPoints >= 0 ? `+${restoredPoints}` : restoredPoints} نقطة) مع مهلة 7 أيام جديدة`
-            : 'استرجاع من سجل المحذوفين مع مهلة 7 أيام جديدة',
+            ? `استرجاع من سجل المحذوفين (${restoredPoints >= 0 ? `+${restoredPoints}` : restoredPoints} نقطة) مع مهلة 5 أيام جديدة`
+            : 'استرجاع من سجل المحذوفين مع مهلة 5 أيام جديدة',
         submittedAt: now,
         reviewedAt: now,
       };
@@ -2546,7 +2546,7 @@ export function useChallengeApp() {
       }
 
       showToast(
-        `تم استرجاع «${cleanName}» للسجل برصيد ${restoredPoints} نقطة ومهلة 7 أيام جديدة ✅${assignedPinNote}`
+        `تم استرجاع «${cleanName}» للسجل برصيد ${restoredPoints} نقطة ومهلة 5 أيام جديدة ✅${assignedPinNote}`
       );
       return true;
     },

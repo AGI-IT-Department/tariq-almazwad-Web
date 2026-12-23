@@ -317,7 +317,7 @@ class ChallengeRepository(
         if (activeUid != null && activeUid in deletedIds) {
             preferences.setActiveUserId(null)
             _inactivityRemovalEvents.tryEmit(
-                "تم حذف حسابك تلقائياً لمرور أكثر من 7 أيام متواصلة بدون تفاعل أو إكمال أي مهمة — يمكنك التسجيل من جديد والبدء الآن!"
+                "تم حذف حسابك تلقائياً لمرور أكثر من 5 أيام متواصلة بدون تفاعل أو إكمال أي مهمة — يمكنك التسجيل من جديد والبدء الآن!"
             )
         }
         return InactivityCleanupResult(remainingUsers, remainingSubs, archived)
@@ -331,7 +331,7 @@ class ChallengeRepository(
         val activeUid = preferences.activeUserIdFlow.first() ?: return
         val user = users.firstOrNull { it.id == activeUid } ?: return
         val status = InactivityEngine.evaluateUserInactivity(user, submissions, today)
-        if (status.stage != InactivityStage.WARNING_DAY_6 && status.stage != InactivityStage.WARNING_DAY_7) {
+        if (status.stage != InactivityStage.WARNING_DAY_4 && status.stage != InactivityStage.WARNING_DAY_5) {
             return
         }
         val warningKey = "${today.toIsoString()}_${status.stage.name}"
@@ -1851,12 +1851,12 @@ class ChallengeRepository(
             points = 0, // Counted in user.bonusPoints so we never double-count
             periodKey = "BONUS_RESTORE_$now",
             submissionDate = FastDate.today().toIsoString(),
-            note = "تم استرجاع الحساب بنفس الرصيد ($restoredPoints نقطة) وكود الشير مع منح مهلة 7 أيام جديدة للتفاعل",
+            note = "تم استرجاع الحساب بنفس الرصيد ($restoredPoints نقطة) وكود الشير مع منح مهلة 5 أيام جديدة للتفاعل",
             status = SubmissionStatus.APPROVED.key,
             adminNote = if (restoredPoints != 0) {
-                "استرجاع من سجل المحذوفين ($signedPts نقطة) مع مهلة 7 أيام جديدة"
+                "استرجاع من سجل المحذوفين ($signedPts نقطة) مع مهلة 5 أيام جديدة"
             } else {
-                "استرجاع من سجل المحذوفين مع مهلة 7 أيام جديدة"
+                "استرجاع من سجل المحذوفين مع مهلة 5 أيام جديدة"
             },
             submittedAt = now,
             reviewedAt = now
@@ -1889,7 +1889,7 @@ class ChallengeRepository(
         }
         configDao.upsert(updatedConfig)
 
-        return Result.success("تم استرجاع «$cleanName» للسجل برصيد $restoredPoints نقطة ومهلة 7 أيام جديدة ✅$assignedPinNote")
+        return Result.success("تم استرجاع «$cleanName» للسجل برصيد $restoredPoints نقطة ومهلة 5 أيام جديدة ✅$assignedPinNote")
     }
 
     suspend fun saveTask(task: ChallengeTask): Result<String> {
