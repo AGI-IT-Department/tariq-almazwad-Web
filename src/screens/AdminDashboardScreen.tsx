@@ -387,7 +387,6 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
               setRetryApprovalTarget({ submission: sub, weekNumber, requestedReason })
             }
             onAddUserClick={() => setShowAddUser(true)}
-            onOpenReminderClick={() => setShowReminderModal(true)}
             onBonusClick={(e) => setBonusTarget(e)}
             onEditBonusRecordClick={(entry, submission, delta) =>
               setEditingBonusRec({ entry, submission, delta })
@@ -1624,7 +1623,6 @@ const LeaderboardUsersTab: React.FC<{
     requestedReason: string | null
   ) => void;
   onAddUserClick: () => void;
-  onOpenReminderClick: () => void;
   onBonusClick: (entry: LeaderboardEntry) => void;
   onEditBonusRecordClick: (
     entry: LeaderboardEntry,
@@ -1652,7 +1650,6 @@ const LeaderboardUsersTab: React.FC<{
   onFeedback,
   onApproveQuizRetryClick,
   onAddUserClick,
-  onOpenReminderClick,
   onBonusClick,
   onEditBonusRecordClick,
   onDeleteBonusRecordClick,
@@ -2030,14 +2027,14 @@ const LeaderboardUsersTab: React.FC<{
             ? 'الوضع التجريبي مفعل حالياً 🧪 • اضغط على أي اسم لفتح التفاصيل والإجراءات.'
             : 'الترتيب الرسمي الحصري (30/11/2026 — 5/1/2027) • يُحذف تلقائياً من يتجاوز 5 أيام بدون تفاعل بعد تنبيه يوم 4 و 5.'}
         </p>
-        <div className="grid grid-cols-4 gap-1 sm:gap-1.5">
+        <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={onAddUserClick}
             data-testid="admin_add_new_user_button"
-            className="col-span-1 flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl bg-gold-warm px-0.5 py-1 text-center text-[8.5px] font-extrabold leading-[1.15] text-midnight-dark transition hover:bg-gold-bright active:scale-[0.99] sm:px-1 sm:text-[10px]"
+            className="col-span-1 flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl bg-gold-warm px-1.5 py-1.5 text-center text-[10.5px] font-extrabold leading-[1.2] text-midnight-dark transition hover:bg-gold-bright active:scale-[0.99] sm:text-xs"
           >
-            <UserPlus className="h-3.5 w-3.5 shrink-0" />
+            <UserPlus className="h-4 w-4 shrink-0" />
             <span>إضافة مشترك</span>
           </button>
           <button
@@ -2045,7 +2042,7 @@ const LeaderboardUsersTab: React.FC<{
             onClick={() => setShowInactivityPanel((v) => !v)}
             data-testid="admin_inactivity_toggle_button"
             aria-expanded={showInactivityPanel}
-            className={`col-span-1 flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl border px-0.5 py-1 text-center text-[8.5px] font-extrabold leading-[1.15] transition active:scale-[0.99] sm:px-1 sm:text-[10px] ${
+            className={`col-span-1 flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl border px-1.5 py-1.5 text-center text-[10.5px] font-extrabold leading-[1.2] transition active:scale-[0.99] sm:text-xs ${
               showInactivityPanel
                 ? 'border-rose-300 bg-rose-600 text-white shadow-xs'
                 : atRiskInactiveUsers.length > 0
@@ -2056,7 +2053,7 @@ const LeaderboardUsersTab: React.FC<{
             <div className="flex items-center gap-1">
               <Clock className="h-3.5 w-3.5 shrink-0" />
               <span
-                className={`rounded-full px-1 py-0 text-[8.5px] font-extrabold ${
+                className={`rounded-full px-1.5 py-0 text-[9.5px] font-extrabold ${
                   atRiskInactiveUsers.length > 0
                     ? 'bg-rose-500 text-white'
                     : 'bg-white/20 text-white'
@@ -2069,20 +2066,11 @@ const LeaderboardUsersTab: React.FC<{
           </button>
           <button
             type="button"
-            onClick={onOpenReminderClick}
-            data-testid="admin_open_reminder_button"
-            className="col-span-1 flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl border border-gold-bright/55 bg-white/12 px-0.5 py-1 text-center text-[8.5px] font-extrabold leading-[1.15] text-gold-bright transition hover:bg-white/20 active:scale-[0.99] sm:px-1 sm:text-[10px]"
-          >
-            <BellRing className="h-3.5 w-3.5 shrink-0" />
-            <span>تذكير المتأخرين</span>
-          </button>
-          <button
-            type="button"
             onClick={() => setShowTop50ShareModal(true)}
             data-testid="admin_share_top50_button"
-            className="col-span-1 flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl border border-emerald-300/70 bg-emerald-500/25 px-0.5 py-1 text-center text-[8.5px] font-extrabold leading-[1.15] text-emerald-100 transition hover:bg-emerald-500/35 active:scale-[0.99] sm:px-1 sm:text-[10px]"
+            className="col-span-1 flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl border border-emerald-300/70 bg-emerald-500/25 px-1.5 py-1.5 text-center text-[10.5px] font-extrabold leading-[1.2] text-emerald-100 transition hover:bg-emerald-500/35 active:scale-[0.99] sm:text-xs"
           >
-            <Share2 className="h-3.5 w-3.5 shrink-0 text-emerald-200" />
+            <Share2 className="h-4 w-4 shrink-0 text-emerald-200" />
             <span>مشاركة الترتيب</span>
           </button>
         </div>

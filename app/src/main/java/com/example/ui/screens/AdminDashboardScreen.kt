@@ -1051,7 +1051,6 @@ fun AdminDashboardScreen(
                         onUpdateSubmissionStatus(id, status, "", overridePoints, attemptNum)
                     },
                     onAddUserClick = { showAddUserDialog = true },
-                    onOpenReminderClick = { showReminderDialog = true },
                     onBonusClick = { bonusTargetEntry = it },
                     onEditBonusRecordClick = { entry, sub, delta ->
                         editingBonusRecord = BonusRecordItem(entry, sub, delta)
@@ -2424,7 +2423,6 @@ private fun AdminLeaderboardAndUsersTab(
     referralCodeByUserId: Map<String, String>,
     onUpdateSubmissionStatus: (String, SubmissionStatus, Int?, Int?) -> Unit,
     onAddUserClick: () -> Unit,
-    onOpenReminderClick: () -> Unit,
     onBonusClick: (LeaderboardEntry) -> Unit,
     onEditBonusRecordClick: (LeaderboardEntry, TaskSubmission, Int) -> Unit,
     onDeleteBonusRecordClick: (LeaderboardEntry, TaskSubmission, Int) -> Unit,
@@ -2797,14 +2795,14 @@ private fun AdminLeaderboardAndUsersTab(
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         // Button 1 (1f): Add Participant
                         Button(
                             onClick = onAddUserClick,
                             colors = ButtonDefaults.buttonColors(containerColor = WarmGold),
                             shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 50.dp)
@@ -2818,13 +2816,12 @@ private fun AdminLeaderboardAndUsersTab(
                                     Icons.Filled.PersonAdd,
                                     contentDescription = null,
                                     tint = MidnightTealDark,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = "إضافة مشترك",
-                                    fontSize = 8.sp,
-                                    lineHeight = 10.sp,
-                                    letterSpacing = (-0.15).sp,
+                                    fontSize = 10.sp,
+                                    lineHeight = 12.sp,
                                     color = MidnightTealDark,
                                     fontWeight = FontWeight.ExtraBold,
                                     textAlign = TextAlign.Center,
@@ -2833,7 +2830,7 @@ private fun AdminLeaderboardAndUsersTab(
                             }
                         }
 
-                        // Button 2 (1f — same size as Add Participant): Toggle Inactive Youth List (closed by default)
+                        // Button 2 (1f): Toggle Inactive Youth List (closed by default)
                         val hasAtRisk = atRiskInactiveUsers.isNotEmpty()
                         OutlinedButton(
                             onClick = { showInactivityPanel = !showInactivityPanel },
@@ -2854,7 +2851,7 @@ private fun AdminLeaderboardAndUsersTab(
                                 contentColor = Color.White
                             ),
                             shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 50.dp)
@@ -2866,13 +2863,13 @@ private fun AdminLeaderboardAndUsersTab(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Icon(
                                         Icons.Filled.Schedule,
                                         contentDescription = null,
                                         tint = Color.White,
-                                        modifier = Modifier.size(13.dp)
+                                        modifier = Modifier.size(15.dp)
                                     )
                                     Surface(
                                         color = if (hasAtRisk) RejectedRed else Color.White.copy(alpha = 0.22f),
@@ -2880,18 +2877,17 @@ private fun AdminLeaderboardAndUsersTab(
                                     ) {
                                         Text(
                                             text = "${atRiskInactiveUsers.size}",
-                                            fontSize = 8.sp,
+                                            fontSize = 9.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             color = Color.White,
-                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 0.5.dp)
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 0.5.dp)
                                         )
                                     }
                                 }
                                 Text(
                                     text = "غير متفاعلين",
-                                    fontSize = 8.sp,
-                                    lineHeight = 10.sp,
-                                    letterSpacing = (-0.15).sp,
+                                    fontSize = 10.sp,
+                                    lineHeight = 12.sp,
                                     color = Color.White,
                                     fontWeight = FontWeight.ExtraBold,
                                     textAlign = TextAlign.Center,
@@ -2900,45 +2896,7 @@ private fun AdminLeaderboardAndUsersTab(
                             }
                         }
 
-                        // Button 3 (1f): Remind Late Youth
-                        OutlinedButton(
-                            onClick = onOpenReminderClick,
-                            border = BorderStroke(1.dp, BrightGold.copy(alpha = 0.7f)),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = Color.White.copy(alpha = 0.10f),
-                                contentColor = BrightGold
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 50.dp)
-                                .testTag("admin_open_reminder_button")
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Icon(
-                                    Icons.Filled.NotificationsActive,
-                                    contentDescription = null,
-                                    tint = BrightGold,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "تذكير المتأخرين",
-                                    fontSize = 8.sp,
-                                    lineHeight = 10.sp,
-                                    letterSpacing = (-0.15).sp,
-                                    color = BrightGold,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 2
-                                )
-                            }
-                        }
-
-                        // Button 4 (1f): Share Top 50 Leaderboard (No Scores)
+                        // Button 3 (1f): Share Top 50 Leaderboard (No Scores)
                         OutlinedButton(
                             onClick = { showTop50ShareDialog = true },
                             border = BorderStroke(1.dp, ApprovedEmerald.copy(alpha = 0.85f)),
@@ -2947,7 +2905,7 @@ private fun AdminLeaderboardAndUsersTab(
                                 contentColor = Color.White
                             ),
                             shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 50.dp)
@@ -2961,13 +2919,12 @@ private fun AdminLeaderboardAndUsersTab(
                                     Icons.Filled.Share,
                                     contentDescription = "مشاركة الترتيب",
                                     tint = Color(0xFFA7F3D0),
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = "مشاركة الترتيب",
-                                    fontSize = 8.sp,
-                                    lineHeight = 10.sp,
-                                    letterSpacing = (-0.15).sp,
+                                    fontSize = 10.sp,
+                                    lineHeight = 12.sp,
                                     color = Color(0xFFECFDF5),
                                     fontWeight = FontWeight.ExtraBold,
                                     textAlign = TextAlign.Center,
