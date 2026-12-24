@@ -85,6 +85,8 @@ import {
 const REFERRAL_BONUS_FILTER_ID = '__REFERRAL_BONUS_150__';
 const REFERRAL_BONUS_FILTER_LABEL = `بونص دعوة +${REFERRAL_BONUS_POINTS}`;
 const REFERRAL_BONUS_CHIP_SHORT_LABEL = 'دعوة';
+const NEW_PARTICIPANTS_FILTER_ID = '__NEW_PARTICIPANTS__';
+const NEW_PARTICIPANTS_CHIP_LABEL = 'الجدد';
 
 function taskFrequencySortRank(frequency: ChallengeTask['frequency']): number {
   if (frequency === 'daily') return 0;
@@ -1735,69 +1737,134 @@ const LeaderboardUsersTab: React.FC<{
 
   const normalizedQuery = useMemo(() => normalizeArabicSearch(query), [query]);
   const parsedDateQuery = useMemo(() => parseRegistrationDateQuery(query), [query]);
+  const todayDateQuery = useMemo<ParsedDateSearchQuery>(() => {
+    const now = new Date();
+    return {
+      day: now.getDate(),
+      month: now.getMonth() + 1,
+      year: now.getFullYear(),
+    };
+  }, []);
+  const todayDateLabel = useMemo(() => {
+    const dd = String(todayDateQuery.day).padStart(2, '0');
+    const mm = String(todayDateQuery.month).padStart(2, '0');
+    return `${dd}/${mm}/${todayDateQuery.year}`;
+  }, [todayDateQuery]);
+
   const isReferralBonusFilter = selectedTaskId === REFERRAL_BONUS_FILTER_ID;
+  const isNewParticipantsFilter = selectedTaskId === NEW_PARTICIPANTS_FILTER_ID;
+  const effectiveNewDateQuery = parsedDateQuery ?? todayDateQuery;
   const selectedTask = useMemo(
     () =>
-      selectedTaskId && !isReferralBonusFilter
+      selectedTaskId && !isReferralBonusFilter && !isNewParticipantsFilter
         ? activeTasks.find((t) => t.id === selectedTaskId) ?? null
         : null,
-    [activeTasks, selectedTaskId, isReferralBonusFilter]
+    [activeTasks, selectedTaskId, isReferralBonusFilter, isNewParticipantsFilter]
   );
 
-  const { allChipCount, referralBonusUsersCount, taskMatchedUsersCountById } = useMemo(() => {
-    let allCount = 0;
-    let refCount = 0;
-    const taskCounts = new Map<string, number>();
+  const { allChipCount, referralBonusUsersCount, newParticipantsCount, taskMatchedUsersCountById } =
+    useMemo(() => {
+      let allCount = 0;
+      let refCount = 0;
+      let newUsersCount = 0;
+      const taskCounts = new Map<string, number>();
 
-    for (const entry of entries) {
-      const userSubs = submissionsByUser.get(entry.user.id) ?? [];
-      const validTaskSubs = userSubs.filter(
-        (s) =>
-          s.status !== 'rejected' &&
-          !isSystemOrBonusSubmission(s) &&
-          (!parsedDateQuery || matchesSubmissionDate(s, parsedDateQuery))
-      );
-
-      if (!parsedDateQuery || validTaskSubs.length > 0) {
-        allCount += 1;
-      }
-
-      if (
-        userSubs.some(
+      for (const entry of entries) {
+        const userSubs = submissionsByUser.get(entry.user.id) ?? [];
+        const validTaskSubs = userSubs.filter(
           (s) =>
-            s.status === 'approved' &&
-            isReferralBonusSubmission(s) &&
+            s.status !== 'rejected' &&
+            !isSystemOrBonusSubmission(s) &&
             (!parsedDateQuery || matchesSubmissionDate(s, parsedDateQuery))
-        )
-      ) {
-        refCount += 1;
-      }
+        );
 
-      const seenTasksForUser = new Set<string>();
-      for (const s of validTaskSubs) {
-        if (!seenTasksForUser.has(s.taskId)) {
-          seenTasksForUser.add(s.taskId);
-          taskCounts.set(s.taskId, (taskCounts.get(s.taskId) ?? 0) + 1);
+        if (!parsedDateQuery || validTaskSubs.length > 0) {
+          allCount += 1;
+        }
+
+        if (
+          userSubs.some(
+            (s) =>
+              s.status === 'approved' &&
+              isReferralBonusSubmission(s) &&
+              (!parsedDateQuery || matchesSubmissionDate(s, parsedDateQuery))
+          )
+        ) {
+          refCount += 1;
+        }
+
+        if (matchesRegistrationDate(entry.user.createdAt, effectiveNewDateQuery)) {
+          newUsersCount += 1;
+        }
+
+        const seenTasksForUser = new Set<string>();
+        for (const s of validTaskSubs) {
+          if (!seenTasksForUser.has(s.taskId)) {
+            seenTasksForUser.add(s.taskId);
+            taskCounts.set(s.taskId, (taskCounts.get(s.taskId) ?? 0) + 1);
+          }
         }
       }
-    }
 
-    return {
-      allChipCount: allCount,
-      referralBonusUsersCount: refCount,
-      taskMatchedUsersCountById: taskCounts,
-    };
-  }, [entries, submissionsByUser, parsedDateQuery]);
+      return {
+        allChipCount: allCount,
+        referralBonusUsersCount: refCount,
+        newParticipantsCount: newUsersCount,
+        taskMatchedUsersCountById: taskCounts,
+      };
+    }, [entries, submissionsByUser, parsedDateQuery, effectiveNewDateQuery]);
 
   const filteredWithMatches = useMemo(() => {
     const rawQ = query.trim();
     const digitsQ = normalizeDigits(rawQ);
-    return entries
+    const mapped = entries
       .map((entry) => {
         const userSubs = submissionsByUser.get(entry.user.id) ?? [];
         const validTaskSubs = userSubs.filter(
           (s) => s.status !== 'rejected' && !isSystemOrBonusSubmission(s)
         );
+
+        // New Participants filter: strictly matches registration date (createdAt),
+        // showing BOTH those who completed tasks on that date and those who didn't.
+        if (isNewParticipantsFilter) {
+          if (!matchesRegistrationDate(entry.user.createdAt, effectiveNewDateQuery)) {
+            return null;
+          }
+          const sameDateTaskSubs = validTaskSubs.filter((s) =>
+            matchesSubmissionDate(s, effectiveNewDateQuery)
+          );
+
+          if (normalizedQuery && !parsedDateQuery) {
+            const userRefCode = referralCodeByUserId?.get(entry.user.id) ?? '';
+            const nameOrPhoneMatch =
+              normalizeArabicSearch(entry.user.fullName).includes(normalizedQuery) ||
+              entry.user.phone.includes(rawQ) ||
+              (digitsQ.length > 0 && normalizeDigits(entry.user.phone).includes(digitsQ)) ||
+              (digitsQ.length > 0 && userRefCode.includes(digitsQ));
+
+            const queryTaskSubs = sameDateTaskSubs.filter((s) => {
+              const liveTitle = taskTitleById.get(s.taskId) ?? '';
+              return (
+                normalizeArabicSearch(s.taskTitle).includes(normalizedQuery) ||
+                normalizeArabicSearch(liveTitle).includes(normalizedQuery)
+              );
+            });
+
+            if (!nameOrPhoneMatch && queryTaskSubs.length === 0) return null;
+
+            return {
+              entry,
+              matchedTaskSubs: queryTaskSubs.length > 0 ? queryTaskSubs : sameDateTaskSubs,
+              matchedByDate: true,
+            };
+          }
+
+          return {
+            entry,
+            matchedTaskSubs: sameDateTaskSubs,
+            matchedByDate: true,
+          };
+        }
 
         // If a specific filter chip is selected, user MUST satisfy that filter
         let chipMatchedSubs: TaskSubmission[] = [];
@@ -1869,17 +1936,44 @@ const LeaderboardUsersTab: React.FC<{
           matchedByDate: boolean;
         } => item !== null
       );
+
+    if (isNewParticipantsFilter) {
+      mapped.sort((a, b) => {
+        const aHas = a.matchedTaskSubs.length > 0 ? 1 : 0;
+        const bHas = b.matchedTaskSubs.length > 0 ? 1 : 0;
+        if (bHas !== aHas) return bHas - aHas;
+        if (b.entry.totalApprovedPoints !== a.entry.totalApprovedPoints) {
+          return b.entry.totalApprovedPoints - a.entry.totalApprovedPoints;
+        }
+        if (b.matchedTaskSubs.length !== a.matchedTaskSubs.length) {
+          return b.matchedTaskSubs.length - a.matchedTaskSubs.length;
+        }
+        return b.entry.user.createdAt - a.entry.user.createdAt;
+      });
+    }
+
+    return mapped;
   }, [
     entries,
     submissionsByUser,
     referralCodeByUserId,
     selectedTaskId,
     isReferralBonusFilter,
+    isNewParticipantsFilter,
+    effectiveNewDateQuery,
     normalizedQuery,
     parsedDateQuery,
     query,
     taskTitleById,
   ]);
+
+  const newParticipantsDoneCount = useMemo(
+    () => (isNewParticipantsFilter ? filteredWithMatches.filter((r) => r.matchedTaskSubs.length > 0).length : 0),
+    [isNewParticipantsFilter, filteredWithMatches]
+  );
+  const newParticipantsNotDoneCount = isNewParticipantsFilter
+    ? filteredWithMatches.length - newParticipantsDoneCount
+    : 0;
 
   const hasActiveFilter = Boolean(normalizedQuery || selectedTaskId);
   const datePickerInputRef = useRef<HTMLInputElement | null>(null);
@@ -2165,7 +2259,7 @@ const LeaderboardUsersTab: React.FC<{
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           data-testid="admin_search_users_input"
-          placeholder="بحث بالاسم أو الموبايل أو كود الشير أو المهمة أو تاريخ تنفيذ مهمة..."
+          placeholder="بحث بالاسم أو الموبايل أو كود الشير أو المهمة أو التاريخ..."
           className="h-11 w-full rounded-xl border border-parchment-outline bg-white pr-10 pl-20 text-sm outline-none focus:border-midnight"
         />
         <input
@@ -2219,8 +2313,8 @@ const LeaderboardUsersTab: React.FC<{
         </div>
       </div>
 
-      {/* Quick-Pick Task Filter Chips (Unified Color, App Order: All -> Referral -> Daily -> Weekly -> Once) */}
-      {(activeTasks.length > 0 || referralBonusUsersCount > 0) && (
+      {/* Quick-Pick Task Filter Chips (Unified Color, App Order: All -> Referral -> Daily -> Weekly -> Once -> New) */}
+      {(activeTasks.length > 0 || referralBonusUsersCount > 0 || newParticipantsCount > 0) && (
         <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
@@ -2266,24 +2360,42 @@ const LeaderboardUsersTab: React.FC<{
               </button>
             );
           })}
+          <button
+            type="button"
+            data-testid="task_filter_chip_new_participants"
+            onClick={() =>
+              setSelectedTaskId(isNewParticipantsFilter ? null : NEW_PARTICIPANTS_FILTER_ID)
+            }
+            className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[10.5px] font-bold leading-snug transition ${
+              isNewParticipantsFilter
+                ? 'border-midnight bg-midnight text-gold-bright shadow-2xs'
+                : 'border-parchment-outline bg-white text-midnight hover:bg-parchment/70'
+            }`}
+          >
+            {NEW_PARTICIPANTS_CHIP_LABEL} ({newParticipantsCount})
+          </button>
         </div>
       )}
 
-      {/* Active Search / Task / Execution Date Filter Summary */}
+      {/* Active Search / Task / Execution Date / New Participants Filter Summary */}
       {hasActiveFilter && (
         <div className="flex items-center justify-between gap-2 rounded-xl border border-gold-warm/50 bg-gold-warm/10 px-3 py-2 text-xs">
           <span className="font-bold text-midnight">
-            {parsedDateQuery && isReferralBonusFilter
-              ? `حاصلون على «${REFERRAL_BONUS_FILTER_LABEL}» بتاريخ «${query.trim()}»: ${filteredWithMatches.length} من ${entries.length} مشارك`
-              : parsedDateQuery && selectedTask
-                ? `نفّذوا «${shortAdminTaskChipLabel(selectedTask.title)}» بتاريخ «${query.trim()}»: ${filteredWithMatches.length} من ${entries.length} مشارك`
-                : parsedDateQuery
-                  ? `نفّذوا مهام بتاريخ «${query.trim()}»: ${filteredWithMatches.length} من ${entries.length} مشارك`
-                  : isReferralBonusFilter
-                    ? `حاصلون على «${REFERRAL_BONUS_FILTER_LABEL}»: ${filteredWithMatches.length} من ${entries.length} مشارك`
-                    : selectedTask
-                      ? `أتمّوا «${shortAdminTaskChipLabel(selectedTask.title)}»: ${filteredWithMatches.length} من ${entries.length} مشارك`
-                      : `نتائج البحث: ${filteredWithMatches.length} من ${entries.length} مشارك`}
+            {isNewParticipantsFilter && parsedDateQuery
+              ? `المشتركون الجدد بتاريخ «${query.trim()}»: ${filteredWithMatches.length} مشترك (نفّذوا مهام: ${newParticipantsDoneCount} • لم ينفذوا: ${newParticipantsNotDoneCount})`
+              : isNewParticipantsFilter
+                ? `المشتركون الجدد اليوم (${todayDateLabel}): ${filteredWithMatches.length} مشترك (نفّذوا مهام: ${newParticipantsDoneCount} • لم ينفذوا: ${newParticipantsNotDoneCount})`
+                : parsedDateQuery && isReferralBonusFilter
+                  ? `حاصلون على «${REFERRAL_BONUS_FILTER_LABEL}» بتاريخ «${query.trim()}»: ${filteredWithMatches.length} من ${entries.length} مشارك`
+                  : parsedDateQuery && selectedTask
+                    ? `نفّذوا «${shortAdminTaskChipLabel(selectedTask.title)}» بتاريخ «${query.trim()}»: ${filteredWithMatches.length} من ${entries.length} مشارك`
+                    : parsedDateQuery
+                      ? `نفّذوا مهام بتاريخ «${query.trim()}»: ${filteredWithMatches.length} من ${entries.length} مشارك`
+                      : isReferralBonusFilter
+                        ? `حاصلون على «${REFERRAL_BONUS_FILTER_LABEL}»: ${filteredWithMatches.length} من ${entries.length} مشارك`
+                        : selectedTask
+                          ? `أتمّوا «${shortAdminTaskChipLabel(selectedTask.title)}»: ${filteredWithMatches.length} من ${entries.length} مشارك`
+                          : `نتائج البحث: ${filteredWithMatches.length} من ${entries.length} مشارك`}
           </span>
           <button
             type="button"
@@ -2300,7 +2412,9 @@ const LeaderboardUsersTab: React.FC<{
 
       {filteredWithMatches.length === 0 ? (
         <div className="rounded-2xl border border-parchment-border bg-white p-6 text-center text-sm text-ink-muted">
-          لا يوجد مشاركون مطابقون للبحث.
+          {isNewParticipantsFilter
+            ? 'لا يوجد مشتركون جدد مسجّلون في هذا التاريخ — يمكنك اختيار تاريخ آخر من أيقونة التقويم أعلاه.'
+            : 'لا يوجد مشاركون مطابقون للبحث.'}
         </div>
       ) : (
         <div className="space-y-2">
@@ -2357,25 +2471,28 @@ const LeaderboardUsersTab: React.FC<{
                     } else {
                       setExpandedUserId(entry.user.id);
                       const rawSubs = submissionsByUser.get(entry.user.id) ?? [];
-                      const dateScopedRaw = parsedDateQuery
-                        ? rawSubs.filter((s) => matchesSubmissionDate(s, parsedDateQuery))
+                      const activeDateScope = parsedDateQuery ?? (isNewParticipantsFilter ? todayDateQuery : null);
+                      const dateScopedRaw = activeDateScope
+                        ? rawSubs.filter((s) => matchesSubmissionDate(s, activeDateScope))
                         : rawSubs;
-                      const scopedSubs = isReferralBonusFilter
-                        ? dateScopedRaw.filter((s) => isReferralBonusSubmission(s))
-                        : selectedTaskId
-                          ? dateScopedRaw.filter(
-                              (s) => s.taskId === selectedTaskId && !isSystemOrBonusSubmission(s)
-                            )
-                          : parsedDateQuery
-                            ? dateScopedRaw.filter((s) => !isSystemOrBonusSubmission(s))
-                            : matchedTaskSubs.length > 0
-                              ? (() => {
-                                  const ids = new Set(matchedTaskSubs.map((s) => s.taskId));
-                                  return dateScopedRaw.filter(
-                                    (s) => ids.has(s.taskId) && !isSystemOrBonusSubmission(s)
-                                  );
-                                })()
-                              : dateScopedRaw;
+                      const scopedSubs = isNewParticipantsFilter
+                        ? dateScopedRaw.filter((s) => !isSystemOrBonusSubmission(s))
+                        : isReferralBonusFilter
+                          ? dateScopedRaw.filter((s) => isReferralBonusSubmission(s))
+                          : selectedTaskId
+                            ? dateScopedRaw.filter(
+                                (s) => s.taskId === selectedTaskId && !isSystemOrBonusSubmission(s)
+                              )
+                            : parsedDateQuery
+                              ? dateScopedRaw.filter((s) => !isSystemOrBonusSubmission(s))
+                              : matchedTaskSubs.length > 0
+                                ? (() => {
+                                    const ids = new Set(matchedTaskSubs.map((s) => s.taskId));
+                                    return dateScopedRaw.filter(
+                                      (s) => ids.has(s.taskId) && !isSystemOrBonusSubmission(s)
+                                    );
+                                  })()
+                                : dateScopedRaw;
                       const hasApproved = scopedSubs.some((s) => s.status === 'approved');
                       setStatusFilter(hasApproved ? 'approved' : 'all');
                     }
@@ -2431,13 +2548,19 @@ const LeaderboardUsersTab: React.FC<{
                           </span>
                         );
                       })()}
-                      {matchedTaskSummary && (
+                      {matchedTaskSummary ? (
                         <span className="truncate text-[10.5px] font-semibold text-status-approved">
                           {matchedByDate
                             ? `• 📅 (${matchedTaskSubs.length}) ${matchedTaskSummary}`
                             : `• ✓ ${matchedTaskSummary}`}
                         </span>
-                      )}
+                      ) : isNewParticipantsFilter ? (
+                        <span className="truncate text-[10.5px] font-semibold text-amber-700">
+                          {parsedDateQuery
+                            ? '• لم ينفذ مهام بهذا التاريخ'
+                            : '• لم ينفذ مهام اليوم'}
+                        </span>
+                      ) : null}
                     </div>
                   </div>
 
@@ -2455,39 +2578,47 @@ const LeaderboardUsersTab: React.FC<{
                 {/* Expandable Details & Actions */}
                 {isExpanded && (() => {
                   const rawUserSubs = submissionsByUser.get(entry.user.id) ?? [];
-                  const dateScopedRaw = parsedDateQuery
-                    ? rawUserSubs.filter((s) => matchesSubmissionDate(s, parsedDateQuery))
+                  const activeDateScope = parsedDateQuery ?? (isNewParticipantsFilter ? todayDateQuery : null);
+                  const dateScopedRaw = activeDateScope
+                    ? rawUserSubs.filter((s) => matchesSubmissionDate(s, activeDateScope))
                     : rawUserSubs;
-                  const activeTaskFilterIds = isReferralBonusFilter
-                    ? null
-                    : selectedTaskId
-                      ? new Set([selectedTaskId])
-                      : !parsedDateQuery && matchedTaskSubs.length > 0
-                        ? new Set(matchedTaskSubs.map((s) => s.taskId))
-                        : null;
-                  const activeTaskFilterLabel = parsedDateQuery
-                    ? isReferralBonusFilter
-                      ? `تاريخ ${query.trim()} • ${REFERRAL_BONUS_FILTER_LABEL}`
-                      : selectedTask
-                        ? `تاريخ ${query.trim()} • ${shortAdminTaskChipLabel(selectedTask.title)}`
-                        : `مهام تاريخ ${query.trim()} فقط`
-                    : isReferralBonusFilter
-                      ? REFERRAL_BONUS_FILTER_LABEL
-                      : selectedTask
-                        ? shortAdminTaskChipLabel(selectedTask.title)
-                        : activeTaskFilterIds && matchedTaskSummary
-                          ? matchedTaskSummary
+                  const activeTaskFilterIds =
+                    isReferralBonusFilter || isNewParticipantsFilter
+                      ? null
+                      : selectedTaskId
+                        ? new Set([selectedTaskId])
+                        : !parsedDateQuery && matchedTaskSubs.length > 0
+                          ? new Set(matchedTaskSubs.map((s) => s.taskId))
                           : null;
+                  const activeTaskFilterLabel = isNewParticipantsFilter
+                    ? parsedDateQuery
+                      ? `الجدد بتاريخ ${query.trim()} • مهام نفس التاريخ`
+                      : `الجدد اليوم (${todayDateLabel}) • مهام اليوم`
+                    : parsedDateQuery
+                      ? isReferralBonusFilter
+                        ? `تاريخ ${query.trim()} • ${REFERRAL_BONUS_FILTER_LABEL}`
+                        : selectedTask
+                          ? `تاريخ ${query.trim()} • ${shortAdminTaskChipLabel(selectedTask.title)}`
+                          : `مهام تاريخ ${query.trim()} فقط`
+                      : isReferralBonusFilter
+                        ? REFERRAL_BONUS_FILTER_LABEL
+                        : selectedTask
+                          ? shortAdminTaskChipLabel(selectedTask.title)
+                          : activeTaskFilterIds && matchedTaskSummary
+                            ? matchedTaskSummary
+                            : null;
                   const userSubs = sortSubmissionsGroupedByTask(
-                    isReferralBonusFilter
-                      ? dateScopedRaw.filter((s) => isReferralBonusSubmission(s))
-                      : activeTaskFilterIds
-                        ? dateScopedRaw.filter(
-                            (s) => activeTaskFilterIds.has(s.taskId) && !isSystemOrBonusSubmission(s)
-                          )
-                        : parsedDateQuery
-                          ? dateScopedRaw.filter((s) => !isSystemOrBonusSubmission(s))
-                          : dateScopedRaw
+                    isNewParticipantsFilter
+                      ? dateScopedRaw.filter((s) => !isSystemOrBonusSubmission(s))
+                      : isReferralBonusFilter
+                        ? dateScopedRaw.filter((s) => isReferralBonusSubmission(s))
+                        : activeTaskFilterIds
+                          ? dateScopedRaw.filter(
+                              (s) => activeTaskFilterIds.has(s.taskId) && !isSystemOrBonusSubmission(s)
+                            )
+                          : parsedDateQuery
+                            ? dateScopedRaw.filter((s) => !isSystemOrBonusSubmission(s))
+                            : dateScopedRaw
                   );
                   const approvedSubs = userSubs.filter((s) => s.status === 'approved');
                   const pendingSubs = userSubs.filter((s) => s.status === 'pending');
