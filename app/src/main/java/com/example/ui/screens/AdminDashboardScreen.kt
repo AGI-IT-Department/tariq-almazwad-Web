@@ -1089,7 +1089,8 @@ fun AdminDashboardScreen(
                 2 -> AdminSpiritualAnalyticsTab(
                     allSubmissions = uiState.allSubmissions,
                     allTasks = uiState.allTasks,
-                    allUsers = uiState.allUsers
+                    allUsers = uiState.allUsers,
+                    deletedUsers = uiState.deletedUsers
                 )
                 3 -> AdminTasksAndQuizTab(
                     tasks = uiState.allTasks,
@@ -5663,7 +5664,7 @@ private fun AdminExportAndSetupTab(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "$usersCount مشارك ($activeCount متفاعل) • $approvedCount مهمة معتمدة • Excel (6 صفحات)",
+                                text = "$usersCount مشارك ($activeCount متفاعل) • ${deletedUsers.size} محذوف • Excel (7 صفحات)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -5686,7 +5687,7 @@ private fun AdminExportAndSetupTab(
                         ) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             Text(
-                                text = "عدد المشاركين: $usersCount ($activeCount متفاعل • $inactiveZeroCount بصفر نقاط) • المهام المعتمدة: $approvedCount.\nيُصدّر ملف Excel (.xlsx) مبسّط ومنسّق بالألوان ومؤشرات التقدم يضم 6 صفحات واضحة للتقييم: الملخص والمؤشرات، لوحة الأبطال، تطور الالتزام اليومي، مقارنة الأسابيع، الالتزام بكل مهمة، وصفحة مستقلة للرسم البياني اليومي (30 نوفمبر – 5 يناير).",
+                                text = "عدد المشاركين: $usersCount ($activeCount متفاعل • $inactiveZeroCount بصفر نقاط) • المحذوفون: ${deletedUsers.size} • المهام المعتمدة: $approvedCount.\nيُصدّر ملف Excel (.xlsx) مبسّط ومنسّق بالألوان ومؤشرات التقدم يضم 7 صفحات واضحة للتقييم: الملخص والمؤشرات، لوحة الأبطال، تطور الالتزام اليومي، مقارنة الأسابيع، الالتزام بكل مهمة، الرسم البياني اليومي، وصفحة مخصصة للمحذوفين ومؤشراتهم.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -5755,9 +5756,9 @@ private fun AdminExportAndSetupTab(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = if (excludeInactiveZeroPoints) {
-                                        "تصدير تقرير المتفاعلين فقط ($activeCount شاب — Excel)"
+                                        "تصدير تقرير المتفاعلين فقط ($activeCount شاب — 7 صفحات)"
                                     } else {
-                                        "تصدير تقرير التقييم (Excel — 6 صفحات + رسم بياني)"
+                                        "تصدير تقرير التقييم (Excel — 7 صفحات + المحذوفين)"
                                     },
                                     color = Color.White
                                 )

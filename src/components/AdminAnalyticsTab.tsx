@@ -17,16 +17,20 @@ import {
 } from 'recharts';
 import {
   Activity,
+  AlertTriangle,
   Award,
   BarChart3,
   CalendarDays,
   CheckCircle2,
   Flame,
+  ShieldCheck,
   TrendingUp,
+  UserMinus,
   Users,
 } from 'lucide-react';
 import {
   type ChallengeTask,
+  type DeletedUserRecord,
   type FastDate,
   type TaskFrequency,
   type TaskSubmission,
@@ -45,6 +49,7 @@ interface AdminAnalyticsTabProps {
   allTasks: ChallengeTask[];
   allUsers?: YouthUser[];
   allUsersCount: number;
+  deletedUsers?: DeletedUserRecord[];
 }
 
 type InclusionMode = 'all_valid' | 'approved_only';
@@ -144,6 +149,7 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
   allTasks,
   allUsers = [],
   allUsersCount,
+  deletedUsers = [],
 }) => {
   const [inclusionMode, setInclusionMode] = useState<InclusionMode>('all_valid');
   const [excludeInactiveZeroPoints, setExcludeInactiveZeroPoints] = useState(false);
@@ -1384,6 +1390,235 @@ export const AdminAnalyticsTab: React.FC<AdminAnalyticsTabProps> = ({
           </div>
         )}
       </section>
+      {/* Section 5: Deleted Participants & Retention Coordinator KPIs */}
+      {(() => {
+        const activeRegistered = allUsers.length > 0 ? allUsers.length : allUsersCount;
+        const totalDeleted = deletedUsers.length;
+        const totalHistorical = activeRegistered + totalDeleted;
+        const retentionPct =
+          totalHistorical > 0 ? Math.round((activeRegistered / totalHistorical) * 100) : 100;
+        const attritionPct = totalHistorical > 0 ? Math.max(0, 100 - retentionPct) : 0;
+
+        let autoCount = 0;
+        let manualCount = 0;
+        let neverStartedCount = 0;
+        let startedThenStoppedCount = 0;
+        let highEffortDropOffCount = 0;
+        let stayedDaysSum = 0;
+        let stayedDaysValid = 0;
+        let inactiveDaysSum = 0;
+        let totalLostPoints = 0;
+        let totalLostTasks = 0;
+        let topDeleted: DeletedUserRecord | null = null;
+        const delDateCounts = new Map<string, number>();
+
+        for (const rec of deletedUsers) {
+          if (rec.reason === 'auto_inactivity') autoCount += 1;
+          else manualCount += 1;
+
+          const pts = Math.max(0, rec.totalApprovedPoints || 0);
+          const tasks = Math.max(0, rec.approvedTasksCount || 0);
+          if (tasks === 0 && pts === 0) {
+            neverStartedCount += 1;
+          } else {
+            startedThenStoppedCount += 1;
+            if (pts >= 500 || tasks >= 5) highEffortDropOffCount += 1;
+          }
+
+          if (rec.createdAt > 0 && rec.deletedAt >= rec.createdAt) {
+            stayedDaysSum += Math.max(0, Math.round((rec.deletedAt - rec.createdAt) / 86_400_000));
+            stayedDaysValid += 1;
+          }
+          inactiveDaysSum += Math.max(0, rec.inactiveDays || 0);
+          totalLostPoints += pts;
+          totalLostTasks += tasks;
+
+          if (
+            !topDeleted ||
+            pts > (topDeleted.totalApprovedPoints || 0) ||
+            (pts === (topDeleted.totalApprovedPoints || 0) &&
+              tasks > (topDeleted.approvedTasksCount || 0))
+          ) {
+            topDeleted = rec;
+          }
+
+          if (rec.deletedAt > 0) {
+            const dt = new Date(rec.deletedAt);
+            const key = `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}/${dt.getFullYear()}`;
+            delDateCounts.set(key, (delDateCounts.get(key) ?? 0) + 1);
+          }
+        }
+
+        let peakDate = '-';
+        let peakDateCount = 0;
+        for (const [k, v] of delDateCounts.entries()) {
+          if (v > peakDateCount) {
+            peakDateCount = v;
+            peakDate = k;
+          }
+        }
+
+        const safeDel = Math.max(totalDeleted, 1);
+        const neverStartedPct = totalDeleted > 0 ? Math.round((neverStartedCount / safeDel) * 100) : 0;
+        const startedThenStoppedPct = totalDeleted > 0 ? Math.max(0, 100 - neverStartedPct) : 0;
+        const avgDaysStayed = stayedDaysValid > 0 ? Math.round(stayedDaysSum / stayedDaysValid) : 0;
+        const avgInactiveDays = totalDeleted > 0 ? Math.round(inactiveDaysSum / safeDel) : 0;
+        const avgLostPoints = totalDeleted > 0 ? Math.round(totalLostPoints / safeDel) : 0;
+
+        let recommendation =
+          'ممتاز! نسبة الاحتفاظ 100% ولا يوجد مشتركين محذوفين حتى الآن — استمر في التشجيع اليومي.';
+        if (totalDeleted > 0) {
+          if (highEffortDropOffCount > 0) {
+            recommendation = `أولوية قصوى للافتقاد: يوجد ${highEffortDropOffCount} مشتركاً حققوا مجهوداً عالياً (≥500 نقطة أو ≥5 مهام) ثم توقفوا — يمكنك التواصل معهم واسترجاع سجلهم بنفس نقاطهم من «سجل المحذوفين».`;
+          } else if (neverStartedPct >= 60) {
+            recommendation = `نسبة كبيرة من المحذوفين (${neverStartedPct}%) لم يبدأوا أي مهمة — يُنصح بإرسال رسالة ترحيب سريعة وتشجيع على أول مهمة خلال أول 24 ساعة من التسجيل.`;
+          } else if (startedThenStoppedCount > 0) {
+            recommendation = `يوجد ${startedThenStoppedCount} مشتركاً بدأوا التحدي ثم توقفوا — المتابعة الشخصية في اليوم 3 و 4 قبل الحذف التلقائي ترفع الاستمرار بشكل كبير.`;
+          } else {
+            recommendation = `نسبة الاستمرار الحالية ${retentionPct}% — المتابعة الدورية لغير المتفاعلين تحافظ على قوة التحدي.`;
+          }
+        }
+
+        return (
+          <section
+            data-testid="admin_analytics_deleted_kpis"
+            className="space-y-3 rounded-[20px] border border-rose-200/80 bg-white p-4 shadow-2xs"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 className="flex items-center gap-1.5 text-sm font-extrabold text-midnight">
+                  <UserMinus className="h-4 w-4 text-burgundy" />
+                  <span>مؤشرات المحذوفين والاحتفاظ بالتحدي</span>
+                </h3>
+                <p className="mt-0.5 text-[11px] text-ink-muted">
+                  تقييم شامل للمستمرين مقابل المحذوفين لمساعدة مسؤول التحدي في المتابعة والافتقاد
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="rounded-full bg-status-approvedBg px-2.5 py-0.5 text-[10.5px] font-extrabold text-status-approved">
+                  الاحتفاظ {retentionPct}%
+                </span>
+                <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[10.5px] font-extrabold text-rose-700">
+                  {totalDeleted} محذوف
+                </span>
+              </div>
+            </div>
+
+            {/* Retention vs Attrition Stacked Bar */}
+            <div className="space-y-1.5 rounded-2xl border border-parchment-border bg-parchment/35 p-3">
+              <div className="flex items-center justify-between text-[11px] font-bold">
+                <span className="text-status-approved">
+                  مستمرون: {activeRegistered} ({retentionPct}%)
+                </span>
+                <span className="text-ink-muted">الإجمالي: {totalHistorical}</span>
+                <span className="text-rose-700">
+                  محذوفون: {totalDeleted} ({attritionPct}%)
+                </span>
+              </div>
+              <div className="flex h-3 w-full overflow-hidden rounded-full bg-parchment-variant">
+                <div
+                  className="h-full bg-status-approved transition-all duration-300"
+                  style={{ width: `${retentionPct}%` }}
+                />
+                {attritionPct > 0 && (
+                  <div
+                    className="h-full bg-burgundy transition-all duration-300"
+                    style={{ width: `${attritionPct}%` }}
+                  />
+                )}
+              </div>
+            </div>
+
+            {/* 4 Key Coordinator KPI Cards */}
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/50 p-3">
+                <div className="flex items-center justify-between text-[10.5px] font-bold text-emerald-800">
+                  <span>نسبة الاحتفاظ</span>
+                  <ShieldCheck className="h-3.5 w-3.5 text-status-approved" />
+                </div>
+                <p className="mt-1 text-xl font-extrabold text-status-approved tabular-nums">
+                  {retentionPct}%
+                </p>
+                <p className="mt-0.5 text-[10px] text-ink-muted">
+                  {activeRegistered} من {totalHistorical} مشترك
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-rose-200/80 bg-rose-50/50 p-3">
+                <div className="flex items-center justify-between text-[10.5px] font-bold text-rose-800">
+                  <span>نسبة التسرب</span>
+                  <UserMinus className="h-3.5 w-3.5 text-rose-700" />
+                </div>
+                <p className="mt-1 text-xl font-extrabold text-rose-700 tabular-nums">
+                  {attritionPct}%
+                </p>
+                <p className="mt-0.5 text-[10px] text-ink-muted">
+                  تلقائي: {autoCount} • يدوي: {manualCount}
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-amber-200/90 bg-amber-50/55 p-3">
+                <div className="flex items-center justify-between text-[10.5px] font-bold text-amber-900">
+                  <span>بدأوا ثم توقفوا</span>
+                  <AlertTriangle className="h-3.5 w-3.5 text-amber-700" />
+                </div>
+                <p className="mt-1 text-xl font-extrabold text-amber-700 tabular-nums">
+                  {startedThenStoppedCount}
+                  <span className="mr-1 text-[11px] font-bold">({startedThenStoppedPct}%)</span>
+                </p>
+                <p className="mt-0.5 text-[10px] text-ink-muted">
+                  بمجهود عالٍ: {highEffortDropOffCount} (أولوية استرجاع)
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-parchment-border bg-parchment/45 p-3">
+                <div className="flex items-center justify-between text-[10.5px] font-bold text-midnight">
+                  <span>لم يبدأوا مهمة</span>
+                  <Users className="h-3.5 w-3.5 text-midnight" />
+                </div>
+                <p className="mt-1 text-xl font-extrabold text-midnight tabular-nums">
+                  {neverStartedCount}
+                  <span className="mr-1 text-[11px] font-bold">({neverStartedPct}%)</span>
+                </p>
+                <p className="mt-0.5 text-[10px] text-ink-muted">
+                  متوسط البقاء: {avgDaysStayed} يوم
+                </p>
+              </div>
+            </div>
+
+            {totalDeleted > 0 && (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <div className="rounded-xl border border-parchment-border bg-parchment/30 px-3 py-2 text-[11px]">
+                  <span className="font-bold text-ink-muted">النقاط والمهام المفقودة:</span>
+                  <p className="mt-0.5 font-extrabold text-midnight">
+                    {totalLostPoints} نقطة ({avgLostPoints} متوسط) • {totalLostTasks} مهمة
+                  </p>
+                </div>
+                <div className="rounded-xl border border-parchment-border bg-parchment/30 px-3 py-2 text-[11px]">
+                  <span className="font-bold text-ink-muted">متوسط الخمول • أكثر يوم حذفاً:</span>
+                  <p className="mt-0.5 font-extrabold text-midnight">
+                    {avgInactiveDays} يوم خمول • {peakDateCount > 0 ? `${peakDate} (${peakDateCount})` : '-'}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-parchment-border bg-parchment/30 px-3 py-2 text-[11px]">
+                  <span className="font-bold text-ink-muted">أعلى محذوف نقاطاً (للافتقاد):</span>
+                  <p className="mt-0.5 truncate font-extrabold text-burgundy">
+                    {topDeleted
+                      ? `${topDeleted.fullName} (${topDeleted.totalApprovedPoints} نقطة)`
+                      : '-'}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Actionable Coordinator Recommendation */}
+            <div className="rounded-xl border border-gold-warm/45 bg-gold-warm/10 px-3 py-2.5 text-[11.5px] leading-relaxed text-midnight">
+              <strong className="font-extrabold text-burgundy">توصية لمسؤول التحدي: </strong>
+              {recommendation}
+            </div>
+          </section>
+        );
+      })()}
     </div>
   );
 };

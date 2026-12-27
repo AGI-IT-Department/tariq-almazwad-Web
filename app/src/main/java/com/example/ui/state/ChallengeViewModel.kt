@@ -797,7 +797,7 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun exportLeaderboardCsv(excludeInactiveZeroPoints: Boolean = false) {
         val state = uiState.value
-        if (state.leaderboard.isEmpty() && state.allSubmissions.isEmpty()) {
+        if (state.leaderboard.isEmpty() && state.allSubmissions.isEmpty() && state.deletedUsers.isEmpty()) {
             emitMessage("لا يوجد مشاركون لتصدير التقرير بعد")
             return
         }
@@ -810,6 +810,7 @@ class ChallengeViewModel(application: Application) : AndroidViewModel(applicatio
                 submissions = state.allSubmissions,
                 appConfig = state.appConfig,
                 lastReminder = state.activeAdminReminder,
+                deletedUsers = state.deletedUsers,
                 excludeInactiveZeroPoints = excludeInactiveZeroPoints
             )
         )

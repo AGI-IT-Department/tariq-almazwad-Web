@@ -30,6 +30,7 @@ export interface AdminExcelReportInput {
   tasks: ChallengeTask[];
   submissions: TaskSubmission[];
   appConfig?: AppConfig | null;
+  deletedUsers?: DeletedUserRecord[];
   excludeInactiveZeroPoints?: boolean;
 }
 
@@ -1139,6 +1140,29 @@ function buildSummarySheetXml(
         ? `المركز الأول حالياً: ${sanitizeUserText(topLeader.user.fullName)}${topLeader.isTied && (topLeader.tiedCount ?? 1) > 1 ? ` (+${(topLeader.tiedCount ?? 1) - 1} مكرر)` : ''} (${topLeader.totalApprovedPoints} نقطة)`
         : 'أفضل 10 مراكز برصيد نقاط أكبر من صفر',
     },
+    ...(() => {
+      const delStats = computeDeletedUsersStats(
+        resolveDeletedUsersList(input),
+        ds.totalRegisteredBeforeFilter
+      );
+      return [
+        {
+          label: 'نسبة الاحتفاظ والاستمرار بالتحدي',
+          valueNum: delStats.activeCount,
+          pct: delStats.retentionPct,
+          note: `${delStats.activeCount} مستمرون من إجمالي ${delStats.totalHistorical} مشترك دخلوا التحدي`,
+        },
+        {
+          label: 'إجمالي المحذوفين (نسبة التسرب)',
+          valueNum: delStats.totalDeleted,
+          pct: delStats.attritionPct,
+          note:
+            delStats.totalDeleted > 0
+              ? `تلقائي: ${delStats.autoCount} • يدوي: ${delStats.manualCount} • التفاصيل بصفحة «المحذوفين ومؤشراتهم»`
+              : 'لا يوجد محذوفون حتى الآن — نسبة استمرار 100%',
+        },
+      ];
+    })(),
   ];
 
   kpiRows.forEach((row, idx) => {
@@ -1829,6 +1853,8 @@ const SHEET_6_RELS_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>
 </Relationships>`;
 
+const DELETED_USERS_SHEET_NAME = 'المحذوفين ومؤشراتهم';
+
 const SHEET_NAMES = [
   'الملخص والمؤشرات',
   'لوحة الأبطال',
@@ -1836,6 +1862,7 @@ const SHEET_NAMES = [
   'مقارنة الأسابيع',
   'الالتزام بكل مهمة',
   FULL_FAST_CHART_SHEET_NAME,
+  DELETED_USERS_SHEET_NAME,
 ];
 
 function buildContentTypesXml(sheetCount: number, includeChart = true): string {
@@ -2327,6 +2354,459 @@ function buildParticipantReportSheets(input: ParticipantExcelReportInput): strin
   return [sheet1Xml, sheet2Xml, sheet3Xml];
 }
 
+function resolveDeletedUsersList(input: AdminExcelReportInput): DeletedUserRecord[] {
+  const list = input.deletedUsers ?? input.appConfig?.deletedUsers ?? [];
+  return [...list].sort((a, b) => b.deletedAt - a.deletedAt);
+}
+
+interface DeletedUsersSummaryStats {
+  totalDeleted: number;
+  activeCount: number;
+  totalHistorical: number;
+  retentionPct: number;
+  attritionPct: number;
+  autoCount: number;
+  autoPct: number;
+  manualCount: number;
+  manualPct: number;
+  neverStartedCount: number;
+  neverStartedPct: number;
+  startedThenStoppedCount: number;
+  startedThenStoppedPct: number;
+  highEffortDropOffCount: number;
+  highEffortDropOffPct: number;
+  avgDaysStayed: number;
+  avgInactiveDays: number;
+  totalLostPoints: number;
+  avgLostPoints: number;
+  totalLostTasks: number;
+  avgLostTasks: number;
+  totalLostBonus: number;
+  topDeletedUser: DeletedUserRecord | null;
+  peakDeletionDateLabel: string;
+  peakDeletionDateCount: number;
+  recommendation: string;
+}
+
+function computeDeletedUsersStats(
+  records: DeletedUserRecord[],
+  activeRegisteredCount: number
+): DeletedUsersSummaryStats {
+  const totalDeleted = records.length;
+  const activeCount = Math.max(0, activeRegisteredCount);
+  const totalHistorical = activeCount + totalDeleted;
+  const retentionPct =
+    totalHistorical > 0 ? Math.round((activeCount / totalHistorical) * 100) : 100;
+  const attritionPct =
+    totalHistorical > 0 ? Math.max(0, 100 - retentionPct) : 0;
+
+  let autoCount = 0;
+  let manualCount = 0;
+  let neverStartedCount = 0;
+  let startedThenStoppedCount = 0;
+  let highEffortDropOffCount = 0;
+  let stayedDaysSum = 0;
+  let stayedDaysValidCount = 0;
+  let inactiveDaysSum = 0;
+  let totalLostPoints = 0;
+  let totalLostTasks = 0;
+  let totalLostBonus = 0;
+  let topDeletedUser: DeletedUserRecord | null = null;
+  const dateCounts = new Map<string, number>();
+
+  for (const rec of records) {
+    if (rec.reason === 'auto_inactivity') autoCount += 1;
+    else manualCount += 1;
+
+    const pts = Math.max(0, rec.totalApprovedPoints || 0);
+    const tasks = Math.max(0, rec.approvedTasksCount || 0);
+    const bonus = rec.bonusPoints || 0;
+    const started = tasks > 0 || pts > 0;
+    if (!started) {
+      neverStartedCount += 1;
+    } else {
+      startedThenStoppedCount += 1;
+      if (pts >= 500 || tasks >= 5) {
+        highEffortDropOffCount += 1;
+      }
+    }
+
+    if (rec.createdAt > 0 && rec.deletedAt >= rec.createdAt) {
+      const days = Math.max(0, Math.round((rec.deletedAt - rec.createdAt) / 86_400_000));
+      stayedDaysSum += days;
+      stayedDaysValidCount += 1;
+    }
+
+    inactiveDaysSum += Math.max(0, rec.inactiveDays || 0);
+    totalLostPoints += pts;
+    totalLostTasks += tasks;
+    totalLostBonus += bonus;
+
+    if (
+      !topDeletedUser ||
+      pts > (topDeletedUser.totalApprovedPoints || 0) ||
+      (pts === (topDeletedUser.totalApprovedPoints || 0) &&
+        tasks > (topDeletedUser.approvedTasksCount || 0))
+    ) {
+      topDeletedUser = rec;
+    }
+
+    const delDate = formatEpochDateAr(rec.deletedAt);
+    if (delDate !== '-') {
+      dateCounts.set(delDate, (dateCounts.get(delDate) ?? 0) + 1);
+    }
+  }
+
+  let peakDeletionDateLabel = '-';
+  let peakDeletionDateCount = 0;
+  for (const [dateStr, count] of dateCounts.entries()) {
+    if (count > peakDeletionDateCount) {
+      peakDeletionDateCount = count;
+      peakDeletionDateLabel = dateStr;
+    }
+  }
+
+  const safeDel = Math.max(totalDeleted, 1);
+  const autoPct = totalDeleted > 0 ? Math.round((autoCount / safeDel) * 100) : 0;
+  const manualPct = totalDeleted > 0 ? Math.max(0, 100 - autoPct) : 0;
+  const neverStartedPct = totalDeleted > 0 ? Math.round((neverStartedCount / safeDel) * 100) : 0;
+  const startedThenStoppedPct = totalDeleted > 0 ? Math.max(0, 100 - neverStartedPct) : 0;
+  const highEffortDropOffPct =
+    totalDeleted > 0 ? Math.round((highEffortDropOffCount / safeDel) * 100) : 0;
+  const avgDaysStayed =
+    stayedDaysValidCount > 0 ? Math.round(stayedDaysSum / stayedDaysValidCount) : 0;
+  const avgInactiveDays = totalDeleted > 0 ? Math.round(inactiveDaysSum / safeDel) : 0;
+  const avgLostPoints = totalDeleted > 0 ? Math.round(totalLostPoints / safeDel) : 0;
+  const avgLostTasks = totalDeleted > 0 ? Math.round(totalLostTasks / safeDel) : 0;
+
+  let recommendation = 'ممتاز — لا توجد حالات حذف حتى الآن، استمر في التشجيع اليومي.';
+  if (totalDeleted > 0) {
+    if (highEffortDropOffCount > 0) {
+      recommendation = `أولوية قصوى للتواصل الرعوي: يوجد ${highEffortDropOffCount} مشتركاً بذلوا مجهوداً عالياً (≥500 نقطة أو ≥5 مهام) ثم توقفوا — يُنصح بالتواصل معهم واسترجاع سجلهم بنفس نقاطهم.`;
+    } else if (neverStartedPct >= 60) {
+      recommendation = `أغلب المحذوفين (${neverStartedPct}%) سجّلوا ولم يبدأوا أي مهمة — يُنصح بإرسال رسالة ترحيب سريعة وشرح بسيط لأول مهمة خلال أول 24 ساعة من التسجيل.`;
+    } else if (startedThenStoppedCount > 0) {
+      recommendation = `يوجد ${startedThenStoppedCount} مشتركاً بدأوا بالفعل ثم توقفوا — المتابعة الشخصية في اليوم 3 و 4 ترفع نسبة الاستمرار وتمنع الحذف التلقائي.`;
+    } else {
+      recommendation = `نسبة الاستمرار ${retentionPct}% — المتابعة الدورية للخاملين تحافظ على حماس التحدي.`;
+    }
+  }
+
+  return {
+    totalDeleted,
+    activeCount,
+    totalHistorical,
+    retentionPct,
+    attritionPct,
+    autoCount,
+    autoPct,
+    manualCount,
+    manualPct,
+    neverStartedCount,
+    neverStartedPct,
+    startedThenStoppedCount,
+    startedThenStoppedPct,
+    highEffortDropOffCount,
+    highEffortDropOffPct,
+    avgDaysStayed,
+    avgInactiveDays,
+    totalLostPoints,
+    avgLostPoints,
+    totalLostTasks,
+    avgLostTasks,
+    totalLostBonus,
+    topDeletedUser,
+    peakDeletionDateLabel,
+    peakDeletionDateCount,
+    recommendation,
+  };
+}
+
+/* ==================== Sheet 7: المحذوفين ومؤشراتهم ==================== */
+function buildDeletedUsersSummaryAndListSheetXml(
+  records: DeletedUserRecord[],
+  activeRegisteredCount: number
+): string {
+  const sorted = [...records].sort((a, b) => b.deletedAt - a.deletedAt);
+  const stats = computeDeletedUsersStats(sorted, activeRegisteredCount);
+  const rows: string[] = [];
+  let r = 1;
+
+  const totalCols = 16;
+  const pushFullBanner = (title: string) => {
+    const cells = Array.from({ length: totalCols }, (_, i) =>
+      strCell(`${colLetter(i)}${r}`, 10, i === 0 ? title : '')
+    ).join('');
+    rows.push(`<row r="${r}" ht="30" customHeight="1">${cells}</row>`);
+    r += 1;
+  };
+
+  const pushBlank = () => {
+    rows.push(`<row r="${r}" ht="14" customHeight="1"></row>`);
+    r += 1;
+  };
+
+  // Section 1: Coordinator KPIs Summary for Deleted Users
+  pushFullBanner('مؤشرات وتحليل المحذوفين والاحتفاظ بالتحدي — لمسؤول التحدي');
+  rows.push(
+    `<row r="${r}" ht="26" customHeight="1">` +
+      strCell(`A${r}`, 1, '#') +
+      strCell(`B${r}`, 1, 'المؤشر الإداري والرعوي') +
+      strCell(`C${r}`, 1, 'العدد / القيمة') +
+      strCell(`D${r}`, 1, 'النسبة %') +
+      strCell(`E${r}`, 1, 'الدلالة والتوصية لمسؤول التحدي') +
+      Array.from({ length: totalCols - 5 }, (_, idx) =>
+        strCell(`${colLetter(idx + 5)}${r}`, 1, '')
+      ).join('') +
+      `</row>`
+  );
+  r += 1;
+
+  const kpiItems: Array<{
+    label: string;
+    valueNum?: number;
+    valueStr?: string;
+    pct?: number;
+    note: string;
+  }> = [
+    {
+      label: 'إجمالي من دخل التحدي (مستمرون + محذوفون)',
+      valueNum: stats.totalHistorical,
+      note: `${stats.activeCount} مستمرون حالياً + ${stats.totalDeleted} محذوفون`,
+    },
+    {
+      label: 'نسبة الاستمرار والاحتفاظ (Retention Rate)',
+      valueNum: stats.activeCount,
+      pct: stats.retentionPct,
+      note: 'نسبة الشباب المستمرين في التحدي من إجمالي كل من سجّل',
+    },
+    {
+      label: 'إجمالي المحذوفين ونسبة التسرب (Attrition Rate)',
+      valueNum: stats.totalDeleted,
+      pct: stats.attritionPct,
+      note: `إجمالي الحسابات المحذوفة (تلقائياً أو يدوياً) حتى ${toIsoString(todayFastDate())}`,
+    },
+    {
+      label: 'حذف تلقائي (تجاوز 5 أيام بدون تفاعل)',
+      valueNum: stats.autoCount,
+      pct: stats.autoPct,
+      note: 'حُذفوا تلقائياً بعد تنبيه اليوم 4 واليوم 5 بدون إكمال أي مهمة',
+    },
+    {
+      label: 'حذف يدوي (بواسطة الأدمن)',
+      valueNum: stats.manualCount,
+      pct: stats.manualPct,
+      note: 'حسابات مكررة أو تجريبية أو محذوفة يدوياً من لوحة الخدام',
+    },
+    {
+      label: 'لم يبدأوا أي مهمة (0 مهام و0 نقاط)',
+      valueNum: stats.neverStartedCount,
+      pct: stats.neverStartedPct,
+      note: 'مؤشر على تسجيل فضولي أو حاجة لتشجيع أسرع في أول 24 ساعة',
+    },
+    {
+      label: 'بدأوا التحدي ثم توقفوا (أولوية للمتابعة)',
+      valueNum: stats.startedThenStoppedCount,
+      pct: stats.startedThenStoppedPct,
+      note: 'أنسب فئة للتواصل الشخصي وإعادة إدماجهم بزر «استرجاع للسجل»',
+    },
+    {
+      label: 'ذوو مجهود عالٍ قبل التوقف (≥500 نقطة أو ≥5 مهام)',
+      valueNum: stats.highEffortDropOffCount,
+      pct: stats.highEffortDropOffPct,
+      note: 'أبطال بدأوا بقوة ثم انقطعوا — أولوية قصوى للافتقاد والاسترجاع',
+    },
+    {
+      label: 'متوسط مدة البقاء في التحدي قبل الحذف (أيام)',
+      valueNum: stats.avgDaysStayed,
+      note: 'متوسط الأيام من تاريخ الاشتراك حتى تاريخ الحذف',
+    },
+    {
+      label: 'متوسط أيام عدم التفاعل وقت الحذف',
+      valueNum: stats.avgInactiveDays,
+      note: 'متوسط أيام الانقطاع التي سبقت الحذف',
+    },
+    {
+      label: 'إجمالي النقاط المعتمدة المفقودة بالحذف',
+      valueNum: stats.totalLostPoints,
+      note: `متوسط ${stats.avgLostPoints} نقطة لكل محذوف • بونص مفقود: ${stats.totalLostBonus}`,
+    },
+    {
+      label: 'إجمالي المهام المعتمدة المفقودة بالحذف',
+      valueNum: stats.totalLostTasks,
+      note: `متوسط ${stats.avgLostTasks} مهمة معتمدة لكل محذوف`,
+    },
+    {
+      label: 'أعلى محذوف نقاطاً (أولوية قصوى للافتقاد)',
+      valueStr: stats.topDeletedUser
+        ? `${sanitizeUserText(stats.topDeletedUser.fullName)} (${stats.topDeletedUser.totalApprovedPoints} نقطة)`
+        : '-',
+      note: stats.topDeletedUser
+        ? `موبايل: ${sanitizeUserText(stats.topDeletedUser.phone || '-')} • مهام معتمدة: ${stats.topDeletedUser.approvedTasksCount}`
+        : 'لا يوجد محذوفون حتى الآن',
+    },
+    {
+      label: 'أكثر يوم شهد حالات حذف',
+      valueStr:
+        stats.peakDeletionDateCount > 0
+          ? `${stats.peakDeletionDateLabel} (${stats.peakDeletionDateCount} محذوف)`
+          : '-',
+      note: stats.recommendation,
+    },
+  ];
+
+  kpiItems.forEach((item, idx) => {
+    const isOdd = idx % 2 === 0;
+    const textRight = isOdd ? 14 : 15;
+    const numStyle = isOdd ? 3 : 5;
+    const pctStyle = isOdd ? 11 : 12;
+    const centerText = isOdd ? 2 : 4;
+    const valCell =
+      item.valueNum !== undefined
+        ? numCell(`C${r}`, numStyle, item.valueNum)
+        : strCell(`C${r}`, 13, item.valueStr ?? '-');
+    const pctXml =
+      item.pct !== undefined ? pctCell(`D${r}`, pctStyle, item.pct) : strCell(`D${r}`, centerText, '-');
+
+    rows.push(
+      `<row r="${r}" ht="25" customHeight="1">` +
+        numCell(`A${r}`, numStyle, idx + 1) +
+        strCell(`B${r}`, textRight, item.label) +
+        valCell +
+        pctXml +
+        strCell(`E${r}`, textRight, item.note) +
+        Array.from({ length: totalCols - 5 }, (_, ci) =>
+          strCell(`${colLetter(ci + 5)}${r}`, centerText, '')
+        ).join('') +
+        `</row>`
+    );
+    r += 1;
+  });
+
+  pushBlank();
+
+  // Section 2: Full Detailed Deleted Participants Table
+  pushFullBanner(`السجل التفصيلي الكامل للمحذوفين (${sorted.length} مشترك — مرتّب من الأحدث)`);
+
+  const detailHeaders = [
+    '#',
+    'الاسم الكامل',
+    'رقم الموبايل',
+    'كود الشير',
+    'تصنيف النشاط قبل الحذف',
+    'نوع الحذف',
+    'تاريخ الحذف',
+    'وقت الحذف',
+    'تاريخ الاشتراك',
+    'أيام البقاء',
+    'أيام عدم التفاعل',
+    'آخر نشاط',
+    'النقاط وقت الحذف',
+    'المهام المعتمدة',
+    'البونص',
+    'سبب الحذف بالتفصيل',
+  ];
+  rows.push(
+    `<row r="${r}" ht="26" customHeight="1">${detailHeaders
+      .map((h, i) => strCell(`${colLetter(i)}${r}`, 1, h))
+      .join('')}</row>`
+  );
+  r += 1;
+
+  if (sorted.length === 0) {
+    rows.push(
+      `<row r="${r}" ht="24" customHeight="1">` +
+        strCell(`A${r}`, 7, '-') +
+        strCell(`B${r}`, 7, 'لا يوجد مشتركين محذوفين حتى الآن — نسبة الاستمرار 100% 🎉') +
+        detailHeaders
+          .slice(2)
+          .map((_, idx) => strCell(`${colLetter(idx + 2)}${r}`, 7, '-'))
+          .join('') +
+        `</row>`
+    );
+    r += 1;
+  } else {
+    sorted.forEach((rec, idx) => {
+      const isOdd = idx % 2 === 0;
+      const textCenter = isOdd ? 2 : 4;
+      const textRight = isOdd ? 14 : 15;
+      const numStyle = isOdd ? 3 : 5;
+      const isAuto = rec.reason === 'auto_inactivity';
+      const reasonBadge = isAuto ? 'حذف تلقائي (عدم تفاعل)' : 'حذف يدوي (الأدمن)';
+      const reasonStyle = isAuto ? 9 : 8;
+      const pts = Math.max(0, rec.totalApprovedPoints || 0);
+      const tasks = Math.max(0, rec.approvedTasksCount || 0);
+      const activityTier =
+        pts >= 500 || tasks >= 5
+          ? 'بدأ ثم توقف (مجهود عالٍ ⭐)'
+          : tasks > 0 || pts > 0
+            ? 'بدأ ثم توقف'
+            : 'لم يبدأ أي مهمة';
+      const activityStyle = pts >= 500 || tasks >= 5 ? 6 : tasks > 0 || pts > 0 ? 8 : 7;
+      const createdLabel = rec.createdAt > 0 ? formatEpochDateAr(rec.createdAt) : '-';
+      const daysStayed =
+        rec.createdAt > 0 && rec.deletedAt >= rec.createdAt
+          ? Math.max(0, Math.round((rec.deletedAt - rec.createdAt) / 86_400_000))
+          : 0;
+      const lastActLabel = rec.lastActivityDate ? rec.lastActivityDate : 'لم يسجل أي مهمة';
+      const codeLabel = rec.referralCode ? `#${rec.referralCode}` : '-';
+
+      rows.push(
+        `<row r="${r}" ht="23" customHeight="1">` +
+          numCell(`A${r}`, numStyle, idx + 1) +
+          strCell(`B${r}`, textRight, sanitizeUserText(rec.fullName)) +
+          strCell(`C${r}`, textCenter, sanitizeUserText(rec.phone || '-')) +
+          strCell(`D${r}`, textCenter, codeLabel) +
+          strCell(`E${r}`, activityStyle, activityTier) +
+          strCell(`F${r}`, reasonStyle, reasonBadge) +
+          strCell(`G${r}`, textCenter, formatEpochDateAr(rec.deletedAt)) +
+          strCell(`H${r}`, textCenter, formatEpochTimeAr(rec.deletedAt)) +
+          strCell(`I${r}`, textCenter, createdLabel) +
+          numCell(`J${r}`, numStyle, daysStayed) +
+          numCell(`K${r}`, numStyle, Math.max(0, rec.inactiveDays || 0)) +
+          strCell(`L${r}`, textCenter, lastActLabel) +
+          numCell(`M${r}`, numStyle, pts) +
+          numCell(`N${r}`, numStyle, tasks) +
+          numCell(`O${r}`, numStyle, rec.bonusPoints || 0) +
+          strCell(`P${r}`, textRight, sanitizeUserText(rec.reasonText)) +
+          `</row>`
+      );
+      r += 1;
+    });
+
+    rows.push(
+      `<row r="${r}" ht="26" customHeight="1">` +
+        strCell(`A${r}`, 13, '') +
+        strCell(`B${r}`, 13, `الإجمالي: ${sorted.length} مشترك محذوف`) +
+        strCell(`C${r}`, 13, '') +
+        strCell(`D${r}`, 13, '') +
+        strCell(`E${r}`, 13, `بدأوا: ${stats.startedThenStoppedCount} • لم يبدأوا: ${stats.neverStartedCount}`) +
+        strCell(`F${r}`, 13, `تلقائي: ${stats.autoCount} • يدوي: ${stats.manualCount}`) +
+        strCell(`G${r}`, 13, '') +
+        strCell(`H${r}`, 13, '') +
+        strCell(`I${r}`, 13, '') +
+        numCell(`J${r}`, 13, stats.avgDaysStayed) +
+        numCell(`K${r}`, 13, stats.avgInactiveDays) +
+        strCell(`L${r}`, 13, 'الإجمالي / المتوسط') +
+        numCell(`M${r}`, 13, stats.totalLostPoints) +
+        numCell(`N${r}`, 13, stats.totalLostTasks) +
+        numCell(`O${r}`, 13, stats.totalLostBonus) +
+        strCell(`P${r}`, 13, `تاريخ التصدير: ${toIsoString(todayFastDate())}`) +
+        `</row>`
+    );
+    r += 1;
+  }
+
+  return wrapWorksheetXml({
+    rowsXml: rows,
+    colWidths: [6, 30, 17, 13, 28, 22, 15, 13, 15, 13, 15, 18, 16, 15, 12, 38],
+    totalRows: r - 1,
+    tabSelected: false,
+    freezeTopRow: false,
+    enableAutoFilter: false,
+  });
+}
+
 export const ExcelExporter = {
   buildFullAdminXlsxBytes(input: AdminExcelReportInput): Uint8Array {
     const encoder = new TextEncoder();
@@ -2337,6 +2817,7 @@ export const ExcelExporter = {
       totalRegisteredBeforeFilter,
       excludedInactiveCount
     );
+    const deletedUsers = resolveDeletedUsersList(input);
 
     const sheetXmls = [
       buildSummarySheetXml(effectiveInput, ds),
@@ -2345,6 +2826,7 @@ export const ExcelExporter = {
       buildWeeklyTrendSheetXml(ds),
       buildTasksAnalyticsSheetXml(ds),
       buildFullFastChartSheetXml(ds),
+      buildDeletedUsersSummaryAndListSheetXml(deletedUsers, totalRegisteredBeforeFilter),
     ];
 
     const entries: ZipEntry[] = [
@@ -2448,8 +2930,8 @@ export const ExcelExporter = {
     document.body.removeChild(link);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     return input.excludeInactiveZeroPoints
-      ? 'تم تنزيل تقرير المتفاعلين فقط (مع عزل أصحاب 0 نقطة) بنجاح ✅'
-      : 'تم تنزيل تقرير التقييم المختصر للإدارة (6 صفحات + رسم بياني يومي) بنجاح ✅';
+      ? 'تم تنزيل تقرير المتفاعلين فقط (7 صفحات شاملة صفحة المحذوفين ومؤشراتهم) بنجاح ✅'
+      : 'تم تنزيل تقرير التقييم للإدارة (7 صفحات شاملة صفحة المحذوفين ومؤشراتهم + رسم بياني يومي) بنجاح ✅';
   },
 
   buildDeletedUsersXlsxBytes(records: DeletedUserRecord[]): Uint8Array {

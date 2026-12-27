@@ -419,6 +419,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             allTasks={allTasks}
             allUsers={allUsers}
             allUsersCount={allUsersCount}
+            deletedUsers={deletedUsers}
           />
         )}
         {selectedTab === 3 && (
@@ -3665,7 +3666,7 @@ const ExportAndSetupTab: React.FC<{
                 تصدير تقرير التقييم للإدارة 🎁
               </h3>
               <p className="mt-0.5 truncate text-[11px] text-ink-muted">
-                {usersCount} مشارك ({activeStats.activeCount} متفاعل) • {approvedCount} مهمة معتمدة • Excel (6 صفحات)
+                {usersCount} مشارك ({activeStats.activeCount} متفاعل) • {deletedUsers.length} محذوف • Excel (7 صفحات)
               </p>
             </div>
           </div>
@@ -3681,9 +3682,9 @@ const ExportAndSetupTab: React.FC<{
         {exportCardOpen && (
           <div className="space-y-3 border-t border-parchment-border px-4 pb-4 pt-3">
             <p className="text-xs leading-relaxed text-ink-muted">
-              عدد المشاركين: {usersCount} ({activeStats.activeCount} متفاعل • {activeStats.inactiveZeroCount} بصفر نقاط) • المهام المعتمدة: {approvedCount}.
+              عدد المشاركين: {usersCount} ({activeStats.activeCount} متفاعل • {activeStats.inactiveZeroCount} بصفر نقاط) • المحذوفون: {deletedUsers.length} • المهام المعتمدة: {approvedCount}.
               <br />
-              يُصدّر ملف Excel (.xlsx) مبسّط ومنسّق بالألوان ومؤشرات التقدم يضم <strong>6 صفحات واضحة للتقييم</strong>: الملخص والمؤشرات، لوحة الأبطال، تطور الالتزام اليومي، مقارنة الأسابيع، الالتزام بكل مهمة، وصفحة مستقلة للرسم البياني اليومي (30 نوفمبر – 5 يناير).
+              يُصدّر ملف Excel (.xlsx) مبسّط ومنسّق بالألوان ومؤشرات التقدم يضم <strong>7 صفحات واضحة للتقييم</strong>: الملخص والمؤشرات، لوحة الأبطال، تطور الالتزام اليومي، مقارنة الأسابيع، الالتزام بكل مهمة، الرسم البياني اليومي، وصفحة مخصصة لـ <strong>المحذوفين ومؤشراتهم</strong>.
             </p>
 
             {/* Option: Isolate Active Participants (Exclude 0-Point Inactive Users) */}
@@ -3730,8 +3731,8 @@ const ExportAndSetupTab: React.FC<{
               <Download className="h-5 w-5" />
               <span>
                 {excludeInactiveZeroPoints
-                  ? `تصدير تقرير المتفاعلين فقط (${activeStats.activeCount} شاب — Excel)`
-                  : 'تصدير تقرير التقييم للإدارة (Excel — 6 صفحات + رسم بياني)'}
+                  ? `تصدير تقرير المتفاعلين فقط (${activeStats.activeCount} شاب — 7 صفحات)`
+                  : 'تصدير تقرير التقييم للإدارة (Excel — 7 صفحات + المحذوفين)'}
               </span>
             </button>
           </div>

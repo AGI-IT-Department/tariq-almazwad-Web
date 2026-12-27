@@ -28,7 +28,10 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -58,20 +61,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.ChallengeTask
 import com.example.data.FastCalendar
 import com.example.data.FastDate
+import com.example.data.OfficialReadingPlan
 import com.example.data.SubmissionStatus
 import com.example.data.TaskFrequency
 import com.example.data.TaskSubmission
 import com.example.data.YouthUser
 import com.example.ui.theme.ApprovedEmerald
+import com.example.ui.theme.ApprovedEmeraldBg
 import com.example.ui.theme.BrightGold
 import com.example.ui.theme.MidnightTeal
 import com.example.ui.theme.MidnightTealDark
 import com.example.ui.theme.NativityBurgundy
+import com.example.ui.theme.PendingAmber
+import com.example.ui.theme.RejectedRed
+import com.example.ui.theme.RejectedRedBg
 import com.example.ui.theme.WarmGold
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -225,7 +236,8 @@ private fun isKiahkTasbehaTask(task: ChallengeTask): Boolean =
 fun AdminSpiritualAnalyticsTab(
     allSubmissions: List<TaskSubmission>,
     allTasks: List<ChallengeTask>,
-    allUsers: List<YouthUser>
+    allUsers: List<YouthUser>,
+    deletedUsers: List<OfficialReadingPlan.DeletedUserRecord> = emptyList()
 ) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val primaryChartColor = if (isDark) Color(0xFF43B5C4) else MidnightTeal
@@ -1762,8 +1774,378 @@ fun AdminSpiritualAnalyticsTab(
                 }
             }
         }
+
+        // Section 5: Deleted Participants & Retention Coordinator KPIs
+        item(key = "analytics_deleted_kpis") {
+            val activeRegistered = allUsers.size
+            val totalDeleted = deletedUsers.size
+            val totalHistorical = activeRegistered + totalDeleted
+            val retentionPct = if (totalHistorical > 0) {
+                ((activeRegistered * 100.0) / totalHistorical).roundToInt().coerceIn(0, 100)
+            } else {
+                100
+            }
+            val attritionPct = if (totalHistorical > 0) (100 - retentionPct).coerceAtLeast(0) else 0
+
+            val delMetrics = remember(deletedUsers, activeRegistered) {
+                var autoCount = 0
+                var manualCount = 0
+                var neverStarted = 0
+                var startedThenStopped = 0
+                var highEffort = 0
+                var stayedDaysSum = 0L
+                var stayedDaysValid = 0
+                var inactiveDaysSum = 0
+                var totalLostPoints = 0
+                var totalLostTasks = 0
+                var topDeleted: OfficialReadingPlan.DeletedUserRecord? = null
+                val dateFmt = SimpleDateFormat("dd/MM/yyyy", Locale.US)
+                val delDateCounts = LinkedHashMap<String, Int>()
+
+                deletedUsers.forEach { rec ->
+                    if (rec.reason == OfficialReadingPlan.DeletionReason.AUTO_INACTIVITY) {
+                        autoCount += 1
+                    } else {
+                        manualCount += 1
+                    }
+                    val pts = rec.totalApprovedPoints.coerceAtLeast(0)
+                    val tasks = rec.approvedTasksCount.coerceAtLeast(0)
+                    if (tasks == 0 && pts == 0) {
+                        neverStarted += 1
+                    } else {
+                        startedThenStopped += 1
+                        if (pts >= 500 || tasks >= 5) highEffort += 1
+                    }
+                    if (rec.createdAt > 0L && rec.deletedAt >= rec.createdAt) {
+                        stayedDaysSum += ((rec.deletedAt - rec.createdAt) / 86_400_000.0).roundToInt().coerceAtLeast(0)
+                        stayedDaysValid += 1
+                    }
+                    inactiveDaysSum += rec.inactiveDays.coerceAtLeast(0)
+                    totalLostPoints += pts
+                    totalLostTasks += tasks
+
+                    val curTop = topDeleted
+                    if (curTop == null ||
+                        pts > curTop.totalApprovedPoints ||
+                        (pts == curTop.totalApprovedPoints && tasks > curTop.approvedTasksCount)
+                    ) {
+                        topDeleted = rec
+                    }
+                    if (rec.deletedAt > 0L) {
+                        val key = runCatching { dateFmt.format(Date(rec.deletedAt)) }.getOrDefault("-")
+                        if (key != "-") {
+                            delDateCounts[key] = (delDateCounts[key] ?: 0) + 1
+                        }
+                    }
+                }
+
+                var peakDate = "-"
+                var peakCount = 0
+                delDateCounts.forEach { (k, v) ->
+                    if (v > peakCount) {
+                        peakCount = v
+                        peakDate = k
+                    }
+                }
+                val safeDel = totalDeleted.coerceAtLeast(1)
+                val neverPct = if (totalDeleted > 0) ((neverStarted * 100.0) / safeDel).roundToInt() else 0
+                val startedPct = if (totalDeleted > 0) (100 - neverPct).coerceAtLeast(0) else 0
+                val avgStayed = if (stayedDaysValid > 0) (stayedDaysSum.toDouble() / stayedDaysValid).roundToInt() else 0
+                val avgInactive = if (totalDeleted > 0) (inactiveDaysSum.toDouble() / safeDel).roundToInt() else 0
+                val avgLostPts = if (totalDeleted > 0) (totalLostPoints.toDouble() / safeDel).roundToInt() else 0
+
+                val recommendation = when {
+                    totalDeleted == 0 ->
+                        "ممتاز! نسبة الاحتفاظ 100% ولا يوجد مشتركين محذوفين حتى الآن — استمر في التشجيع اليومي."
+                    highEffort > 0 ->
+                        "أولوية قصوى للافتقاد: يوجد $highEffort مشتركاً حققوا مجهوداً عالياً (≥500 نقطة أو ≥5 مهام) ثم توقفوا — يمكنك التواصل معهم واسترجاع سجلهم بنفس نقاطهم من «سجل المحذوفين»."
+                    neverPct >= 60 ->
+                        "نسبة كبيرة من المحذوفين ($neverPct%) لم يبدأوا أي مهمة — يُنصح بإرسال رسالة ترحيب سريعة وتشجيع على أول مهمة خلال أول 24 ساعة من التسجيل."
+                    startedThenStopped > 0 ->
+                        "يوجد $startedThenStopped مشتركاً بدأوا التحدي ثم توقفوا — المتابعة الشخصية في اليوم 3 و 4 قبل الحذف التلقائي ترفع الاستمرار بشكل كبير."
+                    else ->
+                        "نسبة الاستمرار الحالية $retentionPct% — المتابعة الدورية لغير المتفاعلين تحافظ على قوة التحدي."
+                }
+
+                DeletedAnalyticsSnapshot(
+                    autoCount = autoCount,
+                    manualCount = manualCount,
+                    neverStartedCount = neverStarted,
+                    neverStartedPct = neverPct,
+                    startedThenStoppedCount = startedThenStopped,
+                    startedThenStoppedPct = startedPct,
+                    highEffortCount = highEffort,
+                    avgDaysStayed = avgStayed,
+                    avgInactiveDays = avgInactive,
+                    totalLostPoints = totalLostPoints,
+                    avgLostPoints = avgLostPts,
+                    totalLostTasks = totalLostTasks,
+                    topDeleted = topDeleted,
+                    peakDate = peakDate,
+                    peakCount = peakCount,
+                    recommendation = recommendation
+                )
+            }
+
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, RejectedRed.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_analytics_deleted_kpis")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PersonRemove,
+                                    contentDescription = null,
+                                    tint = burgundyChartColor,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "مؤشرات المحذوفين والاحتفاظ بالتحدي",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isDark) BrightGold else MidnightTeal
+                                )
+                            }
+                            Text(
+                                text = "تقييم شامل للمستمرين مقابل المحذوفين لمساعدة مسؤول التحدي في المتابعة والافتقاد",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(
+                                color = ApprovedEmeraldBg,
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = "الاحتفاظ $retentionPct%",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = ApprovedEmerald,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                            Surface(
+                                color = RejectedRedBg,
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = "$totalDeleted محذوف",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = RejectedRed,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Retention vs Attrition Stacked Bar
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "مستمرون: $activeRegistered ($retentionPct%)",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ApprovedEmerald
+                                )
+                                Text(
+                                    text = "الإجمالي: $totalHistorical",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "محذوفون: $totalDeleted ($attritionPct%)",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = RejectedRed
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(10.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                            ) {
+                                if (retentionPct > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(retentionPct.toFloat())
+                                            .fillMaxSize()
+                                            .background(ApprovedEmerald)
+                                    )
+                                }
+                                if (attritionPct > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(attritionPct.toFloat())
+                                            .fillMaxSize()
+                                            .background(burgundyChartColor)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 2x2 Key Coordinator KPI Grid
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AnalyticsKpiCard(
+                            title = "نسبة الاحتفاظ",
+                            value = "$retentionPct%",
+                            subtitle = "$activeRegistered من $totalHistorical مشترك",
+                            accent = ApprovedEmerald,
+                            icon = Icons.Filled.VerifiedUser,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AnalyticsKpiCard(
+                            title = "نسبة التسرب",
+                            value = "$attritionPct%",
+                            subtitle = "تلقائي: ${delMetrics.autoCount} • يدوي: ${delMetrics.manualCount}",
+                            accent = RejectedRed,
+                            icon = Icons.Filled.PersonRemove,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AnalyticsKpiCard(
+                            title = "بدأوا ثم توقفوا",
+                            value = "${delMetrics.startedThenStoppedCount} (${delMetrics.startedThenStoppedPct}%)",
+                            subtitle = "مجهود عالٍ: ${delMetrics.highEffortCount} (أولوية استرجاع)",
+                            accent = PendingAmber,
+                            icon = Icons.Filled.Warning,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AnalyticsKpiCard(
+                            title = "لم يبدأوا مهمة",
+                            value = "${delMetrics.neverStartedCount} (${delMetrics.neverStartedPct}%)",
+                            subtitle = "متوسط البقاء: ${delMetrics.avgDaysStayed} يوم",
+                            accent = primaryChartColor,
+                            icon = Icons.Filled.Groups,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    if (totalDeleted > 0) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "النقاط والمهام المفقودة: ${delMetrics.totalLostPoints} نقطة (متوسط ${delMetrics.avgLostPoints}) • ${delMetrics.totalLostTasks} مهمة معتمدة",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "متوسط الخمول: ${delMetrics.avgInactiveDays} يوم • أكثر يوم حذفاً: ${
+                                        if (delMetrics.peakCount > 0) "${delMetrics.peakDate} (${delMetrics.peakCount})" else "-"
+                                    }",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                delMetrics.topDeleted?.let { top ->
+                                    Text(
+                                        text = "أعلى محذوف نقاطاً (للافتقاد): ${top.fullName} (${top.totalApprovedPoints} نقطة • ${top.approvedTasksCount} مهمة)",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = burgundyChartColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Actionable Coordinator Recommendation
+                    Surface(
+                        color = WarmGold.copy(alpha = if (isDark) 0.16f else 0.12f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(0.8.dp, WarmGold.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "توصية لمسؤول التحدي: ${delMetrics.recommendation}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isDark) BrightGold else MidnightTeal,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            }
+        }
     }
 }
+
+private data class DeletedAnalyticsSnapshot(
+    val autoCount: Int,
+    val manualCount: Int,
+    val neverStartedCount: Int,
+    val neverStartedPct: Int,
+    val startedThenStoppedCount: Int,
+    val startedThenStoppedPct: Int,
+    val highEffortCount: Int,
+    val avgDaysStayed: Int,
+    val avgInactiveDays: Int,
+    val totalLostPoints: Int,
+    val avgLostPoints: Int,
+    val totalLostTasks: Int,
+    val topDeleted: OfficialReadingPlan.DeletedUserRecord?,
+    val peakDate: String,
+    val peakCount: Int,
+    val recommendation: String
+)
 
 @Composable
 private fun AnalyticsToggleChip(

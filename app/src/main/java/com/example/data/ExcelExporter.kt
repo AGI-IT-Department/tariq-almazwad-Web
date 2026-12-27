@@ -23,6 +23,7 @@ data class AdminExcelReportInput(
     val submissions: List<TaskSubmission>,
     val appConfig: AppConfigEntity? = null,
     val lastReminder: OfficialReadingPlan.AdminReminderBroadcast? = null,
+    val deletedUsers: List<OfficialReadingPlan.DeletedUserRecord> = emptyList(),
     val excludeInactiveZeroPoints: Boolean = false
 )
 
@@ -36,6 +37,7 @@ data class ParticipantExcelReportInput(
 object ExcelExporter {
 
     private const val FULL_FAST_CHART_SHEET_NAME = "الرسم البياني اليومي"
+    private const val DELETED_USERS_SHEET_NAME = "المحذوفين ومؤشراتهم"
 
     private val sheetNames = listOf(
         "الملخص والمؤشرات",
@@ -43,7 +45,8 @@ object ExcelExporter {
         "تطور الالتزام اليومي",
         "مقارنة الأسابيع",
         "الالتزام بكل مهمة",
-        FULL_FAST_CHART_SHEET_NAME
+        FULL_FAST_CHART_SHEET_NAME,
+        DELETED_USERS_SHEET_NAME
     )
 
     private val participantSheetNames = listOf(
@@ -969,7 +972,31 @@ object ExcelExporter {
                 } else {
                     "أفضل 10 مراكز برصيد نقاط أكبر من صفر"
                 }
-            )
+            ),
+            *run {
+                val delStats = computeDeletedUsersAnalytics(
+                    records = resolveDeletedUsersList(input),
+                    activeRegisteredCount = ds.totalRegisteredBeforeFilter
+                )
+                arrayOf(
+                    KpiItem(
+                        "نسبة الاحتفاظ والاستمرار بالتحدي",
+                        delStats.activeCount,
+                        delStats.retentionPct,
+                        "${delStats.activeCount} مستمرون من إجمالي ${delStats.totalHistorical} مشترك دخلوا التحدي"
+                    ),
+                    KpiItem(
+                        "إجمالي المحذوفين (نسبة التسرب)",
+                        delStats.totalDeleted,
+                        delStats.attritionPct,
+                        if (delStats.totalDeleted > 0) {
+                            "تلقائي: ${delStats.autoCount} • يدوي: ${delStats.manualCount} • التفاصيل بصفحة «المحذوفين ومؤشراتهم»"
+                        } else {
+                            "لا يوجد محذوفون حتى الآن — نسبة استمرار 100%"
+                        }
+                    )
+                )
+            }
         )
 
         kpis.forEachIndexed { idx, kpi ->
@@ -1645,6 +1672,467 @@ $sheetRels
 </Relationships>"""
     }
 
+    private fun resolveDeletedUsersList(
+        input: AdminExcelReportInput
+    ): List<OfficialReadingPlan.DeletedUserRecord> {
+        val raw = if (input.deletedUsers.isNotEmpty()) {
+            input.deletedUsers
+        } else {
+            input.appConfig?.let { OfficialReadingPlan.getDeletedUsers(it) }.orEmpty()
+        }
+        return raw.sortedByDescending { it.deletedAt }
+    }
+
+    private data class DeletedUsersAnalytics(
+        val totalDeleted: Int,
+        val activeCount: Int,
+        val totalHistorical: Int,
+        val retentionPct: Int,
+        val attritionPct: Int,
+        val autoCount: Int,
+        val autoPct: Int,
+        val manualCount: Int,
+        val manualPct: Int,
+        val neverStartedCount: Int,
+        val neverStartedPct: Int,
+        val startedThenStoppedCount: Int,
+        val startedThenStoppedPct: Int,
+        val highEffortDropOffCount: Int,
+        val highEffortDropOffPct: Int,
+        val avgDaysStayed: Int,
+        val avgInactiveDays: Int,
+        val totalLostPoints: Int,
+        val avgLostPoints: Int,
+        val totalLostTasks: Int,
+        val avgLostTasks: Int,
+        val totalLostBonus: Int,
+        val topDeletedUser: OfficialReadingPlan.DeletedUserRecord?,
+        val peakDeletionDateLabel: String,
+        val peakDeletionDateCount: Int,
+        val recommendation: String
+    )
+
+    private fun computeDeletedUsersAnalytics(
+        records: List<OfficialReadingPlan.DeletedUserRecord>,
+        activeRegisteredCount: Int
+    ): DeletedUsersAnalytics {
+        val totalDeleted = records.size
+        val activeCount = activeRegisteredCount.coerceAtLeast(0)
+        val totalHistorical = activeCount + totalDeleted
+        val retentionPct = if (totalHistorical > 0) {
+            ((activeCount * 100.0) / totalHistorical).roundToInt().coerceIn(0, 100)
+        } else {
+            100
+        }
+        val attritionPct = if (totalHistorical > 0) (100 - retentionPct).coerceAtLeast(0) else 0
+
+        var autoCount = 0
+        var manualCount = 0
+        var neverStartedCount = 0
+        var startedThenStoppedCount = 0
+        var highEffortDropOffCount = 0
+        var stayedDaysSum = 0L
+        var stayedDaysValidCount = 0
+        var inactiveDaysSum = 0
+        var totalLostPoints = 0
+        var totalLostTasks = 0
+        var totalLostBonus = 0
+        var topDeletedUser: OfficialReadingPlan.DeletedUserRecord? = null
+        val dateCounts = LinkedHashMap<String, Int>()
+
+        for (rec in records) {
+            if (rec.reason == OfficialReadingPlan.DeletionReason.AUTO_INACTIVITY) {
+                autoCount += 1
+            } else {
+                manualCount += 1
+            }
+            val pts = rec.totalApprovedPoints.coerceAtLeast(0)
+            val tasks = rec.approvedTasksCount.coerceAtLeast(0)
+            val bonus = rec.bonusPoints
+            val started = tasks > 0 || pts > 0
+            if (!started) {
+                neverStartedCount += 1
+            } else {
+                startedThenStoppedCount += 1
+                if (pts >= 500 || tasks >= 5) {
+                    highEffortDropOffCount += 1
+                }
+            }
+            if (rec.createdAt > 0L && rec.deletedAt >= rec.createdAt) {
+                val days = ((rec.deletedAt - rec.createdAt) / 86_400_000.0).roundToInt().coerceAtLeast(0)
+                stayedDaysSum += days
+                stayedDaysValidCount += 1
+            }
+            inactiveDaysSum += rec.inactiveDays.coerceAtLeast(0)
+            totalLostPoints += pts
+            totalLostTasks += tasks
+            totalLostBonus += bonus
+
+            val currentTop = topDeletedUser
+            if (currentTop == null ||
+                pts > currentTop.totalApprovedPoints ||
+                (pts == currentTop.totalApprovedPoints && tasks > currentTop.approvedTasksCount)
+            ) {
+                topDeletedUser = rec
+            }
+
+            val delDate = formatEpochDateAr(rec.deletedAt)
+            if (delDate != "-") {
+                dateCounts[delDate] = (dateCounts[delDate] ?: 0) + 1
+            }
+        }
+
+        var peakDate = "-"
+        var peakCount = 0
+        for ((dateStr, cnt) in dateCounts) {
+            if (cnt > peakCount) {
+                peakCount = cnt
+                peakDate = dateStr
+            }
+        }
+
+        val safeDel = max(totalDeleted, 1)
+        val autoPct = if (totalDeleted > 0) ((autoCount * 100.0) / safeDel).roundToInt() else 0
+        val manualPct = if (totalDeleted > 0) (100 - autoPct).coerceAtLeast(0) else 0
+        val neverStartedPct = if (totalDeleted > 0) ((neverStartedCount * 100.0) / safeDel).roundToInt() else 0
+        val startedThenStoppedPct = if (totalDeleted > 0) (100 - neverStartedPct).coerceAtLeast(0) else 0
+        val highEffortPct = if (totalDeleted > 0) ((highEffortDropOffCount * 100.0) / safeDel).roundToInt() else 0
+        val avgDaysStayed = if (stayedDaysValidCount > 0) (stayedDaysSum.toDouble() / stayedDaysValidCount).roundToInt() else 0
+        val avgInactiveDays = if (totalDeleted > 0) (inactiveDaysSum.toDouble() / safeDel).roundToInt() else 0
+        val avgLostPoints = if (totalDeleted > 0) (totalLostPoints.toDouble() / safeDel).roundToInt() else 0
+        val avgLostTasks = if (totalDeleted > 0) (totalLostTasks.toDouble() / safeDel).roundToInt() else 0
+
+        val recommendation = when {
+            totalDeleted == 0 -> "ممتاز — لا توجد حالات حذف حتى الآن، استمر في التشجيع اليومي."
+            highEffortDropOffCount > 0 ->
+                "أولوية قصوى للتواصل الرعوي: يوجد $highEffortDropOffCount مشتركاً بذلوا مجهوداً عالياً (≥500 نقطة أو ≥5 مهام) ثم توقفوا — يُنصح بالتواصل معهم واسترجاع سجلهم بنفس نقاطهم."
+            neverStartedPct >= 60 ->
+                "أغلب المحذوفين ($neverStartedPct%) سجّلوا ولم يبدأوا أي مهمة — يُنصح بإرسال رسالة ترحيب سريعة وشرح بسيط لأول مهمة خلال أول 24 ساعة من التسجيل."
+            startedThenStoppedCount > 0 ->
+                "يوجد $startedThenStoppedCount مشتركاً بدأوا بالفعل ثم توقفوا — المتابعة الشخصية في اليوم 3 و 4 ترفع نسبة الاستمرار وتمنع الحذف التلقائي."
+            else ->
+                "نسبة الاستمرار $retentionPct% — المتابعة الدورية للخاملين تحافظ على حماس التحدي."
+        }
+
+        return DeletedUsersAnalytics(
+            totalDeleted = totalDeleted,
+            activeCount = activeCount,
+            totalHistorical = totalHistorical,
+            retentionPct = retentionPct,
+            attritionPct = attritionPct,
+            autoCount = autoCount,
+            autoPct = autoPct,
+            manualCount = manualCount,
+            manualPct = manualPct,
+            neverStartedCount = neverStartedCount,
+            neverStartedPct = neverStartedPct,
+            startedThenStoppedCount = startedThenStoppedCount,
+            startedThenStoppedPct = startedThenStoppedPct,
+            highEffortDropOffCount = highEffortDropOffCount,
+            highEffortDropOffPct = highEffortPct,
+            avgDaysStayed = avgDaysStayed,
+            avgInactiveDays = avgInactiveDays,
+            totalLostPoints = totalLostPoints,
+            avgLostPoints = avgLostPoints,
+            totalLostTasks = totalLostTasks,
+            avgLostTasks = avgLostTasks,
+            totalLostBonus = totalLostBonus,
+            topDeletedUser = topDeletedUser,
+            peakDeletionDateLabel = peakDate,
+            peakDeletionDateCount = peakCount,
+            recommendation = recommendation
+        )
+    }
+
+    /* ==================== Sheet 7: المحذوفين ومؤشراتهم ==================== */
+    private fun buildDeletedUsersSummaryAndListSheetXml(
+        records: List<OfficialReadingPlan.DeletedUserRecord>,
+        activeRegisteredCount: Int
+    ): String {
+        val sorted = records.sortedByDescending { it.deletedAt }
+        val stats = computeDeletedUsersAnalytics(sorted, activeRegisteredCount)
+        val rows = mutableListOf<String>()
+        var r = 1
+        val totalCols = 16
+
+        fun pushFullBanner(title: String) {
+            val cells = (0 until totalCols).joinToString("") { i ->
+                strCell("${colLetter(i)}$r", 10, if (i == 0) title else "")
+            }
+            rows.add("""<row r="$r" ht="30" customHeight="1">$cells</row>""")
+            r += 1
+        }
+
+        fun pushBlank() {
+            rows.add("""<row r="$r" ht="14" customHeight="1"></row>""")
+            r += 1
+        }
+
+        // Section 1: Coordinator KPIs Summary
+        pushFullBanner("مؤشرات وتحليل المحذوفين والاحتفاظ بالتحدي — لمسؤول التحدي")
+        rows.add(
+            """<row r="$r" ht="26" customHeight="1">""" +
+                strCell("A$r", 1, "#") +
+                strCell("B$r", 1, "المؤشر الإداري والرعوي") +
+                strCell("C$r", 1, "العدد / القيمة") +
+                strCell("D$r", 1, "النسبة %") +
+                strCell("E$r", 1, "الدلالة والتوصية لمسؤول التحدي") +
+                (5 until totalCols).joinToString("") { ci -> strCell("${colLetter(ci)}$r", 1, "") } +
+                "</row>"
+        )
+        r += 1
+
+        data class DelKpi(
+            val label: String,
+            val valueNum: Int? = null,
+            val valueStr: String? = null,
+            val pct: Int? = null,
+            val note: String
+        )
+
+        val topRec = stats.topDeletedUser
+        val kpiItems = listOf(
+            DelKpi(
+                label = "إجمالي من دخل التحدي (مستمرون + محذوفون)",
+                valueNum = stats.totalHistorical,
+                note = "${stats.activeCount} مستمرون حالياً + ${stats.totalDeleted} محذوفون"
+            ),
+            DelKpi(
+                label = "نسبة الاستمرار والاحتفاظ (Retention Rate)",
+                valueNum = stats.activeCount,
+                pct = stats.retentionPct,
+                note = "نسبة الشباب المستمرين في التحدي من إجمالي كل من سجّل"
+            ),
+            DelKpi(
+                label = "إجمالي المحذوفين ونسبة التسرب (Attrition Rate)",
+                valueNum = stats.totalDeleted,
+                pct = stats.attritionPct,
+                note = "إجمالي الحسابات المحذوفة (تلقائياً أو يدوياً) حتى ${FastDate.today().toIsoString()}"
+            ),
+            DelKpi(
+                label = "حذف تلقائي (تجاوز 5 أيام بدون تفاعل)",
+                valueNum = stats.autoCount,
+                pct = stats.autoPct,
+                note = "حُذفوا تلقائياً بعد تنبيه اليوم 4 واليوم 5 بدون إكمال أي مهمة"
+            ),
+            DelKpi(
+                label = "حذف يدوي (بواسطة الأدمن)",
+                valueNum = stats.manualCount,
+                pct = stats.manualPct,
+                note = "حسابات مكررة أو تجريبية أو محذوفة يدوياً من لوحة الخدام"
+            ),
+            DelKpi(
+                label = "لم يبدأوا أي مهمة (0 مهام و0 نقاط)",
+                valueNum = stats.neverStartedCount,
+                pct = stats.neverStartedPct,
+                note = "مؤشر على تسجيل فضولي أو حاجة لتشجيع أسرع في أول 24 ساعة"
+            ),
+            DelKpi(
+                label = "بدأوا التحدي ثم توقفوا (أولوية للمتابعة)",
+                valueNum = stats.startedThenStoppedCount,
+                pct = stats.startedThenStoppedPct,
+                note = "أنسب فئة للتواصل الشخصي وإعادة إدماجهم بزر «استرجاع للسجل»"
+            ),
+            DelKpi(
+                label = "ذوو مجهود عالٍ قبل التوقف (≥500 نقطة أو ≥5 مهام)",
+                valueNum = stats.highEffortDropOffCount,
+                pct = stats.highEffortDropOffPct,
+                note = "أبطال بدأوا بقوة ثم انقطعوا — أولوية قصوى للافتقاد والاسترجاع"
+            ),
+            DelKpi(
+                label = "متوسط مدة البقاء في التحدي قبل الحذف (أيام)",
+                valueNum = stats.avgDaysStayed,
+                note = "متوسط الأيام من تاريخ الاشتراك حتى تاريخ الحذف"
+            ),
+            DelKpi(
+                label = "متوسط أيام عدم التفاعل وقت الحذف",
+                valueNum = stats.avgInactiveDays,
+                note = "متوسط أيام الانقطاع التي سبقت الحذف"
+            ),
+            DelKpi(
+                label = "إجمالي النقاط المعتمدة المفقودة بالحذف",
+                valueNum = stats.totalLostPoints,
+                note = "متوسط ${stats.avgLostPoints} نقطة لكل محذوف • بونص مفقود: ${stats.totalLostBonus}"
+            ),
+            DelKpi(
+                label = "إجمالي المهام المعتمدة المفقودة بالحذف",
+                valueNum = stats.totalLostTasks,
+                note = "متوسط ${stats.avgLostTasks} مهمة معتمدة لكل محذوف"
+            ),
+            DelKpi(
+                label = "أعلى محذوف نقاطاً (أولوية قصوى للافتقاد)",
+                valueStr = if (topRec != null) "${sanitizeUserText(topRec.fullName)} (${topRec.totalApprovedPoints} نقطة)" else "-",
+                note = if (topRec != null) {
+                    "موبايل: ${sanitizeUserText(topRec.phone.ifBlank { "-" })} • مهام معتمدة: ${topRec.approvedTasksCount}"
+                } else {
+                    "لا يوجد محذوفون حتى الآن"
+                }
+            ),
+            DelKpi(
+                label = "أكثر يوم شهد حالات حذف",
+                valueStr = if (stats.peakDeletionDateCount > 0) {
+                    "${stats.peakDeletionDateLabel} (${stats.peakDeletionDateCount} محذوف)"
+                } else {
+                    "-"
+                },
+                note = stats.recommendation
+            )
+        )
+
+        kpiItems.forEachIndexed { idx, item ->
+            val isOdd = idx % 2 == 0
+            val textRight = if (isOdd) 14 else 15
+            val numStyle = if (isOdd) 3 else 5
+            val pctStyle = if (isOdd) 11 else 12
+            val centerText = if (isOdd) 2 else 4
+            val valCell = if (item.valueNum != null) {
+                numCell("C$r", numStyle, item.valueNum)
+            } else {
+                strCell("C$r", 13, item.valueStr ?: "-")
+            }
+            val pctXml = if (item.pct != null) {
+                pctCell("D$r", pctStyle, item.pct)
+            } else {
+                strCell("D$r", centerText, "-")
+            }
+            rows.add(
+                """<row r="$r" ht="25" customHeight="1">""" +
+                    numCell("A$r", numStyle, idx + 1) +
+                    strCell("B$r", textRight, item.label) +
+                    valCell +
+                    pctXml +
+                    strCell("E$r", textRight, item.note) +
+                    (5 until totalCols).joinToString("") { ci -> strCell("${colLetter(ci)}$r", centerText, "") } +
+                    "</row>"
+            )
+            r += 1
+        }
+
+        pushBlank()
+
+        // Section 2: Full Detailed Deleted Participants Table
+        pushFullBanner("السجل التفصيلي الكامل للمحذوفين (${sorted.size} مشترك — مرتّب من الأحدث)")
+        val detailHeaders = listOf(
+            "#",
+            "الاسم الكامل",
+            "رقم الموبايل",
+            "كود الشير",
+            "تصنيف النشاط قبل الحذف",
+            "نوع الحذف",
+            "تاريخ الحذف",
+            "وقت الحذف",
+            "تاريخ الاشتراك",
+            "أيام البقاء",
+            "أيام عدم التفاعل",
+            "آخر نشاط",
+            "النقاط وقت الحذف",
+            "المهام المعتمدة",
+            "البونص",
+            "سبب الحذف بالتفصيل"
+        )
+        rows.add(
+            """<row r="$r" ht="26" customHeight="1">${
+                detailHeaders.mapIndexed { i, h -> strCell("${colLetter(i)}$r", 1, h) }.joinToString("")
+            }</row>"""
+        )
+        r += 1
+
+        if (sorted.isEmpty()) {
+            rows.add(
+                """<row r="$r" ht="24" customHeight="1">""" +
+                    strCell("A$r", 7, "-") +
+                    strCell("B$r", 7, "لا يوجد مشتركين محذوفين حتى الآن — نسبة الاستمرار 100% 🎉") +
+                    detailHeaders.drop(2).mapIndexed { idx, _ -> strCell("${colLetter(idx + 2)}$r", 7, "-") }
+                        .joinToString("") +
+                    "</row>"
+            )
+            r += 1
+        } else {
+            sorted.forEachIndexed { idx, rec ->
+                val isOdd = idx % 2 == 0
+                val textCenter = if (isOdd) 2 else 4
+                val textRight = if (isOdd) 14 else 15
+                val numStyle = if (isOdd) 3 else 5
+                val isAuto = rec.reason == OfficialReadingPlan.DeletionReason.AUTO_INACTIVITY
+                val reasonBadge = if (isAuto) "حذف تلقائي (عدم تفاعل)" else "حذف يدوي (الأدمن)"
+                val reasonStyle = if (isAuto) 9 else 8
+                val pts = rec.totalApprovedPoints.coerceAtLeast(0)
+                val tasks = rec.approvedTasksCount.coerceAtLeast(0)
+                val activityTier = when {
+                    pts >= 500 || tasks >= 5 -> "بدأ ثم توقف (مجهود عالٍ ⭐)"
+                    tasks > 0 || pts > 0 -> "بدأ ثم توقف"
+                    else -> "لم يبدأ أي مهمة"
+                }
+                val activityStyle = when {
+                    pts >= 500 || tasks >= 5 -> 6
+                    tasks > 0 || pts > 0 -> 8
+                    else -> 7
+                }
+                val createdLabel = if (rec.createdAt > 0L) formatEpochDateAr(rec.createdAt) else "-"
+                val daysStayed = if (rec.createdAt > 0L && rec.deletedAt >= rec.createdAt) {
+                    ((rec.deletedAt - rec.createdAt) / 86_400_000.0).roundToInt().coerceAtLeast(0)
+                } else {
+                    0
+                }
+                val lastActLabel = rec.lastActivityDate.ifBlank { "لم يسجل أي مهمة" }
+                val codeLabel = if (rec.referralCode.isNotBlank()) "#${rec.referralCode}" else "-"
+
+                rows.add(
+                    """<row r="$r" ht="23" customHeight="1">""" +
+                        numCell("A$r", numStyle, idx + 1) +
+                        strCell("B$r", textRight, sanitizeUserText(rec.fullName)) +
+                        strCell("C$r", textCenter, sanitizeUserText(rec.phone.ifBlank { "-" })) +
+                        strCell("D$r", textCenter, codeLabel) +
+                        strCell("E$r", activityStyle, activityTier) +
+                        strCell("F$r", reasonStyle, reasonBadge) +
+                        strCell("G$r", textCenter, formatEpochDateAr(rec.deletedAt)) +
+                        strCell("H$r", textCenter, formatEpochTimeAr(rec.deletedAt)) +
+                        strCell("I$r", textCenter, createdLabel) +
+                        numCell("J$r", numStyle, daysStayed) +
+                        numCell("K$r", numStyle, rec.inactiveDays.coerceAtLeast(0)) +
+                        strCell("L$r", textCenter, lastActLabel) +
+                        numCell("M$r", numStyle, pts) +
+                        numCell("N$r", numStyle, tasks) +
+                        numCell("O$r", numStyle, rec.bonusPoints) +
+                        strCell("P$r", textRight, sanitizeUserText(rec.reasonText)) +
+                        "</row>"
+                )
+                r += 1
+            }
+
+            rows.add(
+                """<row r="$r" ht="26" customHeight="1">""" +
+                    strCell("A$r", 13, "") +
+                    strCell("B$r", 13, "الإجمالي: ${sorted.size} مشترك محذوف") +
+                    strCell("C$r", 13, "") +
+                    strCell("D$r", 13, "") +
+                    strCell("E$r", 13, "بدأوا: ${stats.startedThenStoppedCount} • لم يبدأوا: ${stats.neverStartedCount}") +
+                    strCell("F$r", 13, "تلقائي: ${stats.autoCount} • يدوي: ${stats.manualCount}") +
+                    strCell("G$r", 13, "") +
+                    strCell("H$r", 13, "") +
+                    strCell("I$r", 13, "") +
+                    numCell("J$r", 13, stats.avgDaysStayed) +
+                    numCell("K$r", 13, stats.avgInactiveDays) +
+                    strCell("L$r", 13, "الإجمالي / المتوسط") +
+                    numCell("M$r", 13, stats.totalLostPoints) +
+                    numCell("N$r", 13, stats.totalLostTasks) +
+                    numCell("O$r", 13, stats.totalLostBonus) +
+                    strCell("P$r", 13, "تاريخ التصدير: ${FastDate.today().toIsoString()}") +
+                    "</row>"
+            )
+            r += 1
+        }
+
+        return wrapWorksheetXml(
+            rowsXml = rows,
+            colWidths = listOf(6, 30, 17, 13, 28, 22, 15, 13, 15, 13, 15, 18, 16, 15, 12, 38),
+            totalRows = r - 1,
+            tabSelected = false,
+            freezeTopRow = false,
+            enableAutoFilter = false
+        )
+    }
+
     fun buildFullAdminXlsxBytes(input: AdminExcelReportInput): ByteArray {
         val scope = resolveEffectiveScope(input)
         val effectiveInput = scope.effectiveInput
@@ -1653,13 +2141,15 @@ $sheetRels
             totalRegisteredBeforeFilter = scope.totalRegisteredBeforeFilter,
             excludedInactiveCount = scope.excludedInactiveCount
         )
+        val deletedUsers = resolveDeletedUsersList(input)
         val sheetXmls = listOf(
             buildSummarySheetXml(effectiveInput, ds),
             buildLeaderboardSheetXml(effectiveInput, ds),
             buildDailyTrendSheetXml(ds),
             buildWeeklyTrendSheetXml(ds),
             buildTasksAnalyticsSheetXml(ds),
-            buildFullFastChartSheetXml(ds)
+            buildFullFastChartSheetXml(ds),
+            buildDeletedUsersSummaryAndListSheetXml(deletedUsers, scope.totalRegisteredBeforeFilter)
         )
 
         val baos = ByteArrayOutputStream()
@@ -1712,14 +2202,14 @@ $sheetRels
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(
-                Intent.createChooser(intent, "تصدير تقرير التقييم للإدارة (Excel — 6 صفحات)").apply {
+                Intent.createChooser(intent, "تصدير تقرير التقييم للإدارة (Excel — 7 صفحات)").apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
             )
             if (input.excludeInactiveZeroPoints) {
-                "تم إنشاء تقرير المتفاعلين فقط (مع عزل أصحاب 0 نقطة) بنجاح ✅"
+                "تم إنشاء تقرير المتفاعلين فقط (7 صفحات شاملة صفحة المحذوفين ومؤشراتهم) بنجاح ✅"
             } else {
-                "تم إنشاء تقرير التقييم المختصر للإدارة (6 صفحات + رسم بياني يومي) بنجاح ✅"
+                "تم إنشاء تقرير التقييم للإدارة (7 صفحات شاملة صفحة المحذوفين ومؤشراتهم + رسم بياني يومي) بنجاح ✅"
             }
         }
     }

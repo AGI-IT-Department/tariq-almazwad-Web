@@ -2723,7 +2723,8 @@ export function useChallengeApp() {
   );
 
   const exportLeaderboardCsv = useCallback((excludeInactiveZeroPoints = false) => {
-    if (leaderboard.length === 0 && submissions.length === 0) {
+    const deletedList = appConfig.deletedUsers ?? [];
+    if (leaderboard.length === 0 && submissions.length === 0 && deletedList.length === 0) {
       showToast('لا يوجد مشاركون لتصدير التقرير بعد');
       return;
     }
@@ -2734,6 +2735,7 @@ export function useChallengeApp() {
         tasks,
         submissions,
         appConfig,
+        deletedUsers: deletedList,
         excludeInactiveZeroPoints,
       });
       showToast(msg);
